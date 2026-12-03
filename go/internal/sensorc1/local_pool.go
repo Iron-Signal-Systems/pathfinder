@@ -34,7 +34,7 @@ type LocalFamilyMetrics struct {
     InspectTime,CopyTime,CommitTime time.Duration
 }
 type LocalPoolMetrics struct {
-    WorkersOpened,PeakWorkers int
+    WorkersOpened,PeakWorkers,WorkersRetired int
     Families map[string]LocalFamilyMetrics
     Elapsed time.Duration
 }
@@ -94,6 +94,7 @@ func RunLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerF
     for _,q:=range p.queues{close(q)}
     stats:=group.drain()
     p.metrics.PeakWorkers=stats.Peak
+    p.metrics.WorkersRetired=stats.Retired
     p.mu.Lock()
     defer p.mu.Unlock()
     p.metrics.Elapsed=time.Since(started)
