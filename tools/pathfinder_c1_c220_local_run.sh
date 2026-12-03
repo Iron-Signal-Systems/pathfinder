@@ -7,6 +7,8 @@ fail(){ echo "PATHFINDER_C1_LOCAL_RUN_FAIL $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] && [ "$(hostname -s)" = c220 ] || fail "run as root on C220"
 [ "$#" = 3 ] || fail "usage: sh $0 HOST_STAGE EXACT_SOURCE_SHA ROSTER_SHA256"
 stage=$1; sha=$2; roster_sha=$3
+bulk=${PATHFINDER_C1_BULK_GROUP_RECORDS:-0}
+case "$bulk" in 0|250000) ;; *) fail "bulk mode requires explicit 250000 or 0";; esac
 case "$stage" in /*) ;; *) fail "absolute stage required";; esac
 case "$sha$roster_sha" in *[!0-9a-f]*|'') fail "invalid SHA";; esac
 [ "$(printf %s "$sha" | wc -c | tr -d ' ')" = 40 ] && [ "$(printf %s "$roster_sha" | wc -c | tr -d ' ')" = 64 ] || fail "exact SHA lengths required"
@@ -44,6 +46,7 @@ run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
 echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4 verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
+echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
 bp=; wp=
 cleanup(){
@@ -67,7 +70,7 @@ bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
     PATHFINDER_C1_SQL_CLONE_APPROVED=I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE \
     "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 \
-    -sql-workers 32 -queue-per-family 4 "$@" > "$run/writer.log" 2>&1 &
+    -sql-workers 32 -queue-per-family 4 -bulk-group-records "$bulk" "$@" > "$run/writer.log" 2>&1 &
 wp=$!
 sql_done=; writer_done=; b_done=
 while :; do
@@ -88,6 +91,10 @@ while :; do
     sleep 1
 done
 cat "$run/writer.log"
+if [ "$bulk" = 250000 ]; then
+    grep -Fx "PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=250000" "$run/writer.log" >/dev/null || fail "bulk mode not active"
+    grep -E "^PATHFINDER_C1_LOCAL_BULK_CREDITS peak_records=[1-9][0-9]* " "$run/writer.log" >/dev/null || fail "bulk credit proof missing"
+fi
 tail -n 5 "$run/verifier.log"
 [ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
 grep -E '^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=9 batches=281 records=685218 new_records=685218 replayed_records=0 ' "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
