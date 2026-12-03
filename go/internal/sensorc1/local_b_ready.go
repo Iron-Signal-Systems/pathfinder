@@ -10,6 +10,7 @@ import (
     "fmt"
     "os"
     "path/filepath"
+    "sync"
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
@@ -43,60 +44,122 @@ func localReadySegments(root string,r LocalFrozenRoster)([]*localReadySegment,er
     return out,nil
 }
 
-// A NOTIFY is only a wakeup; the independent durable ledger is authority.
-// Register LISTEN before the first scan; reconnect/restart can rediscover
-// any committed group without relying on delivered notifications.
-func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,maxWait time.Duration,onProgress func(BVerificationProgress))(result LocalBResult,err error){
-    if parent==nil||maxWait<=0{return result,errors.New("C1 ready B: invalid configuration")}
+// LocalReadyBOptions is independent of A and of the exhaustive replay B.
+// The LISTEN/ledger connection is coordinator-only; Min/MaxSQLWorkers
+// count actual proof workers, not the idle coordinator connection.
+type LocalReadyBOptions struct {
+    MinSQLWorkers,MaxSQLWorkers int
+    MaxWait time.Duration
+    Explain func(string,int,string)
+}
+type localReadyJob struct{
+    segment *localReadySegment
+    batches []localReadyBatch
+    records int
+}
+const localReadyGroupRecords=50000 // proof latency ceiling, not a fill requirement
+
+func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,maxWait time.Duration,onProgress func(BVerificationProgress))(LocalBResult,error){
+    return RunLocalCommitReadyBAdaptive(parent,root,r,manifest,socket,role,LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:maxWait},onProgress)
+}
+
+// A NOTIFY is a wakeup only. The coordinator discovers committed batch
+// identities in a separate read-only connection. It assigns each original
+// once; workers independently prove assigned groups in their own snapshots.
+// No source payloads, writer plans or SQL writes cross this boundary.
+func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,o LocalReadyBOptions,onProgress func(BVerificationProgress))(result LocalBResult,err error){
+    if parent==nil||o.MaxWait<=0||o.MinSQLWorkers<2||o.MaxSQLWorkers<o.MinSQLWorkers||o.MaxSQLWorkers>8{return result,errors.New("C1 ready B: invalid worker bounds or deadline")}
     began:=time.Now()
     summary,err:=validateLocalFrozenInventory(parent,root,r,manifest);if err!=nil{return result,err}
     segments,err:=localReadySegments(root,r);if err!=nil{return result,err}
-    v,err:=OpenLocalPGVerifier(parent,socket,role);if err!=nil{return result,err}
+    ctx,cancel:=context.WithCancel(parent);defer cancel()
+    v,err:=OpenLocalPGVerifier(ctx,socket,role);if err!=nil{return result,err}
     defer v.Close(context.Background())
-    result.WorkersOpened=1;result.PeakWorkers=1
-    if _,err=v.conn.Exec(parent,"LISTEN pathfinder_c1_commit_ready");err!=nil{return result,err}
+    if _,err=v.conn.Exec(ctx,"LISTEN pathfinder_c1_commit_ready");err!=nil{return result,err}
+    jobs:=make(chan localReadyJob,o.MaxSQLWorkers*2)
+    var mu sync.Mutex
+    var failure error
     lastProgress:=time.Now()
-    for result.VerifiedBatches<int64(r.Batches){
-        if err=parent.Err();err!=nil{return result,err}
-        // One set-based readiness query per wakeup, not one polling
-        // transaction per assigned original. Only unverified IDs are sent.
-        ids:=make([]string,0,r.Batches-int(result.VerifiedBatches))
-        for _,s:=range segments{for id:=range s.pending{ids=append(ids,id)}}
-        rows,e:=v.conn.Query(parent,"SELECT batch_id::text FROM pathfinder.sensor_batch_index_completion WHERE batch_id=ANY($1::text[]::uuid[])",ids)
-        if e!=nil{return result,e}
-        ready:=make(map[string]bool)
-        for rows.Next(){var id string;if e=rows.Scan(&id);e!=nil{rows.Close();return result,e};ready[id]=true}
-        e=rows.Err();rows.Close();if e!=nil{return result,e}
-        for _,s:=range segments{
-            group:=make([]localReadyBatch,0)
-            records:=0
-            for _,b:=range s.Batches{
-                p,ok:=s.pending[b.UUID];if !ok||!ready[b.UUID]{continue}
-                if records+p.Records>localBulkTargetRecords&&len(group)>0{
-                    if e=v.verifyReadyGroup(parent,r.SensorUUID,s,group);e!=nil{return result,e}
-                    for _,x:=range group{delete(s.pending,x.UUID);result.VerifiedBatches++;result.VerifiedRecords+=int64(x.Records);summary.ByStream[s.stream]+=int64(x.Records)}
-                    lastProgress=time.Now()
-                    if onProgress!=nil{onProgress(BVerificationProgress{Batches:result.VerifiedBatches,Records:result.VerifiedRecords,ExpectedRecords:r.Records,Elapsed:time.Since(began)})}
-                    group=group[:0];records=0
-                }
-                group=append(group,p);records+=p.Records
-            }
-            if len(group)>0{
-                if e=v.verifyReadyGroup(parent,r.SensorUUID,s,group);e!=nil{return result,e}
-                for _,x:=range group{delete(s.pending,x.UUID);result.VerifiedBatches++;result.VerifiedRecords+=int64(x.Records);summary.ByStream[s.stream]+=int64(x.Records)}
+    var explained sync.Map
+    fail:=func(e error){if e==nil{return};mu.Lock();if failure==nil{failure=e;cancel()};mu.Unlock()}
+    workers:=newLocalAdaptiveGroup(ctx,o.MinSQLWorkers,o.MaxSQLWorkers,func()int{return len(jobs)},func(retire <-chan struct{},busy func(bool)){
+        w,e:=OpenLocalPGVerifier(ctx,socket,role);if e!=nil{fail(e);return}
+        defer func(){c,stop:=context.WithTimeout(context.Background(),10*time.Second);defer stop();if e:=w.Close(c);e!=nil{fail(e)}}()
+        for{
+            if localRetired(retire){return}
+            select{
+            case <-ctx.Done():return
+            case <-retire:return
+            case j,ok:=<-jobs:
+                if !ok{if ctx.Err()==nil{fail(w.VerifyFinalCatalog(ctx))};return}
+                busy(true)
+                proofCtx,stop:=context.WithTimeout(ctx,o.MaxWait)
+                var explain func(string,int,string)
+                if o.Explain!=nil{if _,seen:=explained.LoadOrStore(j.segment.stream,true);!seen{explain=o.Explain}}
+                e=w.verifyReadyGroupWithPlan(proofCtx,r.SensorUUID,j.segment,j.batches,explain)
+                stop();busy(false)
+                if e!=nil{fail(fmt.Errorf("C1 ready B: segment %s group: %w",j.segment.id,e));return}
+                mu.Lock()
+                result.VerifiedBatches+=int64(len(j.batches))
+                result.VerifiedRecords+=int64(j.records)
+                summary.ByStream[j.segment.stream]+=int64(j.records)
                 lastProgress=time.Now()
                 if onProgress!=nil{onProgress(BVerificationProgress{Batches:result.VerifiedBatches,Records:result.VerifiedRecords,ExpectedRecords:r.Records,Elapsed:time.Since(began)})}
+                mu.Unlock()
             }
         }
-        if result.VerifiedBatches==int64(r.Batches){break}
-        if time.Since(lastProgress)>maxWait{return result,errors.New("C1 ready B: no durable progress within deadline")}
-        // Timeout handles a lost/coalesced notification, without spinning
-        // on an uncommitted batch or holding a read transaction open.
-        wait,cancel:=context.WithTimeout(parent,time.Second)
-        _,e=v.conn.WaitForNotification(wait);cancel()
-        if e!=nil&&!errors.Is(e,context.DeadlineExceeded){return result,e}
+    })
+    assigned:=0
+    dispatch:=func()error{
+        for assigned<r.Batches{
+            if e:=ctx.Err();e!=nil{return e}
+            ids:=make([]string,0,r.Batches-assigned)
+            for _,s:=range segments{for id:=range s.pending{ids=append(ids,id)}}
+            rows,e:=v.conn.Query(ctx,"SELECT batch_id::text FROM pathfinder.sensor_batch_index_completion WHERE batch_id=ANY($1::text[]::uuid[])",ids)
+            if e!=nil{return e}
+            ready:=make(map[string]bool)
+            for rows.Next(){var id string;if e=rows.Scan(&id);e!=nil{rows.Close();return e};ready[id]=true}
+            e=rows.Err();rows.Close();if e!=nil{return e}
+            // Round-robin segments, one bounded group per segment per
+            // pass. A large segment must not monopolize the proof queue.
+            for len(ready)>0{
+                before:=assigned
+                for _,s:=range segments{
+                    group:=make([]localReadyBatch,0,localReadyGroupRecords/FrozenChunkRecords+1)
+                    records:=0
+                    for _,b:=range s.Batches{
+                        p,ok:=s.pending[b.UUID];if !ok||!ready[b.UUID]{continue}
+                        if records+p.Records>localReadyGroupRecords&&len(group)>0{break}
+                        group=append(group,p);records+=p.Records
+                    }
+                    if len(group)==0{continue}
+                    select{
+                    case <-ctx.Done():return ctx.Err()
+                    case jobs<-localReadyJob{segment:s,batches:group,records:records}:
+                    }
+                    for _,b:=range group{delete(s.pending,b.UUID);delete(ready,b.UUID)}
+                    assigned+=len(group)
+                }
+                if assigned==before{return errors.New("C1 ready B: unmatched durable identities")}
+            }
+            if assigned==r.Batches{break}
+            mu.Lock();stalled:=time.Since(lastProgress)>o.MaxWait;mu.Unlock()
+            if stalled{return errors.New("C1 ready B: no durable proof progress within deadline")}
+            // Notification loss/coalescence is harmless: rediscover the
+            // ledger once per second even if no notification is delivered.
+            wait,stop:=context.WithTimeout(ctx,time.Second)
+            _,e=v.conn.WaitForNotification(wait);stop()
+            if e!=nil&&!errors.Is(e,context.DeadlineExceeded){return e}
+        }
+        return nil
     }
-    if result.VerifiedRecords!=r.Records{return result,errors.New("C1 ready B: source totals mismatch")}
+    if e:=dispatch();e!=nil{fail(e)}
+    close(jobs)
+    stats:=workers.drain()
+    result.WorkersOpened=stats.Started;result.PeakWorkers=stats.Peak;result.WorkersRetired=stats.Retired
+    if failure!=nil{return result,failure}
+    if err=parent.Err();err!=nil{return result,err}
+    if result.VerifiedRecords!=r.Records||result.VerifiedBatches!=int64(r.Batches){return result,errors.New("C1 ready B: source totals mismatch")}
     if err=v.VerifyFinalCatalog(parent);err!=nil{return result,err}
     if _,err=validateLocalFrozenInventory(parent,root,r,manifest);err!=nil{return result,err}
     summary.Files=r.Files;summary.Batches=r.Batches;summary.Records=r.Records
@@ -104,7 +167,7 @@ func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster
     return result,nil
 }
 
-func(v *LocalPGVerifier)verifyReadyGroup(ctx context.Context,sensor string,s *localReadySegment,group []localReadyBatch)error{
+func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor string,s *localReadySegment,group []localReadyBatch,explain func(string,int,string))error{
     if len(group)==0{return errors.New("C1 ready B: empty group")}
     info,err:=os.Lstat(s.path);if err!=nil{return err}
     if !info.Mode().IsRegular()||info.Size()!=s.StoredBytes{return errors.New("C1 ready B: source metadata changed")}
