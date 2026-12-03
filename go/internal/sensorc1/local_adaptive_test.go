@@ -18,7 +18,8 @@ func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
     cpu.Store(95)
     known.Store(true)
     group:=newLocalAdaptiveGroupWithCPU(ctx,1,3,func()int{return int(pending.Load())},
-        func(retire <-chan struct{}){
+        func(retire <-chan struct{},setBusy func(bool)){
+            setBusy(true)
             busy.Add(1)
             defer busy.Add(-1)
             select{case <-ctx.Done():case <-retire:}
