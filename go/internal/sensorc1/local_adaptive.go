@@ -14,20 +14,25 @@ type localAdaptiveGroup struct {
     ctx context.Context
     min,max int
     pending func() int
-    run func(<-chan struct{})
+    run func(<-chan struct{},func(bool))
     sample func() (float64,bool)
     mu sync.Mutex
     wg sync.WaitGroup
-    active map[chan struct{}]bool
+    active map[chan struct{}]*localAdaptiveWorker
     stats localAdaptiveStats
     stop,done chan struct{}
 }
-func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{}))*localAdaptiveGroup{
+// Busy and retiring are guarded by the group mutex. Opening a connection
+// counts as available capacity, not as another reason to grow the pool.
+type localAdaptiveWorker struct{busy,retiring bool}
+const localAdaptiveIdleRetire = 30*time.Second
+
+func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)))*localAdaptiveGroup{
     return newLocalAdaptiveGroupWithCPU(ctx,min,max,pending,run,localHostCPU)
 }
-func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{}),sample func()(float64,bool))*localAdaptiveGroup{
+func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()(float64,bool))*localAdaptiveGroup{
     g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,
-        active:make(map[chan struct{}]bool),stop:make(chan struct{}),done:make(chan struct{})}
+        active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
     for i:=0;i<min;i++{g.startLocked()}
     g.mu.Unlock()
@@ -37,22 +42,26 @@ func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()
 func(g *localAdaptiveGroup)startLocked(){
     if len(g.active)>=g.max||g.ctx.Err()!=nil{return}
     retire:=make(chan struct{})
-    g.active[retire]=false
+    state:=&localAdaptiveWorker{}
+    g.active[retire]=state
     g.stats.Started++
     if len(g.active)>g.stats.Peak{g.stats.Peak=len(g.active)}
     g.wg.Add(1)
     go func(){
         defer g.wg.Done()
         defer func(){g.mu.Lock();delete(g.active,retire);g.mu.Unlock()}()
-        g.run(retire)
+        g.run(retire,func(busy bool){g.mu.Lock();state.busy=busy;g.mu.Unlock()})
     }()
 }
 func(g *localAdaptiveGroup)retireLocked(){
     live:=0
-    for _,retiring:=range g.active{if !retiring{live++}}
+    for _,state:=range g.active{if !state.retiring{live++}}
     if live<=g.min{return}
-    for ch,retiring:=range g.active{
-        if !retiring{g.active[ch]=true;close(ch);g.stats.Retired++;return}
+    // Prefer idle workers; active workers finish the batch they own.
+    for _,busy:=range []bool{false,true}{
+        for ch,state:=range g.active{
+            if !state.retiring&&state.busy==busy{state.retiring=true;close(ch);g.stats.Retired++;return}
+        }
     }
 }
 func(g *localAdaptiveGroup)control(){
@@ -69,13 +78,18 @@ func(g *localAdaptiveGroup)control(){
         case <-tick.C:
             pending:=g.pending()
             cpu,known:=g.sample()
-            if pending>0{pressure++;idle=0}else{idle++;pressure=0}
             g.mu.Lock()
             if draining&&len(g.active)==0{g.mu.Unlock();return}
+            available,busy:=0,0
+            for _,state:=range g.active{
+                if state.busy{busy++}else if !state.retiring{available++}
+            }
+            if pending>available{pressure++}else{pressure=0}
+            if pending==0&&busy==0{idle++}else{idle=0}
             // Sustained pressure alone cannot authorize additional workers.
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
-            if (known&&cpu>=85)||idle>=10{
+            if (known&&cpu>=85)||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
             }else if known&&cpu<75&&pressure>=2{
