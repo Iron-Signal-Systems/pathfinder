@@ -298,7 +298,7 @@ if [ "$source_mode" = receiver ]; then
     finished=$((finished>b_done?finished:b_done))
     echo "RECEIVER_EXIT_OBSERVED_SECONDS=$((receiver_done-start))"
     echo "RECEIVER_TO_B_WALL_SECONDS=$((finished-start))"
-    awk -v n="$records" -v s="$((finished-start))" 'BEGIN{if(s>0)printf "RECEIVER_TO_B_RECORDS_PER_SECOND=%.2f\\n",n/s}'
+    awk -v n="$records" -v s="$((finished-start))" 'BEGIN{if(s>0)printf "RECEIVER_TO_B_RECORDS_PER_SECOND=%.2f\n",n/s}'
     echo "RECEIVER_CUSTODY_RETAINED=$ingest_root$custody_path"
 fi
 lag=$((b_done-sql_done))
@@ -312,5 +312,9 @@ awk -v r="$rate" 'BEGIN {if(r+0>=100000) print "WRITER_STRETCH_TARGET_PASS"; els
 if [ "$b_proof" = exact ]; then
     echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=$records batches=$batches canonical_accepted=false log_dir=$run"
 else
-    echo "PATHFINDER_C1_LOCAL_CONCURRENT_RELATIONAL_PASS records=$records batches=$batches canonical_accepted=false exact_field_audit=false log_dir=$run"
+    if [ "$source_mode" = receiver ]; then
+        echo "PATHFINDER_C1_RECEIVER_CONCURRENT_RELATIONAL_PASS records=$records batches=$batches canonical_accepted=false exact_field_audit=false log_dir=$run"
+    else
+        echo "PATHFINDER_C1_LOCAL_CONCURRENT_RELATIONAL_PASS records=$records batches=$batches canonical_accepted=false exact_field_audit=false log_dir=$run"
+    fi
 fi
