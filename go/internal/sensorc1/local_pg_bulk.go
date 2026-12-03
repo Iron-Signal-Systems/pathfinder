@@ -4,7 +4,6 @@ import (
     "context"
     "errors"
     "fmt"
-    "sort"
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
@@ -106,6 +105,76 @@ func localBulkBatchLock(b sensorsor.BatchSQL)string{
     return "sensor-index-v1:"+b.SensorUUID+":"+b.Stream+":"+b.WireBatchID
 }
 
+// Order by the actual 64-bit lock key (not its preimage) and deduplicate
+// hash collisions. Keep the lock and subsequent inspection in separate
+// READ COMMITTED statements so inspection sees a concurrent winner.
+func lockBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)error{
+    keys:=make([]string,0,len(plans))
+    for _,b:=range plans{keys=append(keys,localBulkBatchLock(b))}
+    _,err:=tx.Exec(ctx,`SELECT pg_advisory_xact_lock(k) FROM
+      (SELECT DISTINCT hashtextextended(v,0) AS k FROM unnest($1::text[]) AS x(v)) AS locks
+      ORDER BY k`,keys)
+    return err
+}
+
+// Preserve pgInspectQuery's primary and natural identity conflict checks.
+// The common segment is checked once; every original has its own result.
+func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)([]SQLBatchState,error){
+    b:=plans[0]
+    ids,wires,schemas,hashes,refs:=make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans))
+    sizes,counts:=make([]int64,0,len(plans)),make([]int64,0,len(plans))
+    first,last:=make([]time.Time,0,len(plans)),make([]time.Time,0,len(plans))
+    for _,p:=range plans{
+        ids=append(ids,p.BatchUUID);wires=append(wires,p.WireBatchID);schemas=append(schemas,p.SchemaVersion)
+        hashes=append(hashes,p.SHA);refs=append(refs,p.Reference);sizes=append(sizes,int64(p.Bytes));counts=append(counts,int64(p.Evidence.Count))
+        first=append(first,localPGTime(p.Evidence.First));last=append(last,localPGTime(p.Evidence.Last))
+    }
+    rows,err:=tx.Query(ctx,`WITH expected AS (
+      SELECT * FROM unnest($9::text[],$10::text[],$11::text[],$12::text[],
+        $13::bigint[],$14::bigint[],$15::text[],$16::timestamptz[],$17::timestamptz[])
+      WITH ORDINALITY AS x(id,wire,schema_version,payload_hash,payload_size,record_count,ref,first_seen,last_seen,ord)
+    ), segment_check AS MATERIALIZED (
+      SELECT count(*)>1 OR COALESCE(bool_or(
+        s.segment_id IS DISTINCT FROM $3::text::uuid OR s.sensor_id IS DISTINCT FROM $1::text::uuid
+        OR s.stream IS DISTINCT FROM $2 OR s.source_filename IS DISTINCT FROM $4
+        OR s.stored_sha256 IS DISTINCT FROM $5 OR s.stored_bytes IS DISTINCT FROM $6::bigint
+        OR s.record_count IS DISTINCT FROM $7::bigint OR s.custody_reference IS DISTINCT FROM $8),false) AS conflict
+      FROM pathfinder.sensor_segment s WHERE s.segment_id=$3::text::uuid
+        OR (s.sensor_id=$1::text::uuid AND s.stream=$2 AND s.stored_sha256=$5)
+    )
+    SELECT e.ord,CASE WHEN s.conflict OR c.n>1 OR c.conflict THEN 'conflict'
+      WHEN c.partial THEN 'partial' WHEN c.complete THEN 'complete' ELSE 'new' END
+    FROM expected e CROSS JOIN segment_check s
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS n,COALESCE(bool_or(
+        b.batch_id IS DISTINCT FROM e.id::uuid OR b.sensor_id IS DISTINCT FROM $1::text::uuid
+        OR b.stream IS DISTINCT FROM $2 OR b.wire_batch_id IS DISTINCT FROM e.wire
+        OR b.schema_version IS DISTINCT FROM e.schema_version OR b.payload_sha256 IS DISTINCT FROM e.payload_hash
+        OR b.payload_bytes IS DISTINCT FROM e.payload_size OR b.record_count IS DISTINCT FROM e.record_count
+        OR b.segment_id IS DISTINCT FROM $3::text::uuid OR b.custody_reference IS DISTINCT FROM e.ref
+        OR b.first_observed_at IS DISTINCT FROM e.first_seen OR b.last_observed_at IS DISTINCT FROM e.last_seen
+        OR (c.indexed_record_count IS NOT NULL AND c.indexed_record_count<>e.record_count)),false) AS conflict,
+        COALESCE(bool_or(c.indexed_record_count IS NULL),false) AS partial,
+        COALESCE(bool_or(c.indexed_record_count=e.record_count),false) AS complete
+      FROM pathfinder.sensor_batch b LEFT JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
+      WHERE b.batch_id=e.id::uuid OR (b.sensor_id=$1::text::uuid AND b.stream=$2 AND b.wire_batch_id=e.wire)
+    ) c ORDER BY e.ord`,b.SensorUUID,b.Stream,b.SegmentUUID,b.SegmentFilename,b.SegmentSHA,b.SegmentBytes,b.SegmentRecords,b.SegmentReference,
+        ids,wires,schemas,hashes,sizes,counts,refs,first,last)
+    if err!=nil{return nil,err}
+    defer rows.Close()
+    states:=make([]SQLBatchState,0,len(plans))
+    for rows.Next(){
+        var ord int64
+        var state string
+        if err=rows.Scan(&ord,&state);err!=nil{return nil,err}
+        if ord!=int64(len(states)+1)||ord>int64(len(plans)){return nil,errors.New("C1 bulk SQL: invalid inspection membership")}
+        states=append(states,SQLBatchState(state))
+    }
+    if err=rows.Err();err!=nil{return nil,err}
+    if len(states)!=len(plans){return nil,errors.New("C1 bulk SQL: missing inspection results")}
+    return states,nil
+}
+
 func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)(result localBulkCommitResult,err error){
     if w==nil||w.conn==nil||ctx==nil||len(plans)==0{return result,errors.New("C1 bulk SQL: missing worker or original plans")}
     group,e:=newLocalBulkGroup(defaultLocalBulkLimits());if e!=nil{return result,e}
@@ -124,25 +193,18 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
         ok,e:=group.tryAdd(b,at)
         if e!=nil{return result,e};if !ok{return result,errors.New("C1 bulk SQL: unit exceeds group limits")}
     }
-    // All cooperating bulk transactions acquire batch locks in the same
-    // order. A legacy single-batch transaction only takes one such lock.
-    ordered:=append([]sensorsor.BatchSQL(nil),plans...)
-    sort.Slice(ordered,func(i,j int)bool{return localBulkBatchLock(ordered[i])<localBulkBatchLock(ordered[j])})
     tx,err:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted})
     if err!=nil{return result,err}
     defer tx.Rollback(context.Background())
     began:=time.Now()
-    for _,b:=range ordered{
-        if _,err=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",localBulkBatchLock(b));err!=nil{return result,err}
-    }
-    fresh:=make([]sensorsor.BatchSQL,0,len(ordered))
-    for _,b:=range ordered{
-        var state string
-        if err=tx.QueryRow(ctx,pgInspectQuery(b)).Scan(&state);err!=nil{return result,err}
-        switch SQLBatchState(state){
+    if err=lockBulkOriginals(ctx,tx,plans);err!=nil{return result,err}
+    states,err:=inspectBulkOriginals(ctx,tx,plans);if err!=nil{return result,err}
+    fresh:=make([]sensorsor.BatchSQL,0,len(plans))
+    for i,b:=range plans{
+        switch states[i]{
         case SQLComplete:result.ReplayedBatches++;result.ReplayedRecords+=int64(b.Evidence.Count)
         case SQLNew:fresh=append(fresh,b)
-        default:return result,fmt.Errorf("C1 bulk SQL: refuse %s original %s",state,b.BatchUUID)
+        default:return result,fmt.Errorf("C1 bulk SQL: refuse %s original %s",states[i],b.BatchUUID)
         }
     }
     result.InspectTime=time.Since(began)
