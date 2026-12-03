@@ -108,16 +108,23 @@ func (s *ReadyCustody) Preserve(batch Batch)(CustodyReceipt,error){
 // ReadReady is the shared C1 read boundary. READY is not an SQL receipt.
 // Validate metadata and raw payload SHA before handing bytes to projection.
 // No decompression or JSONL decoding is performed here.
-func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
+func ReadReadyReceipt(directory,key string)(ReadyReceipt,error){
     var r ReadyReceipt
-    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory||len(key)!=64{return r,nil,ErrInvalidBatch}
-    decoded,err:=hex.DecodeString(key);if err!=nil||hex.EncodeToString(decoded)!=key{return r,nil,ErrInvalidBatch}
-    raw,err:=readReadyFile(filepath.Join(directory,key+".ready.json"),64<<10);if err!=nil{return r,nil,err}
+    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory||len(key)!=64{return r,ErrInvalidBatch}
+    decoded,err:=hex.DecodeString(key);if err!=nil||hex.EncodeToString(decoded)!=key{return r,ErrInvalidBatch}
+    raw,err:=readReadyFile(filepath.Join(directory,key+".ready.json"),64<<10);if err!=nil{return r,err}
     dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
-    if err=dec.Decode(&r);err!=nil{return r,nil,ErrCustodyCorrupt}
-    var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,nil,ErrCustodyCorrupt}
+    if err=dec.Decode(&r);err!=nil{return r,ErrCustodyCorrupt}
+    var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
     expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
-    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>MaxBatchRecords||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes{return r,nil,ErrCustodyCorrupt}
+    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>MaxBatchRecords||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes{return r,ErrCustodyCorrupt}
+    return r,nil
+}
+
+// ReadReady additionally validates the uncompressed payload. B uses only
+// ReadReadyReceipt, never this data-reading path.
+func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
+    r,err:=ReadReadyReceipt(directory,key);if err!=nil{return r,nil,err}
     body,err:=readReadyFile(filepath.Join(directory,key+".ndjson"),MaxBatchBytes);if err!=nil{return r,nil,err}
     h:=sha256.Sum256(body)
     if len(body)!=r.PayloadBytes||hex.EncodeToString(h[:])!=r.SHA256||body[len(body)-1]!='\n'{return r,nil,fmt.Errorf("%w: READY payload mismatch",ErrCustodyCorrupt)}
