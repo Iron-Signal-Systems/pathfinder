@@ -18,8 +18,8 @@ const (
     localBulkBudgetRecords = 1000000
     localBulkBudgetSourceBytes = 4 << 30
     localBulkBudgetProjectedBytes = 4 << 30
-    localBulkSQLUnitRecords = 25000
-    localBulkSQLUnitProjectedBytes = 32 << 20
+    localBulkSQLUnitRecords = localBulkTargetRecords
+    localBulkSQLUnitProjectedBytes = localBulkMaxProjectedBytes
 )
 
 type localBulkBudget struct{ records,source,projected int }
@@ -98,26 +98,10 @@ func(p *localBulkDispatcher)admit(b sensorsor.BatchSQL)error{
     return nil
 }
 
-// Split a released processing group into independent transaction units.
-// Copy only plan references and size vectors, never the evidence rows.
-// Independent backing arrays allow completed units to release their memory
-// even if another unit from the same group is still executing.
+// A released group is already a bounded SQL transaction unit. Do not
+// subdivide it into arbitrary 25K pieces or allocate duplicate plan lists.
 func splitLocalBulkGroup(g *localBulkGroup)[]*localBulkGroup{
-    var out []*localBulkGroup
-    var unit *localBulkGroup
-    for _,m:=range g.measured{
-        if unit==nil||unit.records+m.plan.Evidence.Count>localBulkSQLUnitRecords||
-            unit.projectedBytes+m.bytes>localBulkSQLUnitProjectedBytes{
-            unit=&localBulkGroup{limits:g.limits,first:g.first}
-            out=append(out,unit)
-        }
-        unit.plans=append(unit.plans,m.plan)
-        unit.measured=append(unit.measured,m)
-        unit.records+=m.plan.Evidence.Count
-        unit.sourceBytes+=m.plan.Bytes
-        unit.projectedBytes+=m.bytes
-    }
-    return out
+    return []*localBulkGroup{g}
 }
 
 func(p *localBulkDispatcher)dispatch()error{
@@ -147,6 +131,15 @@ func(p *localBulkDispatcher)dispatch()error{
         if err:=p.ctx.Err();err!=nil{return err}
         now:=time.Now()
         for key,g:=range open{if g.due(now)||input==nil{flush(key,g)}}
+        // When SQL has no runnable or executing work, release a useful
+        // partial group instead of waiting out the maximum age.
+        if p.runnable.Load()==0 && len(open)>0 && budget.records>0 {
+            openRecords:=0
+            var largestKey string
+            var largest *localBulkGroup
+            for key,g:=range open{openRecords+=g.records;if largest==nil||g.records>largest.records{largestKey,largest=key,g}}
+            if openRecords==budget.records && largest!=nil && now.Sub(largest.first)>=250*time.Millisecond {flush(largestKey,largest)}
+        }
         if pending!=nil{
             if budget.fits(*pending){
                 key:=pending.plan.SegmentUUID
@@ -171,7 +164,12 @@ func(p *localBulkDispatcher)dispatch()error{
                 // Credits may be held by unsealed groups. Publish them
                 // before waiting; otherwise memory pressure can deadlock.
                 p.pressure.Store(true)
-                for key,g:=range open{flush(key,g)}
+                if p.runnable.Load()==0 {
+                    var key string
+                    var oldest *localBulkGroup
+                    for k,g:=range open{if oldest==nil||g.first.Before(oldest.first){key,oldest=k,g}}
+                    if oldest!=nil{flush(key,oldest)}
+                }
             }
         }
         var out chan *localBulkGroup
