@@ -92,8 +92,8 @@ func run()error{
             committed+=x.CommittedRecords;replayed+=x.ReplayedRecords
             committedBatches+=x.CommittedBatches;replayedBatches+=x.ReplayedBatches
             evidence+=x.EvidenceRows;copyCalls+=x.CopyCalls
-            fmt.Printf("PATHFINDER_C1_LOCAL_FAMILY family=%s admitted=%d committed=%d replayed=%d evidence_rows=%d copy_calls=%d peak_queue=%d inspect_seconds=%.6f copy_seconds=%.6f commit_seconds=%.6f\n",
-                name,x.AdmittedRecords,x.CommittedRecords,x.ReplayedRecords,x.EvidenceRows,x.CopyCalls,x.PeakQueued,x.InspectTime.Seconds(),x.CopyTime.Seconds(),x.CommitTime.Seconds())
+            fmt.Printf("PATHFINDER_C1_LOCAL_FAMILY family=%s admitted=%d committed=%d replayed=%d evidence_rows=%d copy_calls=%d peak_queue=%d blocked_admissions=%d blocked_admission_seconds=%.6f inspect_seconds=%.6f copy_seconds=%.6f commit_seconds=%.6f\n",
+                name,x.AdmittedRecords,x.CommittedRecords,x.ReplayedRecords,x.EvidenceRows,x.CopyCalls,x.PeakQueued,x.BlockedAdmissions,x.BlockedAdmissionTime.Seconds(),x.InspectTime.Seconds(),x.CopyTime.Seconds(),x.CommitTime.Seconds())
         }
         if err!=nil{return err}
         if summary.Records!=r.Records||committed+replayed!=r.Records||committedBatches+replayedBatches!=int64(r.Batches){
@@ -101,7 +101,7 @@ func run()error{
         }
         printSourceMetrics("writer",summary)
         printProcessUsage("writer",resourceStart,committed)
-        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d retired=%d\n",m.WorkersOpened,m.PeakWorkers,m.WorkersRetired)
+        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d retired=%d peak_blocked_admissions=%d\n",m.WorkersOpened,m.PeakWorkers,m.WorkersRetired,m.PeakBlockedAdmissions)
         rate:=float64(0)
         if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
