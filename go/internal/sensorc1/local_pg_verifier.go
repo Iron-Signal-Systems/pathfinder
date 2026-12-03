@@ -177,12 +177,13 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
     }
     i:=0
     scratch:=make([]byte,0,4096)
+    cache:=make(localValueCache)
     for rows.Next(){
         if i>=len(expected){return fmt.Errorf("C1 local B: extra %s row",name)}
         want:=expected[i];actual:=rows.RawValues()
         if len(want)!=len(oids)||len(actual)!=len(oids){return errors.New("C1 local B: row width drift")}
         for j,oid:=range oids{
-            val,err:=localCopyValue(oid,want[j]);if err!=nil{return err}
+            val,err:=cache.value(oid,want[j]);if err!=nil{return err}
             if val==nil{
                 if actual[j]!=nil{return fmt.Errorf("C1 local B: %s row %d unexpected nonnull %s",name,i+1,fields[j].Name)}
                 continue
