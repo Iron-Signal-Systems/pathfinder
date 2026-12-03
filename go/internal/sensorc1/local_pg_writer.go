@@ -187,6 +187,23 @@ func localCopyValue(oid uint32,s string)(any,error){
     }
 }
 
+// Bound conversion reuse to one original batch. Sensor/batch UUIDs and
+// common network endpoints recur in thousands of rows. Do not cache
+// unique JSON, ordinals or unbounded source data.
+type localValueKey struct { oid uint32; value string }
+type localValueCache map[localValueKey]any
+func(c localValueCache) value(oid uint32,s string)(any,error){
+    switch oid {
+    case pgtype.UUIDOID,pgtype.InetOID,pgtype.MacaddrOID:
+        key:=localValueKey{oid,s}
+        if v,ok:=c[key];ok{return v,nil}
+        v,err:=localCopyValue(oid,s)
+        if err==nil&&len(c)<512{c[key]=v}
+        return v,err
+    default:return localCopyValue(oid,s)
+    }
+}
+
 // Commit accepts an in-process plan from the trusted local source reader.
 // It never calls Prepare/ValidatePrepared, renders CSV, spawns psql, or
 // transfers work between jails. Metadata, parent/children, and completion
@@ -243,6 +260,7 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
        b.BatchUUID,b.SensorUUID,b.Stream,b.WireBatchID,b.SchemaVersion,b.SHA,
        int64(b.Bytes),int64(b.Evidence.Count),localPGTime(b.PreservedAt),b.Reference,b.SegmentUUID,
        localPGTime(b.Evidence.First),localPGTime(b.Evidence.Last));err!=nil{return result,err}
+    cache:=make(localValueCache)
     for _,name:=range localCopyOrder{
         table:=b.Evidence.Tables[name]
         if table==nil{continue}
@@ -257,7 +275,7 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
                     if len(row)!=len(oids){return nil,errors.New("invalid projected row width")}
                     vals:=make([]any,len(row))
                     for j,s:=range row{
-                        v,e:=localCopyValue(oids[j],s)
+                        v,e:=cache.value(oids[j],s)
                         if e!=nil{return nil,fmt.Errorf("%s.%s: %w",name,table.Names[j],e)}
                         vals[j]=v
                     }
