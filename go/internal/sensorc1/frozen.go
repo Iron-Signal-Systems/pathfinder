@@ -29,6 +29,9 @@ type FrozenSummary struct {
     Records      int64
     ByStream     map[sensoringest.Stream]int64
     StoredSHA256 map[string]string
+    // Local pipeline telemetry: summed worker durations, not wall-clock.
+    LocalReaderWorkers, LocalPreparationWorkers, LocalPeakRawQueue int
+    LocalReadTime, LocalPrepareTime, LocalAdmissionTime time.Duration
 }
 type frozenSegment struct {
     path   string
