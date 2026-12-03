@@ -47,9 +47,11 @@ func run()error{
     minWorkers:=f.Int("sql-workers-min",0,"minimum SQL workers; writer default 1, B default 2")
     slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
     bulkRecords:=f.Int("bulk-group-records",0,"writer-only bulk group target 1..250000; zero selects original path")
+    bProof:=f.String("b-proof","exact","verifier proof: exact audit or commit-ready relational")
     poll:=f.Duration("poll",100*time.Millisecond,"B completion wait interval")
     maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
     if err:=f.Parse(os.Args[1:]);err!=nil{return err}
+    if (*bProof!="exact"&&*bProof!="relational")||(*mode=="writer"&&*bProof!="exact"){return errors.New("invalid verifier proof mode")}
     if f.NArg()!=0||(*mode!="writer"&&*mode!="verifier")||
         *sensor==""||*uuid==""||*manifest==""||*files<1||*batches<1||*records<1||
         !filepath.IsAbs(*root)||!filepath.IsAbs(*rosterPath)||*role==""||*socket==""{
@@ -131,15 +133,27 @@ func run()error{
     if os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("B refuses writer approval environment")}
     fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,*readers,*preparers,*minWorkers,*workers,*rosterSHA)
     resourceStart:=localProcessUsage()
-    result,err:=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
-        sensorc1.LocalBOptions{ReaderWorkers:*readers,PreparationWorkers:*preparers,MinSQLWorkers:*minWorkers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},
-        func(p sensorc1.BVerificationProgress){
-            fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
-        })
+    progress:=func(p sensorc1.BVerificationProgress){
+        fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
+    }
+    var result sensorc1.LocalBResult
+    if *bProof=="relational"{
+        fmt.Println("PATHFINDER_C1_LOCAL_B_PROOF mode=relational source=operator_pinned_roster decompression=0 projection=0 exact_field_audit=false")
+        result,err=sensorc1.RunLocalCommitReadyB(ctx,*root,r,*manifest,*socket,*role,*maxWait,progress)
+    }else{
+        fmt.Println("PATHFINDER_C1_LOCAL_B_PROOF mode=exact independent_source_replay=true")
+        result,err=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
+            sensorc1.LocalBOptions{ReaderWorkers:*readers,PreparationWorkers:*preparers,MinSQLWorkers:*minWorkers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},progress)
+    }
     if err!=nil{return err}
     printSourceMetrics("verifier",result.Source)
     printProcessUsage("verifier",resourceStart,result.VerifiedRecords)
     fmt.Printf("PATHFINDER_C1_LOCAL_B_WORKERS opened=%d peak=%d retired=%d\n",result.WorkersOpened,result.PeakWorkers,result.WorkersRetired)
+    if *bProof=="relational"{
+        fmt.Printf("PATHFINDER_C1_LOCAL_B_RELATIONAL_PASS files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false exact_field_audit=false\n",
+            result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
+        return nil
+    }
     fmt.Printf("PATHFINDER_C1_LOCAL_B_VERIFIED files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false\n",
         result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
     return nil
