@@ -56,7 +56,7 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
         mu.Unlock()
     }
     jobs:=make(chan sensorsor.BatchSQL,o.SQLWorkers)
-    group:=newLocalAdaptiveGroup(ctx,o.MinSQLWorkers,o.SQLWorkers,func()int{return len(jobs)},func(retire <-chan struct{}){
+    group:=newLocalAdaptiveGroup(ctx,o.MinSQLWorkers,o.SQLWorkers,func()int{return len(jobs)},func(retire <-chan struct{},setBusy func(bool)){
             worker,e:=factory(ctx)
             if e!=nil{fail(e);return}
             if worker==nil{fail(errors.New("C1 local B: nil verifier worker"));return}
@@ -75,7 +75,10 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
                         if ctx.Err()==nil{fail(worker.VerifyFinalCatalog(ctx))}
                         return
                     }
-                    if e=worker.VerifyCommitted(ctx,plan,o.Poll,o.MaxWait);e!=nil{
+                    setBusy(true)
+                    e=worker.VerifyCommitted(ctx,plan,o.Poll,o.MaxWait)
+                    setBusy(false)
+                    if e!=nil{
                         fail(fmt.Errorf("C1 local B batch %s: %w",plan.BatchUUID,e))
                         return
                     }
