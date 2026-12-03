@@ -114,7 +114,7 @@ func(v *LocalPGVerifier)verifyReadyGroup(ctx context.Context,sensor string,s *lo
     counts,sizes,starts:=make([]int64,0,len(group)),make([]int64,0,len(group)),make([]int64,0,len(group))
     for _,b:=range group{ids=append(ids,b.UUID);wires=append(wires,b.WireID);hashes=append(hashes,b.SHA256);refs=append(refs,fmt.Sprintf("frozen-replay:%s#%s",s.path,b.WireID));counts=append(counts,int64(b.Records));sizes=append(sizes,int64(b.Bytes));starts=append(starts,b.start)}
     var ok bool
-    if err=tx.QueryRow(ctx,`SELECT count(*)=1 AND COALESCE(bool_and(sensor_id=$2::text::uuid AND stream=$3 AND source_filename=$4 AND stored_sha256=$5 AND stored_bytes=$6 AND record_count=$7 AND custody_reference=$8),false) FROM pathfinder.sensor_segment WHERE segment_id=$1::text::uuid OR (sensor_id=$2::text::uuid AND stream=$3 AND stored_sha256=$5)`,s.id,sensor,string(s.stream),filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,s.path).Scan(&ok);err!=nil{return err}
+    if err=tx.QueryRow(ctx,`SELECT count(*)=1 AND COALESCE(bool_and(segment_id=$1::text::uuid AND sensor_id=$2::text::uuid AND stream=$3 AND source_filename=$4 AND stored_sha256=$5 AND stored_bytes=$6 AND record_count=$7 AND custody_reference=$8),false) FROM pathfinder.sensor_segment WHERE segment_id=$1::text::uuid OR (sensor_id=$2::text::uuid AND stream=$3 AND stored_sha256=$5)`,s.id,sensor,string(s.stream),filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,s.path).Scan(&ok);err!=nil{return err}
     if !ok{return errors.New("C1 ready B: segment custody mismatch")}
     if err=tx.QueryRow(ctx,`WITH e AS (SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::bigint[]) AS x(id,wire,hash,ref,n,bytes))
         SELECT count(*)=cardinality($1::text[]) AND COALESCE(bool_and(
