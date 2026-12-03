@@ -68,84 +68,9 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
 
 func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
     expectedManifest string,workers,prepareMax int,native bool,emit func(sensorsor.BatchSQL)error,downstreamBlocked ...func()int)(FrozenSummary,error){
-    summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
-        StoredSHA256:map[string]string{}}
-    if ctx==nil || emit==nil || workers<1 || workers>32 || prepareMax<0 || prepareMax>32 || !filepath.IsAbs(root) ||
-        !safeID.MatchString(roster.SensorID) || !uuidPattern.MatchString(roster.SensorUUID) ||
-        !localDigest(expectedManifest) || roster.ManifestSHA256!=expectedManifest ||
-        roster.Files<1 || roster.Batches<1 || roster.Records<1 ||
-        roster.Files!=len(roster.Segments) {
-        return summary,errors.New("C1 local frozen: invalid accepted roster or pin")
-    }
-    files:=map[string]LocalFrozenSegment{}
-    batches:=map[string]bool{}
-    var total int64
-    for _,s:=range roster.Segments {
-        if err:=ctx.Err();err!=nil{return summary,err}
-        rel:=s.RelativePath
-        if rel=="." || rel=="" || filepath.IsAbs(rel) || filepath.ToSlash(filepath.Clean(rel))!=rel ||
-            strings.HasPrefix(rel,"../") || rel==".." || strings.ContainsAny(rel,"\\\r\n\x00") ||
-            !localDigest(s.SHA256) || s.StoredBytes<1 || s.Records<1 || len(s.Batches)==0 {
-            return summary,fmt.Errorf("C1 local frozen: invalid segment %q",rel)
-        }
-        if _,exists:=files[rel];exists{return summary,errors.New("C1 local frozen: duplicate segment")}
-        stream,err:=frozenStream(root,filepath.Join(root,rel))
-        if err!=nil{return summary,err}
-        if !strings.HasSuffix(rel,".jsonl.gz") && !strings.HasSuffix(rel,".jsonl.active"){
-            return summary,errors.New("C1 local frozen: unsupported source extension")
-        }
-        var count int64
-        for i,b:=range s.Batches {
-            wire:=fmt.Sprintf("frozen-v1-%s-%04d",s.SHA256[:32],i+1)
-            id:=sensorsor.ID("frozen-import-batch-v1",roster.SensorUUID,string(stream),wire)
-            if b.WireID!=wire || b.UUID!=id || batches[id] ||
-                !localDigest(b.SHA256) || b.Bytes<1 || b.Bytes>FrozenChunkBytes ||
-                b.Records<1 || b.Records>FrozenChunkRecords ||
-                int64(b.Records)>s.Records-count {
-                return summary,fmt.Errorf("C1 local frozen: invalid accepted batch %s/%d",rel,i+1)
-            }
-            batches[id]=true
-            count+=int64(b.Records)
-        }
-        if count!=s.Records || count>roster.Records-total {
-            return summary,errors.New("C1 local frozen: segment count mismatch")
-        }
-        total+=count
-        files[rel]=s
-        summary.StoredSHA256[rel]=s.SHA256
-    }
-    if total!=roster.Records || len(batches)!=roster.Batches {
-        return summary,errors.New("C1 local frozen: roster totals mismatch")
-    }
-    digest,err:=FrozenArchiveFingerprint(summary)
-    if err!=nil || digest!=expectedManifest {
-        return summary,errors.New("C1 local frozen: accepted file manifest mismatch")
-    }
-    // Metadata-only inventory: no decompression, hashing or projection here.
-    seen:=map[string]bool{}
-    err=filepath.WalkDir(root,func(path string,d os.DirEntry,e error)error{
-        if e!=nil{return e}
-        if d.IsDir(){return nil}
-        if !d.Type().IsRegular(){return fmt.Errorf("C1 local frozen: nonregular archive entry %s",path)}
-        rel,e:=filepath.Rel(root,path);if e!=nil{return e}
-        rel=filepath.ToSlash(rel)
-        s,ok:=files[rel]
-        if !ok {
-            base:=filepath.Base(path)
-            if strings.Contains(base,".jsonl")||strings.HasPrefix(base,"observations-")||
-                strings.HasPrefix(base,"conntrack-")||strings.HasPrefix(base,"endpoint-identity-")||
-                strings.HasPrefix(base,"health-"){
-                return fmt.Errorf("C1 local frozen: unexpected evidence file %s",rel)
-            }
-            return nil
-        }
-        info,e:=d.Info();if e!=nil{return e}
-        if info.Size()!=s.StoredBytes{return fmt.Errorf("C1 local frozen: stored length differs %s",rel)}
-        seen[rel]=true
-        return nil
-    })
+    if emit==nil||workers<1||workers>32||prepareMax<0||prepareMax>32{return FrozenSummary{},errors.New("C1 local frozen: invalid worker or emit configuration")}
+    summary,err:=validateLocalFrozenInventory(ctx,root,roster,expectedManifest)
     if err!=nil{return summary,err}
-    if len(seen)!=len(files){return summary,errors.New("C1 local frozen: missing accepted segment")}
     // A gzip stream is sequential, but projection of its already bounded
     // original batches is independent. Keep a separate global raw queue
     // and preparation pool so the last large segment can occupy all
@@ -331,3 +256,89 @@ func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment
     }
     return nil
 }
+
+// Validate only the pinned roster, deterministic identities, source path and
+// stored lengths. No JSONL decompression or record projection. This is a
+// metadata trust check, not a cryptographic revalidation of source contents.
+func validateLocalFrozenInventory(ctx context.Context,root string,roster LocalFrozenRoster,expectedManifest string)(FrozenSummary,error){
+    summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
+        StoredSHA256:map[string]string{}}
+    if ctx==nil || !filepath.IsAbs(root) ||
+        !safeID.MatchString(roster.SensorID) || !uuidPattern.MatchString(roster.SensorUUID) ||
+        !localDigest(expectedManifest) || roster.ManifestSHA256!=expectedManifest ||
+        roster.Files<1 || roster.Batches<1 || roster.Records<1 ||
+        roster.Files!=len(roster.Segments) {
+        return summary,errors.New("C1 local frozen: invalid accepted roster or pin")
+    }
+    files:=map[string]LocalFrozenSegment{}
+    batches:=map[string]bool{}
+    var total int64
+    for _,s:=range roster.Segments {
+        if err:=ctx.Err();err!=nil{return summary,err}
+        rel:=s.RelativePath
+        if rel=="." || rel=="" || filepath.IsAbs(rel) || filepath.ToSlash(filepath.Clean(rel))!=rel ||
+            strings.HasPrefix(rel,"../") || rel==".." || strings.ContainsAny(rel,"\\\r\n\x00") ||
+            !localDigest(s.SHA256) || s.StoredBytes<1 || s.Records<1 || len(s.Batches)==0 {
+            return summary,fmt.Errorf("C1 local frozen: invalid segment %q",rel)
+        }
+        if _,exists:=files[rel];exists{return summary,errors.New("C1 local frozen: duplicate segment")}
+        stream,err:=frozenStream(root,filepath.Join(root,rel))
+        if err!=nil{return summary,err}
+        if !strings.HasSuffix(rel,".jsonl.gz") && !strings.HasSuffix(rel,".jsonl.active"){
+            return summary,errors.New("C1 local frozen: unsupported source extension")
+        }
+        var count int64
+        for i,b:=range s.Batches {
+            wire:=fmt.Sprintf("frozen-v1-%s-%04d",s.SHA256[:32],i+1)
+            id:=sensorsor.ID("frozen-import-batch-v1",roster.SensorUUID,string(stream),wire)
+            if b.WireID!=wire || b.UUID!=id || batches[id] ||
+                !localDigest(b.SHA256) || b.Bytes<1 || b.Bytes>FrozenChunkBytes ||
+                b.Records<1 || b.Records>FrozenChunkRecords ||
+                int64(b.Records)>s.Records-count {
+                return summary,fmt.Errorf("C1 local frozen: invalid accepted batch %s/%d",rel,i+1)
+            }
+            batches[id]=true
+            count+=int64(b.Records)
+        }
+        if count!=s.Records || count>roster.Records-total {
+            return summary,errors.New("C1 local frozen: segment count mismatch")
+        }
+        total+=count
+        files[rel]=s
+        summary.StoredSHA256[rel]=s.SHA256
+    }
+    if total!=roster.Records || len(batches)!=roster.Batches {
+        return summary,errors.New("C1 local frozen: roster totals mismatch")
+    }
+    digest,err:=FrozenArchiveFingerprint(summary)
+    if err!=nil || digest!=expectedManifest {
+        return summary,errors.New("C1 local frozen: accepted file manifest mismatch")
+    }
+    // Metadata-only inventory: no decompression, hashing or projection here.
+    seen:=map[string]bool{}
+    err=filepath.WalkDir(root,func(path string,d os.DirEntry,e error)error{
+        if e!=nil{return e}
+        if d.IsDir(){return nil}
+        if !d.Type().IsRegular(){return fmt.Errorf("C1 local frozen: nonregular archive entry %s",path)}
+        rel,e:=filepath.Rel(root,path);if e!=nil{return e}
+        rel=filepath.ToSlash(rel)
+        s,ok:=files[rel]
+        if !ok {
+            base:=filepath.Base(path)
+            if strings.Contains(base,".jsonl")||strings.HasPrefix(base,"observations-")||
+                strings.HasPrefix(base,"conntrack-")||strings.HasPrefix(base,"endpoint-identity-")||
+                strings.HasPrefix(base,"health-"){
+                return fmt.Errorf("C1 local frozen: unexpected evidence file %s",rel)
+            }
+            return nil
+        }
+        info,e:=d.Info();if e!=nil{return e}
+        if info.Size()!=s.StoredBytes{return fmt.Errorf("C1 local frozen: stored length differs %s",rel)}
+        seen[rel]=true
+        return nil
+    })
+    if err!=nil{return summary,err}
+    if len(seen)!=len(files){return summary,errors.New("C1 local frozen: missing accepted segment")}
+    return summary,nil
+}
+
