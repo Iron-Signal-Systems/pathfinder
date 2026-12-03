@@ -9,7 +9,7 @@ Maximize verified source records per unit of CPU, memory, disk I/O and database 
 ## Concurrency contract
 
 - Source preparation: adaptive 1–16 workers per writer process, with lower configurable ceilings.
-- SQL writer: adaptive 8–32 workers across ALL sources and evidence families in the local writer, not 8–32 per sensor or family.
+- SQL writer: adaptive 1–32 workers across ALL sources and evidence families in the local writer, not 1–32 per sensor or family.
 - Independent B: adaptive 1–8 SQL verifier workers across ALL sources in the verifier process, not a pool per sensor.
 - Segment decompression is bounded and separately adaptive. Preparation and verification must not create an unbounded queue or multiply worker limits by source count.
 - Scaling decisions must consider shared-host CPU headroom, queue pressure and downstream health. Excess workers retire only at safe batch boundaries. Neither a full queue nor a target rate alone justifies expansion.
