@@ -11,6 +11,7 @@ import (
     "os"
     "path/filepath"
     "sync"
+    "sync/atomic"
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
@@ -56,8 +57,25 @@ type localReadyJob struct{
     segment *localReadySegment
     batches []localReadyBatch
     records int
+    bytes int64
 }
-const localReadyGroupRecords=50000 // proof latency ceiling, not a fill requirement
+const localReadyMaxBytes int64=4<<30 // aggregate outstanding original custody bytes; never a fill target
+
+// Keep original batches intact. Split only for available parallel work or
+// the 4 GiB custody-byte ceiling; no record-count transaction limit.
+func localReadyTake(s *localReadySegment,ready map[string]bool,capacity,share int64)localReadyJob{
+    j:=localReadyJob{segment:s}
+    if capacity<=0{return j}
+    limit:=min(capacity,localReadyMaxBytes)
+    for _,b:=range s.Batches{
+        p,ok:=s.pending[b.UUID];if !ok||!ready[b.UUID]{continue}
+        n:=int64(p.Bytes)
+        if n>limit-j.bytes{break}
+        if len(j.batches)>0&&j.bytes>=share{break}
+        j.batches=append(j.batches,p);j.records+=p.Records;j.bytes+=n
+    }
+    return j
+}
 
 func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,maxWait time.Duration,onProgress func(BVerificationProgress))(LocalBResult,error){
     return RunLocalCommitReadyBAdaptive(parent,root,r,manifest,socket,role,LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:maxWait},onProgress)
@@ -78,6 +96,8 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
     if _,err=v.conn.Exec(ctx,"LISTEN pathfinder_c1_commit_ready");err!=nil{return result,err}
     jobs:=make(chan localReadyJob,o.MaxSQLWorkers*2)
     var mu sync.Mutex
+    var outstanding atomic.Int64
+    returned:=make(chan struct{},1)
     var failure error
     lastProgress:=time.Now()
     var explained sync.Map
@@ -106,6 +126,8 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
                 lastProgress=time.Now()
                 if onProgress!=nil{onProgress(BVerificationProgress{Batches:result.VerifiedBatches,Records:result.VerifiedRecords,ExpectedRecords:r.Records,Elapsed:time.Since(began)})}
                 mu.Unlock()
+                outstanding.Add(-j.bytes)
+                select{case returned<-struct{}{}:default:}
             }
         }
     })
@@ -120,27 +142,32 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
             ready:=make(map[string]bool)
             for rows.Next(){var id string;if e=rows.Scan(&id);e!=nil{rows.Close();return e};ready[id]=true}
             e=rows.Err();rows.Close();if e!=nil{return e}
-            // Round-robin segments, one bounded group per segment per
-            // pass. A large segment must not monopolize the proof queue.
+            // Distribute currently ready custody among potential workers,
+            // but never wait for a target size. Credits cover queued and
+            // executing jobs until independent proof succeeds.
             for len(ready)>0{
                 before:=assigned
+                var readyBytes int64
+                for _,s:=range segments{for id,p:=range s.pending{if ready[id]{readyBytes+=int64(p.Bytes)}}}
+                // A dynamic fair share, not a configured batch size.
+                // Leave enough independent work for the adaptive pool,
+                // including when only one segment has a ready backlog.
+                share:=max(int64(1),(readyBytes+int64(o.MaxSQLWorkers)-1)/int64(o.MaxSQLWorkers))
                 for _,s:=range segments{
-                    group:=make([]localReadyBatch,0,localReadyGroupRecords/FrozenChunkRecords+1)
-                    records:=0
-                    for _,b:=range s.Batches{
-                        p,ok:=s.pending[b.UUID];if !ok||!ready[b.UUID]{continue}
-                        if records+p.Records>localReadyGroupRecords&&len(group)>0{break}
-                        group=append(group,p);records+=p.Records
-                    }
-                    if len(group)==0{continue}
+                    j:=localReadyTake(s,ready,localReadyMaxBytes-outstanding.Load(),share)
+                    if len(j.batches)==0{continue}
+                    outstanding.Add(j.bytes)
                     select{
-                    case <-ctx.Done():return ctx.Err()
-                    case jobs<-localReadyJob{segment:s,batches:group,records:records}:
+                    case <-ctx.Done():outstanding.Add(-j.bytes);return ctx.Err()
+                    case jobs<-j:
                     }
-                    for _,b:=range group{delete(s.pending,b.UUID);delete(ready,b.UUID)}
-                    assigned+=len(group)
+                    for _,b:=range j.batches{delete(s.pending,b.UUID);delete(ready,b.UUID)}
+                    assigned+=len(j.batches)
                 }
-                if assigned==before{return errors.New("C1 ready B: unmatched durable identities")}
+                if assigned==before{
+                    if outstanding.Load()==0{return errors.New("C1 ready B: unmatched durable identities or oversized original")}
+                    select{case <-ctx.Done():return ctx.Err();case <-returned:}
+                }
             }
             if assigned==r.Batches{break}
             mu.Lock();stalled:=time.Since(lastProgress)>o.MaxWait;mu.Unlock()
@@ -159,6 +186,7 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
     result.WorkersOpened=stats.Started;result.PeakWorkers=stats.Peak;result.WorkersRetired=stats.Retired
     if failure!=nil{return result,failure}
     if err=parent.Err();err!=nil{return result,err}
+    if outstanding.Load()!=0{return result,errors.New("C1 ready B: outstanding custody credit mismatch")}
     if result.VerifiedRecords!=r.Records||result.VerifiedBatches!=int64(r.Batches){return result,errors.New("C1 ready B: source totals mismatch")}
     if err=v.VerifyFinalCatalog(parent);err!=nil{return result,err}
     if _,err=validateLocalFrozenInventory(parent,root,r,manifest);err!=nil{return result,err}
