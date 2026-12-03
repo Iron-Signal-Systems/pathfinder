@@ -51,6 +51,7 @@ type localBulkDispatcher struct{
     completed chan *localBulkGroup
     runnable atomic.Int64
     finishedRecords,finishedUnits atomic.Int64
+    activeWorkers atomic.Int64
     pressure atomic.Bool
     blocked,peakBlocked atomic.Int64
     mu sync.Mutex
@@ -112,6 +113,10 @@ func(p *localBulkDispatcher)dispatch()error{
     var queues [4][]*localBulkGroup
     var budget localBulkBudget
     nextFamily:=0
+    executing:=0
+    targetRecords:=10000 // startup estimate, not a transaction ceiling
+    const targetServiceTime=time.Second
+    const idleReleaseAge=250*time.Millisecond
     input:=p.input
     var pending *localBulkMeasured
     flush:=func(key string,g *localBulkGroup){
@@ -132,14 +137,25 @@ func(p *localBulkDispatcher)dispatch()error{
         if err:=p.ctx.Err();err!=nil{return err}
         now:=time.Now()
         for key,g:=range open{if g.due(now)||input==nil{flush(key,g)}}
-        // When SQL has no runnable or executing work, release a useful
-        // partial group instead of waiting out the maximum age.
-        if p.runnable.Load()==0 && len(open)>0 && budget.records>0 {
-            openRecords:=0
-            var largestKey string
-            var largest *localBulkGroup
-            for key,g:=range open{openRecords+=g.records;if largest==nil||g.records>largest.records{largestKey,largest=key,g}}
-            if openRecords==budget.records && largest!=nil && now.Sub(largest.first)>=250*time.Millisecond {flush(largestKey,largest)}
+        // Keep the next available SQL slot supplied; only accumulate
+        // large units when existing workers already have sufficient work.
+        // The soft target follows measured transaction service time.
+        active:=max(1,int(p.activeWorkers.Load()))
+        readyCount:=int(p.runnable.Load())
+        for key,g:=range open{
+            if g.records>=targetRecords && readyCount<active {
+                flush(key,g);readyCount++
+            }
+        }
+        free:=active-executing-readyCount
+        for free>0{
+            var key string
+            var oldest *localBulkGroup
+            for k,g:=range open{
+                if now.Sub(g.first)>=idleReleaseAge && (oldest==nil||g.first.Before(oldest.first)){key,oldest=k,g}
+            }
+            if oldest==nil{break}
+            flush(key,oldest);free--
         }
         if pending!=nil{
             if budget.fits(*pending){
@@ -194,8 +210,18 @@ func(p *localBulkDispatcher)dispatch()error{
         case out<-unit:
             queues[family][0]=nil;queues[family]=queues[family][1:]
             nextFamily=(family+1)%len(queues)
-            p.runnable.Add(-1)
+            p.runnable.Add(-1);executing++
         case done:=<-p.completed:
+            executing--
+            if executing<0{return errors.New("C1 bulk: negative executing count")}
+            if done.serviceTime>0 {
+                // EWMA of records sustainable in one second of actual
+                // worker service. Clamp to original and configured limits.
+                estimate:=float64(done.records)*float64(targetServiceTime)/float64(done.serviceTime)
+                estimate=max(float64(min(FrozenChunkRecords,p.limits.Records)),min(float64(p.limits.Records),estimate))
+                targetRecords=int(0.75*float64(targetRecords)+0.25*estimate)
+                targetRecords=max(min(FrozenChunkRecords,p.limits.Records),min(p.limits.Records,targetRecords))
+            }
             budget.release(done)
             if budget.records<0||budget.source<0||budget.projected<0{return errors.New("C1 bulk: negative credit ledger")}
         }
@@ -218,7 +244,9 @@ func(p *localBulkDispatcher)worker(retire <-chan struct{},busy func(bool)){
         case g,ok:=<-p.ready:
             if !ok{return}
             busy(true)
+            began:=time.Now()
             result,err:=w.commitBulkGroup(p.ctx,g)
+            g.serviceTime=time.Since(began)
             if err==nil&&(result.NewRecords+result.ReplayedRecords!=int64(g.records)||
                 result.NewBatches+result.ReplayedBatches!=int64(len(g.plans))){
                 err=errors.New("C1 bulk: SQL unit reconciliation mismatch")
@@ -254,9 +282,10 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
         input:make(chan localBulkMeasured),ready:make(chan *localBulkGroup),completed:make(chan *localBulkGroup,o.MaxWorkers),
         metrics:LocalPoolMetrics{Families:map[string]LocalFamilyMetrics{}}}
     for _,name:=range localFamilyNames{p.metrics.Families[name]=LocalFamilyMetrics{}}
+    p.activeWorkers.Store(int64(o.MinWorkers))
     var feedback localBulkSQLFeedback
     workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.runnable.Load())},p.worker,localHostCPU,
-        func(now time.Time,workers,busy,pending int)(bool,bool){return feedback.observe(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load())})
+        func(now time.Time,workers,busy,pending int)(bool,bool){p.activeWorkers.Store(int64(workers));return feedback.observe(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load())})
     done:=make(chan struct{})
     go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
     if err:=source(ctx,p.admit,func()int{if p.pressure.Load(){return 1};return 0});err!=nil{p.fail(err)}
