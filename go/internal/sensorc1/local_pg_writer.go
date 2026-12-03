@@ -7,6 +7,7 @@ import (
     "encoding/json"
     "errors"
     "fmt"
+    "math"
     "net"
     "net/netip"
     "path/filepath"
@@ -204,6 +205,65 @@ func(c localValueCache) value(oid uint32,s string)(any,error){
     }
 }
 
+// Native cells never pass through decimal/time/address strings. Keep the
+// historical NULL sentinel and exact integer bounds used by text COPY.
+// A catalog/type mismatch must fail closed, not fall back to coercion.
+func localNativeCopyValue(cache localValueCache,oid uint32,v any)(any,error){
+    switch x:=v.(type){
+    case nil:return nil,nil
+    case string:return cache.value(oid,x)
+    case bool:
+        if oid==pgtype.BoolOID{return x,nil}
+    case int:
+        return localNativeCopyValue(cache,oid,int64(x))
+    case int64:
+        if oid==pgtype.Int8OID{return x,nil}
+        if oid==pgtype.Int4OID&&x>=math.MinInt32&&x<=math.MaxInt32{return int32(x),nil}
+    case uint64:
+        if x<=math.MaxInt64{return localNativeCopyValue(cache,oid,int64(x))}
+    case time.Time:
+        if oid==pgtype.TimestamptzOID{return localPGTime(x),nil}
+    case netip.Addr:
+        if oid==pgtype.InetOID&&x.IsValid(){return x,nil}
+    case net.HardwareAddr:
+        if oid==pgtype.MacaddrOID&&len(x)==6{return x,nil}
+    case json.RawMessage:
+        if oid==pgtype.JSONBOID{return x,nil}
+    }
+    return nil,fmt.Errorf("invalid native projected value %T for PostgreSQL type %d",v,oid)
+}
+
+// Bound COPY by BOTH row count and conservative encoded byte estimate,
+// independently of original batch count. Include field lengths and binary
+// framing. No second large buffer or materialization is needed.
+const localCopyMaxBytes = 16 << 20
+func localCopyRowBytes(table *sensorsor.Columns,i int)int{
+    n:=2+4*len(table.Names)
+    if table.NativeRows!=nil{
+        for _,v:=range table.NativeRows[i]{
+            switch x:=v.(type){
+            case nil:
+            case string:n+=len(x)+32
+            case json.RawMessage:n+=len(x)+1
+            default:n+=32
+            }
+        }
+    }else{
+        for _,s:=range table.Rows[i]{n+=len(s)+32}
+    }
+    return n
+}
+func localCopyChunkEnd(table *sensorsor.Columns,start int)(int,int,error){
+    end,total:=start,0
+    for end<table.RowCount()&&end-start<localCopyMaxRows{
+        n:=localCopyRowBytes(table,end)
+        if n>localCopyMaxBytes{return 0,0,errors.New("C1 local SQL: projected row exceeds COPY byte limit")}
+        if total+n>localCopyMaxBytes{break}
+        total+=n;end++
+    }
+    return end,total,nil
+}
+
 // Commit accepts an in-process plan from the trusted local source reader.
 // It never calls Prepare/ValidatePrepared, renders CSV, spawns psql, or
 // transfers work between jails. Metadata, parent/children, and completion
@@ -218,10 +278,11 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
         if !allowed||table==nil||table.Table!=name||len(table.Names)!=len(w.types[name]){
             return result,fmt.Errorf("C1 local SQL: invalid projection table %s",name)
         }
+        if b.Evidence.IsNative()!=(table.NativeRows!=nil)|| (table.NativeRows!=nil&&len(table.Rows)!=0){return result,errors.New("C1 local SQL: mixed native and historical projection")}
         for i,col:=range sensorsor.Schema[name]{if table.Names[i]!=col{return result,errors.New("C1 local SQL: column order changed")}}
     }
     parent:=b.Evidence.Tables[base]
-    if parent==nil||len(parent.Rows)!=b.Evidence.Count{return result,errors.New("C1 local SQL: incomplete parent projection")}
+    if parent==nil||parent.RowCount()!=b.Evidence.Count{return result,errors.New("C1 local SQL: incomplete parent projection")}
     tx,err:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted})
     if err!=nil{return result,err}
     defer tx.Rollback(context.Background())
@@ -265,27 +326,41 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
         table:=b.Evidence.Tables[name]
         if table==nil{continue}
         oids:=w.types[name]
-        for start:=0;start<len(table.Rows);start+=localCopyMaxRows{
-            end:=start+localCopyMaxRows;if end>len(table.Rows){end=len(table.Rows)}
-            chunk:=table.Rows[start:end]
+        // pgx consumes Values synchronously before asking for the next
+        // row. Reuse one bounded row scratch slice per table.
+        vals:=make([]any,len(oids))
+        for start:=0;start<table.RowCount();{
+            end,_,e:=localCopyChunkEnd(table,start)
+            if e!=nil{return result,e}
             copyStart:=time.Now()
             n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder",name},table.Names,
-                pgx.CopyFromSlice(len(chunk),func(i int)([]any,error){
-                    row:=chunk[i]
-                    if len(row)!=len(oids){return nil,errors.New("invalid projected row width")}
-                    vals:=make([]any,len(row))
-                    for j,s:=range row{
-                        v,e:=cache.value(oids[j],s)
-                        if e!=nil{return nil,fmt.Errorf("%s.%s: %w",name,table.Names[j],e)}
-                        vals[j]=v
+                pgx.CopyFromSlice(end-start,func(i int)([]any,error){
+                    index:=start+i
+                    if table.NativeRows!=nil{
+                        row:=table.NativeRows[index]
+                        if len(row)!=len(oids){return nil,errors.New("invalid native projected row width")}
+                        for j,cell:=range row{
+                            v,e:=localNativeCopyValue(cache,oids[j],cell)
+                            if e!=nil{return nil,fmt.Errorf("%s.%s: %w",name,table.Names[j],e)}
+                            vals[j]=v
+                        }
+                    }else{
+                        row:=table.Rows[index]
+                        if len(row)!=len(oids){return nil,errors.New("invalid projected row width")}
+                        for j,s:=range row{
+                            v,e:=cache.value(oids[j],s)
+                            if e!=nil{return nil,fmt.Errorf("%s.%s: %w",name,table.Names[j],e)}
+                            vals[j]=v
+                        }
                     }
                     return vals,nil
                 }))
             result.CopyTime+=time.Since(copyStart)
             if e!=nil{return result,e}
-            if n!=int64(len(chunk)){return result,errors.New("C1 local SQL: short binary COPY")}
+            if n!=int64(end-start){return result,errors.New("C1 local SQL: short binary COPY")}
             result.CopyCalls++
             result.EvidenceRows+=n
+            start=end
         }
     }
     if _,err=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch_index_completion
