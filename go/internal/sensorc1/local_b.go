@@ -15,6 +15,7 @@ import (
 
 type LocalBOptions struct {
     ReaderWorkers, SQLWorkers int
+    PreparationWorkers int // zero retains legacy reader-derived ceiling
     MinSQLWorkers int // zero selects one; SQLWorkers is the ceiling
     Poll, MaxWait time.Duration
 }
@@ -42,7 +43,7 @@ func RunLocalFrozenB(ctx context.Context,root string,roster LocalFrozenRoster,ma
 func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster,manifest string,
     o LocalBOptions,onProgress func(BVerificationProgress),factory func(context.Context)(localBWorker,error))(result LocalBResult,err error){
     if o.MinSQLWorkers==0{o.MinSQLWorkers=1}
-    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>8||o.MinSQLWorkers<1||o.SQLWorkers<o.MinSQLWorkers||o.SQLWorkers>8||
+    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>32||o.PreparationWorkers<0||o.PreparationWorkers>32||o.MinSQLWorkers<1||o.SQLWorkers<o.MinSQLWorkers||o.SQLWorkers>32||
         o.Poll<=0||o.MaxWait<o.Poll{return result,errors.New("C1 local B: invalid bounded reader/SQL worker options")}
     ctx,cancel:=context.WithCancel(parent)
     defer cancel()
@@ -55,7 +56,7 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
         if failure==nil{failure=e;cancel()}
         mu.Unlock()
     }
-    jobs:=make(chan sensorsor.BatchSQL,o.SQLWorkers)
+    jobs:=make(chan sensorsor.BatchSQL,min(o.SQLWorkers,8))
     group:=newLocalAdaptiveGroup(ctx,o.MinSQLWorkers,o.SQLWorkers,func()int{return len(jobs)},func(retire <-chan struct{},setBusy func(bool)){
             worker,e:=factory(ctx)
             if e!=nil{fail(e);return}
@@ -95,7 +96,7 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
                 }
             }
     })
-    summary,e:=streamLocalFrozenParallel(ctx,root,roster,manifest,o.ReaderWorkers,true,func(plan sensorsor.BatchSQL)error{
+    summary,e:=streamLocalFrozenParallel(ctx,root,roster,manifest,o.ReaderWorkers,o.PreparationWorkers,true,func(plan sensorsor.BatchSQL)error{
         select{case <-ctx.Done():return ctx.Err();case jobs<-plan:return nil}
     })
     if e!=nil{fail(e)}
