@@ -4,6 +4,8 @@ package sensorc1
 
 import (
     "context"
+    "encoding/json"
+    "sync"
     "fmt"
     "os"
     "path/filepath"
@@ -189,13 +191,17 @@ func TestActualPostgres18LocalCommitReadyB(t *testing.T){
     if got.err!=nil||got.result.VerifiedRecords!=4||got.result.VerifiedBatches!=4||got.result.Source.Files!=4{
         t.Fatalf("commit-ready B: %+v error=%v writer=%+v",got.result,got.err,metrics)
     }
-    if got.result.Source.LocalReaderWorkers!=0||got.result.Source.LocalPreparationWorkers!=0||got.result.PeakWorkers!=1{
+    if got.result.Source.LocalReaderWorkers!=0||got.result.Source.LocalPreparationWorkers!=0||got.result.PeakWorkers<2||got.result.PeakWorkers>8{
         t.Fatalf("relational proof unexpectedly ran source projection: %+v",got.result)
     }
     // Restart must discover durable committed originals even if NOTIFY
     // occurred before LISTEN. No writer-supplied proof or replay required.
-    again,err:=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil)
+    var planMu sync.Mutex
+    plans:=map[string]int{}
+    again,err:=RunLocalCommitReadyBAdaptive(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:5*time.Second,Explain:func(table string,n int,plan string){planMu.Lock();defer planMu.Unlock();if n>0&&json.Valid([]byte(plan)){plans[table]++}}},nil)
     if err!=nil||again.VerifiedRecords!=4{t.Fatalf("durable ledger recovery: %+v %v",again,err)}
+    if len(plans)!=4{t.Fatalf("expected four valid independent coverage plans: %v",plans)}
+    for table,n:=range plans{if n!=1{t.Fatalf("duplicate EXPLAIN for %s: %d",table,n)}}
     // A matching count in the completion ledger is insufficient if the
     // committed parent ordinal is wrong.
     pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_health SET segment_record_ordinal=segment_record_ordinal+1 WHERE sensor_id='%s';",nativeUUID))
