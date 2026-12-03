@@ -3,6 +3,7 @@
 package sensorreceiver
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,13 +23,17 @@ const BatchPath = "/v1/sensor/batches"
 // against a dedicated sensor trust root before invoking this handler.
 type IdentityPolicy map[string]string
 
+type BatchCustody interface {
+	Preserve(sensoringest.Batch) (sensoringest.CustodyReceipt,error)
+}
+
 type Handler struct {
-	custody    *sensoringest.Custody
+	custody    BatchCustody
 	identities IdentityPolicy
 	slots      chan struct{}
 }
 
-func NewHandler(custody *sensoringest.Custody, identities IdentityPolicy) (*Handler, error) {
+func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, error) {
 	if custody == nil { return nil, fmt.Errorf("custody required") }
 	if len(identities) == 0 { return nil, fmt.Errorf("at least one sensor identity is required") }
 	copyMap := make(IdentityPolicy, len(identities))
@@ -72,8 +77,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		replyError(w,http.StatusRequestEntityTooLarge,"batch_too_large")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(sensoringest.MaxBatchBytes)+1))
-	if err != nil { replyError(w,http.StatusBadRequest,"body_read_failed"); return }
+	// Bound wire bytes and decompressed bytes independently. Only the
+	// authenticated receiver handles compression; downstream reads NDJSON.
+	wire := http.MaxBytesReader(w,r.Body,int64(sensoringest.MaxBatchBytes))
+	defer wire.Close()
+	var input io.Reader=wire
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip":
+		gz,e:=gzip.NewReader(wire)
+		if e!=nil{replyError(w,http.StatusBadRequest,"invalid_gzip");return}
+		defer gz.Close()
+		input=gz
+	default:
+		replyError(w,http.StatusUnsupportedMediaType,"unsupported_content_encoding");return
+	}
+	body, err := io.ReadAll(io.LimitReader(input, int64(sensoringest.MaxBatchBytes)+1))
+	if err != nil { var tooLarge *http.MaxBytesError; if errors.As(err,&tooLarge){replyError(w,http.StatusRequestEntityTooLarge,"batch_too_large");return}; replyError(w,http.StatusBadRequest,"body_read_failed"); return }
 	if len(body) > sensoringest.MaxBatchBytes {
 		replyError(w,http.StatusRequestEntityTooLarge,"batch_too_large")
 		return
