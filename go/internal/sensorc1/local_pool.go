@@ -138,7 +138,7 @@ func(p *localPool)admit(b sensorsor.BatchSQL)error{
     return nil
 }
 
-func(p *localPool)runWorker(retire <-chan struct{}){
+func(p *localPool)runWorker(retire <-chan struct{},setBusy func(bool)){
     worker,err:=p.factory(p.ctx)
     if err!=nil{p.fail(fmt.Errorf("C1 local pool: open SQL worker: %w",err));return}
     if worker==nil{p.fail(errors.New("C1 local pool: nil SQL worker"));return}
@@ -168,7 +168,9 @@ func(p *localPool)runWorker(retire <-chan struct{}){
         }
         if !ok{q[i]=nil;continue}
         if p.ctx.Err()!=nil{return}
+        setBusy(true)
         result,err:=worker.Commit(p.ctx,b)
+        setBusy(false)
         p.mu.Lock()
         if err==nil && result.SourceRows!=int64(b.Evidence.Count){
             err=errors.New("C1 local pool: SQL worker source count mismatch")
