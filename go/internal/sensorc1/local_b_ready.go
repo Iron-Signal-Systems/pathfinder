@@ -190,45 +190,80 @@ func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor stri
         ids,wires,hashes,refs,counts,sizes,sensor,string(s.stream),s.version,s.id,localPGTime(info.ModTime().UTC())).Scan(&ok);err!=nil{return err}
     if !ok{return errors.New("C1 ready B: original batch or completion metadata mismatch")}
     table,err:=readbackBase(string(s.stream));if err!=nil{return err}
-    // Count exact original ordinals, not merely a total. Time partitioned
-    // uniqueness alone does not prevent duplicate ordinals at other times.
-    q:=`WITH e AS (SELECT * FROM unnest($1::text[],$2::bigint[],$3::bigint[]) AS x(id,n,start)),
-        p AS (SELECT d.batch_id,count(*) AS n,count(DISTINCT d.record_ordinal) AS distinct_n,
-            min(d.record_ordinal) AS lo,max(d.record_ordinal) AS hi,min(d.observed_at) AS first_seen,max(d.observed_at) AS last_seen,
-            bool_and(d.sensor_id=$4::text::uuid AND d.stream=$5 AND d.segment_record_ordinal IS NOT NULL
-                AND d.segment_record_ordinal=e.start+d.record_ordinal-1) AS valid
-            FROM pathfinder.`+table+` d JOIN e ON d.batch_id=e.id::uuid GROUP BY d.batch_id)
-        SELECT count(*)=cardinality($1::text[]) AND COALESCE(bool_and(p.n=e.n AND p.distinct_n=e.n AND p.lo=1 AND p.hi=e.n AND p.valid
-            AND p.first_seen=b.first_observed_at AND p.last_seen=b.last_observed_at),false)
-        FROM e JOIN p ON p.batch_id=e.id::uuid JOIN pathfinder.sensor_batch b ON b.batch_id=p.batch_id`
-    if err=tx.QueryRow(ctx,q,ids,counts,starts,sensor,string(s.stream)).Scan(&ok);err!=nil{return err}
-    if !ok{return errors.New("C1 ready B: parent ordinal or timestamp coverage mismatch")}
-    if err=verifyReadyChildCoverage(ctx,tx,table,ids);err!=nil{return err}
+    // A single bounded parent scan supplies both the ordinal proof and
+    // child coverage. Do not materialize large raw JSONB records twice.
+    q,err:=localReadyCoverageSQL(table);if err!=nil{return err}
+    args:=[]any{ids,counts,starts,sensor,string(s.stream)}
+    if explain!=nil{
+        var plan string
+        // EXPLAIN only: no extra table execution, no ANALYZE or SQL writes.
+        if err=tx.QueryRow(ctx,"EXPLAIN (FORMAT JSON, COSTS TRUE) "+q,args...).Scan(&plan);err!=nil{return err}
+        n:=0;for _,b:=range group{n+=b.Records}
+        explain(table,n,plan)
+    }
+    if err=tx.QueryRow(ctx,q,args...).Scan(&ok);err!=nil{return err}
+    if !ok{return errors.New("C1 ready B: parent ordinal, timestamp or child coverage mismatch")}
     return tx.Commit(ctx)
 }
 
-func verifyReadyChildCoverage(ctx context.Context,tx pgx.Tx,table string,ids []string)error{
-    // Verify child cardinality and contiguous child ordinals against the
-    // committed raw evidence. This is relational coverage, not an
-    // independent comparison of every child field to original custody.
-    var queries []string
+// Preserve every old parent and child coverage predicate, but reuse a
+// narrow materialized parent relation. Unexpected children are checked
+// too: a FULL JOIN compares expected nonempty child groups against actual
+// groups, even when the parent has no DNS object at all.
+func localReadyCoverageSQL(table string)(string,error){
+    extra,materialize,childCTE,childProof:="","NOT MATERIALIZED","",""
     switch table{
     case "sensor_observation":
-        queries=append(queries,`WITH p AS MATERIALIZED (SELECT observed_at,observation_id,raw_record FROM pathfinder.sensor_observation WHERE batch_id=ANY($1::text[]::uuid[])),
-            c AS (SELECT d.observation_at,d.observation_id,count(*) n,min(question_ordinal) lo,max(question_ordinal) hi FROM pathfinder.sensor_dns_question d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id) GROUP BY 1,2)
-            SELECT NOT EXISTS(SELECT 1 FROM p LEFT JOIN c ON (c.observation_at,c.observation_id)=(p.observed_at,p.observation_id)
-            WHERE coalesce(c.n,0)<>jsonb_array_length(coalesce(nullif(p.raw_record#>'{observed,dns,questions}','null'::jsonb),'[]'::jsonb)) OR (c.n>0 AND (c.lo<>0 OR c.hi<>c.n-1)))`,
-        `WITH p AS MATERIALIZED (SELECT observed_at,observation_id,raw_record FROM pathfinder.sensor_observation WHERE batch_id=ANY($1::text[]::uuid[])),
-            c AS (SELECT d.observation_at,d.observation_id,d.section,count(*) n,min(record_ordinal) lo,max(record_ordinal) hi FROM pathfinder.sensor_dns_record d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id) GROUP BY 1,2,3)
-            SELECT NOT EXISTS(SELECT 1 FROM p CROSS JOIN (VALUES ('answer','answers'),('authority','authorities'),('additional','additionals')) AS s(section,key)
-            LEFT JOIN c ON (c.observation_at,c.observation_id,c.section)=(p.observed_at,p.observation_id,s.section)
-            WHERE coalesce(c.n,0)<>jsonb_array_length(coalesce(nullif(p.raw_record#>ARRAY['observed','dns',s.key],'null'::jsonb),'[]'::jsonb)) OR (c.n>0 AND (c.lo<>0 OR c.hi<>c.n-1)))`)
+        extra=",d.observation_id,d.raw_record#>'{observed,dns}' AS dns"
+        materialize="MATERIALIZED"
+        childCTE=`, expected_child AS (
+            SELECT p.observed_at,p.observation_id,x.kind,x.n
+            FROM p CROSS JOIN LATERAL (VALUES
+              ('question',jsonb_array_length(coalesce(nullif(p.dns->'questions','null'::jsonb),'[]'::jsonb))),
+              ('answer',jsonb_array_length(coalesce(nullif(p.dns->'answers','null'::jsonb),'[]'::jsonb))),
+              ('authority',jsonb_array_length(coalesce(nullif(p.dns->'authorities','null'::jsonb),'[]'::jsonb))),
+              ('additional',jsonb_array_length(coalesce(nullif(p.dns->'additionals','null'::jsonb),'[]'::jsonb)))
+            ) x(kind,n) WHERE p.dns IS NOT NULL AND x.n>0
+        ), actual_child AS (
+            SELECT d.observation_at AS observed_at,d.observation_id,'question'::text AS kind,
+                count(*) n,min(d.question_ordinal) lo,max(d.question_ordinal) hi
+            FROM pathfinder.sensor_dns_question d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id)
+            GROUP BY 1,2
+            UNION ALL
+            SELECT d.observation_at,d.observation_id,d.section::text,count(*),min(d.record_ordinal),max(d.record_ordinal)
+            FROM pathfinder.sensor_dns_record d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id)
+            GROUP BY 1,2,3
+        )`
+        childProof=` AND NOT EXISTS(
+            SELECT 1 FROM expected_child e FULL JOIN actual_child a USING(observed_at,observation_id,kind)
+            WHERE e.n IS DISTINCT FROM a.n OR a.lo IS DISTINCT FROM 0 OR a.hi IS DISTINCT FROM a.n-1
+        )`
     case "sensor_identity_snapshot":
-        queries=append(queries,`WITH p AS MATERIALIZED (SELECT snapshot_id,raw_record FROM pathfinder.sensor_identity_snapshot WHERE batch_id=ANY($1::text[]::uuid[])),
-            c AS (SELECT d.snapshot_id,count(*) n,min(endpoint_ordinal) lo,max(endpoint_ordinal) hi FROM pathfinder.sensor_identity_endpoint d JOIN p USING(snapshot_id) GROUP BY 1)
-            SELECT NOT EXISTS(SELECT 1 FROM p LEFT JOIN c USING(snapshot_id)
-            WHERE coalesce(c.n,0)<>jsonb_array_length(coalesce(nullif(p.raw_record->'endpoints','null'::jsonb),'[]'::jsonb)) OR (c.n>0 AND (c.lo<>0 OR c.hi<>c.n-1)))`)
+        extra=",d.snapshot_id,jsonb_array_length(coalesce(nullif(d.raw_record->'endpoints','null'::jsonb),'[]'::jsonb)) AS endpoints"
+        materialize="MATERIALIZED"
+        childCTE=`, actual_child AS (
+            SELECT d.snapshot_id,count(*) n,min(d.endpoint_ordinal) lo,max(d.endpoint_ordinal) hi
+            FROM pathfinder.sensor_identity_endpoint d JOIN p USING(snapshot_id) GROUP BY 1
+        )`
+        childProof=` AND NOT EXISTS(
+            SELECT 1 FROM p LEFT JOIN actual_child a USING(snapshot_id)
+            WHERE coalesce(a.n,0)<>p.endpoints OR (a.n>0 AND (a.lo<>0 OR a.hi<>a.n-1))
+        )`
+    case "sensor_conntrack_event","sensor_health":
+    default:return "",errors.New("C1 ready B: unsupported coverage table")
     }
-    for _,q:=range queries{var ok bool;if err:=tx.QueryRow(ctx,q,ids).Scan(&ok);err!=nil{return err};if !ok{return errors.New("C1 ready B: child coverage mismatch")}}
-    return nil
+    return `WITH e AS (SELECT * FROM unnest($1::text[],$2::bigint[],$3::bigint[]) AS x(id,n,start)),
+        p AS `+materialize+` (
+            SELECT d.batch_id,d.record_ordinal,d.observed_at,
+                (d.sensor_id=$4::text::uuid AND d.stream=$5 AND d.segment_record_ordinal IS NOT NULL
+                    AND d.segment_record_ordinal=e.start+d.record_ordinal-1) IS TRUE AS valid`+extra+`
+            FROM pathfinder.`+table+` d JOIN e ON d.batch_id=e.id::uuid
+        ), parent_counts AS (
+            SELECT batch_id,count(*) AS n,count(DISTINCT record_ordinal) AS distinct_n,
+                min(record_ordinal) AS lo,max(record_ordinal) AS hi,min(observed_at) AS first_seen,max(observed_at) AS last_seen,
+                bool_and(valid) AS valid FROM p GROUP BY batch_id
+        )`+childCTE+`
+        SELECT count(*)=cardinality($1::text[]) AND COALESCE(bool_and(p.n=e.n AND p.distinct_n=e.n AND p.lo=1 AND p.hi=e.n AND p.valid
+            AND p.first_seen=b.first_observed_at AND p.last_seen=b.last_observed_at),false)`+childProof+`
+        FROM e JOIN parent_counts p ON p.batch_id=e.id::uuid JOIN pathfinder.sensor_batch b ON b.batch_id=p.batch_id`,nil
 }
