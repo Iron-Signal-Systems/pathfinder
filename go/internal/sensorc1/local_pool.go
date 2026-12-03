@@ -1,8 +1,8 @@
 package sensorc1
 
 // One-jail C1 bounded family dispatcher. All work stays in the SoR process;
-// each SQL worker owns a persistent connection until the finite replay drains.
-// Scale up only on pressure during a replay; no connection churn on idle gaps.
+// Each active SQL worker owns a persistent connection. Excess workers retire
+// cooperatively after their current batch under shared-host pressure or idle gaps.
 import (
     "context"
     "errors"
@@ -60,9 +60,7 @@ type localPool struct{
     factory LocalWorkerFactory
     options LocalPoolOptions
     mu sync.Mutex
-    wg sync.WaitGroup
     queues [4]chan sensorsor.BatchSQL
-    workers,busy int
     failure error
     metrics LocalPoolMetrics
 }
@@ -86,15 +84,17 @@ func RunLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerF
         p.queues[i]=make(chan sensorsor.BatchSQL,o.QueuePerFamily)
         p.metrics.Families[name]=LocalFamilyMetrics{}
     }
-    p.mu.Lock()
-    for i:=0;i<o.MinWorkers;i++{p.startWorkerLocked()}
-    p.mu.Unlock()
+    group:=newLocalAdaptiveGroup(ctx,o.MinWorkers,o.MaxWorkers,func()int{
+        n:=0;for _,q:=range p.queues{n+=len(q)};return n
+    },p.runWorker)
 
     err:=source(ctx,p.admit)
     if err!=nil{p.fail(err)}
     // Source has joined its producers: only now may queues close.
+    group.stopScaling()
     for _,q:=range p.queues{close(q)}
-    p.wg.Wait()
+    stats:=group.wait()
+    p.metrics.PeakWorkers=stats.Peak
     p.mu.Lock()
     defer p.mu.Unlock()
     p.metrics.Elapsed=time.Since(started)
@@ -116,22 +116,6 @@ func(p *localPool)fail(err error){
     p.mu.Unlock()
 }
 
-func(p *localPool)startWorkerLocked(){
-    if p.workers>=p.options.MaxWorkers||p.ctx.Err()!=nil{return}
-    p.workers++
-    if p.workers>p.metrics.PeakWorkers{p.metrics.PeakWorkers=p.workers}
-    p.wg.Add(1)
-    go p.runWorker()
-}
-
-func(p *localPool)scaleLocked(){
-    pending:=0
-    for _,q:=range p.queues{pending+=len(q)}
-    // Outstanding pressure above currently idle/opening capacity. Starting
-    // one worker per admission prevents a single burst opening 32 at once.
-    if pending>p.workers-p.busy{p.startWorkerLocked()}
-}
-
 func(p *localPool)admit(b sensorsor.BatchSQL)error{
     if err:=p.ctx.Err();err!=nil{return err}
     if err:=b.Validate();err!=nil{return err}
@@ -151,13 +135,11 @@ func(p *localPool)admit(b sensorsor.BatchSQL)error{
     m.AdmittedRecords+=int64(b.Evidence.Count)
     if depth:=len(p.queues[i]);depth>m.PeakQueued{m.PeakQueued=depth}
     p.metrics.Families[b.Stream]=m
-    p.scaleLocked()
     p.mu.Unlock()
     return nil
 }
 
-func(p *localPool)runWorker(){
-    defer p.wg.Done()
+func(p *localPool)runWorker(retire <-chan struct{}){
     worker,err:=p.factory(p.ctx)
     if err!=nil{p.fail(fmt.Errorf("C1 local pool: open SQL worker: %w",err));return}
     if worker==nil{p.fail(errors.New("C1 local pool: nil SQL worker"));return}
@@ -173,12 +155,13 @@ func(p *localPool)runWorker(){
     // family cannot spin or prevent another family from completing.
     q:=p.queues
     for q[0]!=nil||q[1]!=nil||q[2]!=nil||q[3]!=nil{
-        if p.ctx.Err()!=nil{return}
+        if p.ctx.Err()!=nil||localRetired(retire){return}
         var b sensorsor.BatchSQL
         var ok bool
         var i int
         select{
         case <-p.ctx.Done():return
+        case <-retire:return
         case b,ok=<-q[0]:i=0
         case b,ok=<-q[1]:i=1
         case b,ok=<-q[2]:i=2
@@ -186,13 +169,8 @@ func(p *localPool)runWorker(){
         }
         if !ok{q[i]=nil;continue}
         if p.ctx.Err()!=nil{return}
-        p.mu.Lock()
-        p.busy++
-        p.scaleLocked()
-        p.mu.Unlock()
         result,err:=worker.Commit(p.ctx,b)
         p.mu.Lock()
-        p.busy--
         if err==nil && result.SourceRows!=int64(b.Evidence.Count){
             err=errors.New("C1 local pool: SQL worker source count mismatch")
         }
