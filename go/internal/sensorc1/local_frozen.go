@@ -151,7 +151,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     preparers:=workers*2
     if workers==1{preparers=1} // preserve serial library wrapper behavior
     rawJobs:=make(chan localRawBatch,preparers)
-    var readersWG,prepWG sync.WaitGroup
+    var readersWG sync.WaitGroup
     var mu sync.Mutex
     var firstErr error
     fail:=func(e error){
@@ -159,48 +159,32 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         if firstErr==nil{firstErr=e;cancel()}
         mu.Unlock()
     }
-    prepActive,prepBusy:=0,0
-    // Called under mu. Grow on actual queue pressure, retain workers until drain.
-    var startPreparerLocked func()
-    startPreparerLocked=func(){
-        if prepActive>=preparers||ctx.Err()!=nil{return}
-        prepActive++
-        summary.LocalPreparationWorkers=prepActive
-        prepWG.Add(1)
-        go func(){
-            defer prepWG.Done()
-            for {
-                select{
-                case <-ctx.Done():return
-                case job,ok:=<-rawJobs:
-                    if !ok{return}
-                    if ctx.Err()!=nil{return}
-                    mu.Lock()
-                    prepBusy++
-                    if len(rawJobs)>prepActive-prepBusy{startPreparerLocked()}
-                    mu.Unlock()
-                    began:=time.Now()
-                    plan,e:=prepareLocalRawBatch(roster,job)
-                    prepTime:=time.Since(began)
-                    began=time.Now()
-                    if e==nil{e=emit(plan)}
-                    waitTime:=time.Since(began)
-                    if e!=nil{fail(fmt.Errorf("C1 local frozen batch %s: %w",job.batch.UUID,e));return}
-                    mu.Lock()
-                    prepBusy--
-                    summary.Batches++
-                    summary.Records+=int64(job.batch.Records)
-                    summary.ByStream[job.stream]+=int64(job.batch.Records)
-                    summary.LocalPrepareTime+=prepTime
-                    summary.LocalAdmissionTime+=waitTime
-                    mu.Unlock()
-                }
+    group:=newLocalAdaptiveGroup(ctx,1,preparers,func()int{return len(rawJobs)},func(retire <-chan struct{}){
+        for {
+            if localRetired(retire){return}
+            select{
+            case <-ctx.Done():return
+            case <-retire:return
+            case job,ok:=<-rawJobs:
+                if !ok{return}
+                if ctx.Err()!=nil{return}
+                began:=time.Now()
+                plan,e:=prepareLocalRawBatch(roster,job)
+                prepTime:=time.Since(began)
+                began=time.Now()
+                if e==nil{e=emit(plan)}
+                waitTime:=time.Since(began)
+                if e!=nil{fail(fmt.Errorf("C1 local frozen batch %s: %w",job.batch.UUID,e));return}
+                mu.Lock()
+                summary.Batches++
+                summary.Records+=int64(job.batch.Records)
+                summary.ByStream[job.stream]+=int64(job.batch.Records)
+                summary.LocalPrepareTime+=prepTime
+                summary.LocalAdmissionTime+=waitTime
+                mu.Unlock()
             }
-        }()
-    }
-    mu.Lock()
-    for i:=0;i<workers;i++{startPreparerLocked()}
-    mu.Unlock()
+        }
+    })
     if workers>len(roster.Segments){workers=len(roster.Segments)}
     summary.LocalReaderWorkers=workers
     for i:=0;i<workers;i++{
@@ -217,7 +201,6 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                         case rawJobs<-job:
                         }
                         mu.Lock()
-                        if len(rawJobs)>prepActive-prepBusy{startPreparerLocked()}
                         summary.LocalReadTime+=job.readTime
                         if depth:=len(rawJobs);depth>summary.LocalPeakRawQueue{summary.LocalPeakRawQueue=depth}
                         mu.Unlock()
@@ -241,7 +224,8 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     close(jobs)
     readersWG.Wait()
     close(rawJobs)
-    prepWG.Wait()
+    stats:=group.drain()
+    summary.LocalPreparationWorkers=stats.Peak
     if firstErr!=nil{return summary,firstErr}
     if err:=ctx.Err();err!=nil{return summary,err}
     if summary.Files!=roster.Files || summary.Batches!=roster.Batches || summary.Records!=roster.Records {
