@@ -50,6 +50,7 @@ type localBulkDispatcher struct{
     ready chan *localBulkGroup
     completed chan *localBulkGroup
     runnable atomic.Int64
+    finishedRecords,finishedUnits atomic.Int64
     pressure atomic.Bool
     blocked,peakBlocked atomic.Int64
     mu sync.Mutex
@@ -234,6 +235,8 @@ func(p *localBulkDispatcher)worker(retire <-chan struct{},busy func(bool)){
             for name,m:=range result.CopyTables{v:=f.CopyTables[name];v.Rows+=m.Rows;v.Calls+=m.Calls;v.Bytes+=m.Bytes;v.Time+=m.Time;f.CopyTables[name]=v}
             p.metrics.Families[g.plans[0].Stream]=f
             p.mu.Unlock()
+            p.finishedRecords.Add(result.NewRecords+result.ReplayedRecords)
+            p.finishedUnits.Add(1)
             select{case <-p.ctx.Done():return;case p.completed<-g:}
             busy(false)
         }
@@ -251,7 +254,9 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
         input:make(chan localBulkMeasured),ready:make(chan *localBulkGroup),completed:make(chan *localBulkGroup,o.MaxWorkers),
         metrics:LocalPoolMetrics{Families:map[string]LocalFamilyMetrics{}}}
     for _,name:=range localFamilyNames{p.metrics.Families[name]=LocalFamilyMetrics{}}
-    workers:=newLocalAdaptiveGroup(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.runnable.Load())},p.worker)
+    var feedback localBulkSQLFeedback
+    workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.runnable.Load())},p.worker,localHostCPU,
+        func(now time.Time,workers,busy,pending int)(bool,bool){return feedback.observe(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load())})
     done:=make(chan struct{})
     go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
     if err:=source(ctx,p.admit,func()int{if p.pressure.Load(){return 1};return 0});err!=nil{p.fail(err)}
