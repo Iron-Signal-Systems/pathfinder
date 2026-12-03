@@ -40,7 +40,7 @@ func TestLocalBulkGroupLimitsAndOriginalIdentity(t *testing.T){
     units:=0
     err=localBulkCopyUnits(g.plans,"sensor_health",func(u localBulkCopyUnit)error{
         units++
-        if u.rows!=2||len(u.spans)!=2||u.bytes>localCopyMaxBytes||
+        if u.rows!=2||len(u.spans)!=2||u.bytes>localBulkCopyMaxBytes||
             u.spans[0].table!=a.Evidence.Tables["sensor_health"]||
             u.spans[1].table!=b.Evidence.Tables["sensor_health"]{t.Fatalf("incorrect original spans: %+v",u)}
         return nil
@@ -57,7 +57,7 @@ func TestLocalBulkCopyUnitsBoundedAcrossOriginals(t *testing.T){
     for i:=range table.Rows{table.Rows[i]=row}
     total,units:=0,0
     err:=localBulkCopyUnits([]sensorsor.BatchSQL{a},"sensor_health",func(u localBulkCopyUnit)error{
-        if u.rows<1||u.rows>localBulkCopyMaxRows||u.bytes>localCopyMaxBytes{t.Fatalf("COPY unit exceeds bounds: %+v",u)}
+        if u.rows<1||u.rows>localBulkCopyMaxRows||u.bytes>localBulkCopyMaxBytes{t.Fatalf("COPY unit exceeds bounds: %+v",u)}
         total+=u.rows;units++;return nil
     })
     if err!=nil||total!=len(table.Rows)||units<2{t.Fatalf("COPY partition: %d %d %v",total,units,err)}
