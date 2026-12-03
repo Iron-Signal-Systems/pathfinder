@@ -132,35 +132,33 @@ func timestamp(s string) (time.Time, string, error) {
 	}
 	return t, t.UTC().Format(time.RFC3339Nano), nil
 }
+type projectionHeader struct {
+	ObservedAt string `json:"observed_at"`
+	TimestampSource string `json:"timestamp_source"`
+}
+
 func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw []byte) error {
 	ordinal := ctx.StartOrdinal + e.Count
 	if ordinal < 1 || segmentOrdinal < 1 {
 		return fmt.Errorf("invalid source ordinals")
 	}
-	var base struct {
-		ObservedAt      string `json:"observed_at"`
-		TimestampSource string `json:"timestamp_source"`
+	// The typed family decode also carries the common source header.
+	// Avoid a separate full JSON scan just to obtain two fields.
+	commonFields := func(base projectionHeader) (time.Time, string, string, string, string, []string, error) {
+		observed, at, err := timestamp(base.ObservedAt)
+		if err != nil { return time.Time{}, "", "", "", "", nil, err }
+		if e.Count == 0 || observed.Before(e.First) { e.First = observed }
+		if e.Count == 0 || observed.After(e.Last) { e.Last = observed }
+		order := strconv.Itoa(ordinal)
+		id := ID("sensor-source-record-v1", ctx.BatchUUID, order)
+		segOrd := int64s(segmentOrdinal)
+		common := []string{at, id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, int64s(observed.UnixNano()), requiredText(base.TimestampSource)}
+		return observed, at, id, order, segOrd, common, nil
 	}
-	if err := json.Unmarshal(raw, &base); err != nil {
-		return err
-	}
-	observed, at, err := timestamp(base.ObservedAt)
-	if err != nil {
-		return err
-	}
-	if e.Count == 0 || observed.Before(e.First) {
-		e.First = observed
-	}
-	if e.Count == 0 || observed.After(e.Last) {
-		e.Last = observed
-	}
-	id := ID("sensor-source-record-v1", ctx.BatchUUID, strconv.Itoa(ordinal))
-	order := strconv.Itoa(ordinal)
-	segOrd := int64s(segmentOrdinal)
-	common := []string{at, id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, int64s(observed.UnixNano()), requiredText(base.TimestampSource)}
 	switch stream {
 	case "observations":
 		var r struct {
+			projectionHeader
 			SensorID string `json:"sensor_id"`
 			Context  struct {
 				Direction              string `json:"direction"`
@@ -213,6 +211,8 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		_, at, id, _, _, common, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		o := r.Observed
 		c := r.Context
 		n := o.Network
@@ -267,6 +267,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		}
 	case "conntrack":
 		var r struct {
+			projectionHeader
 			ID              uint32 `json:"id"`
 			EventType       string `json:"event_type"`
 			SourceNAT       bool   `json:"source_nat"`
@@ -311,6 +312,8 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		_, _, _, _, _, common, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		oi, err := validIP(r.Original.SourceIP)
 		if err != nil {
 			return err
@@ -349,6 +352,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		}
 	case "identity":
 		var r struct {
+			projectionHeader
 			ExpectedIntervalSeconds int64  `json:"expected_interval_seconds"`
 			Source                  string `json:"source"`
 			SourcePath              string `json:"source_path"`
@@ -363,6 +367,8 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
 			return fmt.Errorf("identity expected_interval_seconds missing/invalid")
 		}
@@ -393,6 +399,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		}
 	case "health":
 		var r struct {
+			projectionHeader
 			ExpectedIntervalSeconds int64 `json:"expected_interval_seconds"`
 			Final                   bool  `json:"final"`
 			Capture                 struct {
@@ -410,6 +417,8 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
 			return fmt.Errorf("health expected_interval_seconds missing/invalid")
 		}
