@@ -301,12 +301,17 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
     case SQLNew:
     default:return result,fmt.Errorf("C1 local SQL: refuse partial/conflicting original batch: %s",state)
     }
+    // Concurrent original batches may register the same immutable segment.
+    // PostgreSQL has BOTH a primary UUID and a natural source/hash key.
+    // Targetless DO NOTHING handles either unique-index race; the following
+    // exact metadata comparison is mandatory and rejects genuine conflicts.
     if _,err=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_segment
        (segment_id,sensor_id,stream,source_filename,stored_sha256,stored_bytes,record_count,custody_reference)
        VALUES ($1::text::uuid,$2::text::uuid,$3,$4,$5,$6,$7,$8)
-       ON CONFLICT (sensor_id,stream,stored_sha256) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
        b.SegmentUUID,b.SensorUUID,b.Stream,b.SegmentFilename,b.SegmentSHA,b.SegmentBytes,b.SegmentRecords,b.SegmentReference);err!=nil{return result,err}
-    // A concurrent segment registration may have occurred after inspection.
+    // A fresh READ COMMITTED statement sees a concurrent winning registration.
+    // Never infer equivalence from a skipped insert or suppress a mismatch.
     var segmentOK bool
     if err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_segment
        WHERE segment_id=$1::text::uuid AND sensor_id=$2::text::uuid AND stream=$3
