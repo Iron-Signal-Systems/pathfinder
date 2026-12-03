@@ -12,7 +12,6 @@ import (
     "path/filepath"
     "regexp"
     "strconv"
-    "strings"
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
@@ -159,7 +158,7 @@ func localPGTime(t time.Time)time.Time{
 }
 
 func localCopyValue(oid uint32,s string)(any,error){
-    if s=="\N"{return nil,nil}
+    if s=="\\N"{return nil,nil}
     switch oid{
     case pgtype.TextOID,pgtype.VarcharOID,pgtype.BPCharOID:
         return s,nil
