@@ -25,7 +25,7 @@ grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stag
 [ "$(sha256 -q "$root$roster")" = "$roster_sha" ] || fail "roster pin mismatch"
 mount -p | awk -v dst="$root$archive" '$2==dst && $1=="/work/pathfinder/udm-pro-20261120-0500EST" && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
 if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then fail "existing C1 workers"; fi
-query(){ jexec -U postgres "$jail" /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1" -c "$2"; }
+query(){ jexec -U postgres "$jail" /usr/bin/env PGOPTIONS=-cjit=off /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1" -c "$2"; }
 [ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname IN ('pathfinder_c1_accepted_20261124','pathfinder_c1_partial_20261203') AND NOT datallowconn;")" = 2 ] || fail "preserved databases not locked"
 [ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname='pathfinder' AND NOT has_database_privilege('pf-c1-sor',oid,'CONNECT') AND NOT has_database_privilege('pf-c1-verifier',oid,'CONNECT');")" = 1 ] || fail "canonical isolation not proven"
 [ "$(query postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='$clone';")" = 0 ] || fail "unexpected clone session"
