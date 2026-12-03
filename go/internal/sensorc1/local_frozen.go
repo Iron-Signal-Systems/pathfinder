@@ -267,6 +267,7 @@ type localRawBatch struct {
     preservedAt time.Time
     ordinal int64
     payload []byte
+    verifiedDigest string // computed against pinned roster before ownership transfer
     readTime time.Duration
 }
 
@@ -277,9 +278,9 @@ func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch,native bool)(senso
         sensoringest.Observations:"5",sensoringest.Conntrack:"1",
         sensoringest.Identity:"1",sensoringest.Health:"2",
     }[j.stream]
-    prepared,err:=prepare(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
+    prepared,err:=prepareWithVerifiedDigest(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
         SchemaVersion:version,WireBatchID:b.WireID,BatchUUID:b.UUID,
-        SegmentOrdinalStart:j.ordinal,Payload:j.payload},native)
+        SegmentOrdinalStart:j.ordinal,Payload:j.payload},native,j.verifiedDigest)
     if err!=nil{return zero,err}
     if prepared.Evidence.Count!=b.Records||prepared.PayloadSHA256!=b.SHA256{return zero,errors.New("original batch identity/count mismatch")}
     plan:=sensorsor.BatchSQL{
@@ -315,9 +316,10 @@ func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment
         raw:=make([]byte,b.Bytes)
         if _,err:=io.ReadFull(input,raw);err!=nil{return err}
         h:=sha256.Sum256(raw)
-        if hex.EncodeToString(h[:])!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
+        digest:=hex.EncodeToString(h[:])
+        if digest!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
         if err:=emit(localRawBatch{segment:s,batch:b,stream:stream,path:path,preservedAt:info.ModTime().UTC(),
-            ordinal:ordinal,payload:raw,readTime:time.Since(began)});err!=nil{return err}
+            ordinal:ordinal,payload:raw,verifiedDigest:digest,readTime:time.Since(began)});err!=nil{return err}
         ordinal+=int64(b.Records)
     }
     var extra [1]byte
