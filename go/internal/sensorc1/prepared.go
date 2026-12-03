@@ -96,13 +96,17 @@ func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prep
             return zero, errors.New("C1 prepare: record limit exceeded")
         }
         raw := scanner.Bytes()
-        record, err := sensoringest.Validate(in.Stream, raw, in.SensorID)
-        if err != nil { return zero, fmt.Errorf("C1 prepare: record %d: %w", evidence.Count+1, err) }
-        if record.SchemaVersion != in.SchemaVersion {
-            return zero, fmt.Errorf("C1 prepare: schema mismatch at record %d", evidence.Count+1)
-        }
-        if err := evidence.Append(string(in.Stream), ctx, in.SegmentOrdinalStart+int64(evidence.Count), raw); err != nil {
-            return zero, fmt.Errorf("C1 prepare: projection record %d: %w", evidence.Count+1, err)
+        if native{
+            if err:=evidence.AppendValidatedNative(string(in.Stream),ctx,in.SegmentOrdinalStart+int64(evidence.Count),raw,in.SensorID);err!=nil{
+                return zero,fmt.Errorf("C1 prepare: native record %d: %w",evidence.Count+1,err)
+            }
+        }else{
+            record,err:=sensoringest.Validate(in.Stream,raw,in.SensorID)
+            if err!=nil{return zero,fmt.Errorf("C1 prepare: record %d: %w",evidence.Count+1,err)}
+            if record.SchemaVersion!=in.SchemaVersion{return zero,fmt.Errorf("C1 prepare: schema mismatch at record %d",evidence.Count+1)}
+            if err:=evidence.Append(string(in.Stream),ctx,in.SegmentOrdinalStart+int64(evidence.Count),raw);err!=nil{
+                return zero,fmt.Errorf("C1 prepare: projection record %d: %w",evidence.Count+1,err)
+            }
         }
     }
     if err := scanner.Err(); err != nil { return zero, fmt.Errorf("C1 prepare: scan: %w", err) }
