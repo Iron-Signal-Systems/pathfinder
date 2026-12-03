@@ -1,0 +1,137 @@
+package sensorc1
+
+// C1 consumes only receiver-published raw READY objects. Historical
+// roster metadata preserves original segment identities for this finite
+// development run; it is not the authority for receiver timestamps.
+import (
+    "context"
+    "errors"
+    "fmt"
+    "os"
+    "path/filepath"
+    "sync"
+    "time"
+
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
+)
+
+type receiverReadyOriginal struct{
+    segment *localReadySegment
+    batch localReadyBatch
+    key string
+}
+func receiverReadyOriginals(dir string,r LocalFrozenRoster)([]receiverReadyOriginal,error){
+    segments,err:=localReadySegments(dir,r);if err!=nil{return nil,err}
+    out:=make([]receiverReadyOriginal,0,r.Batches)
+    for _,s:=range segments{
+        s.receiverDir=dir
+        for _,b:=range s.Batches{
+            key,e:=sensoringest.ReadyKey(r.SensorID,s.stream,b.WireID);if e!=nil{return nil,e}
+            out=append(out,receiverReadyOriginal{segment:s,batch:s.pending[b.UUID],key:key})
+        }
+    }
+    return out,nil
+}
+func receiverSegmentReference(s *localReadySegment)string{
+    return "receiver-archive:"+s.SHA256+"/"+filepath.Base(s.RelativePath)
+}
+func receiverBatchReference(key string)string{return "receiver-ready:"+key}
+func checkReceiverReceipt(r LocalFrozenRoster,s *localReadySegment,b localReadyBatch,p sensoringest.ReadyReceipt)error{
+    if p.SensorID!=r.SensorID||p.Stream!=s.stream||p.BatchID!=b.WireID||p.SchemaVersion!=s.version||p.SHA256!=b.SHA256||p.RecordCount!=b.Records||p.PayloadBytes!=b.Bytes{
+        return errors.New("C1 receiver READY: receipt differs from pinned original")
+    }
+    return nil
+}
+func prepareReceiverReady(r LocalFrozenRoster,j receiverReadyOriginal)(sensorsor.BatchSQL,error){
+    var zero sensorsor.BatchSQL
+    p,body,err:=sensoringest.ReadReady(j.segment.receiverDir,j.key);if err!=nil{return zero,err}
+    if err=checkReceiverReceipt(r,j.segment,j.batch,p);err!=nil{return zero,err}
+    s,b:=j.segment,j.batch
+    prepared,err:=prepareWithVerifiedDigest(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:s.stream,SchemaVersion:p.SchemaVersion,WireBatchID:b.WireID,BatchUUID:b.UUID,SegmentOrdinalStart:b.start,Payload:body},true,p.SHA256)
+    if err!=nil{return zero,err}
+    if prepared.Evidence.Count!=p.RecordCount{return zero,errors.New("C1 receiver READY: projection count mismatch")}
+    plan:=sensorsor.BatchSQL{SensorUUID:r.SensorUUID,SegmentUUID:s.id,BatchUUID:b.UUID,Stream:string(s.stream),WireBatchID:b.WireID,SchemaVersion:p.SchemaVersion,SegmentFilename:filepath.Base(s.RelativePath),SegmentSHA:s.SHA256,SegmentReference:receiverSegmentReference(s),SegmentBytes:s.StoredBytes,SegmentRecords:s.Records,SHA:p.SHA256,Reference:receiverBatchReference(j.key),Bytes:p.PayloadBytes,PreservedAt:p.PreservedAt,Evidence:prepared.Evidence}
+    if err=plan.Validate();err!=nil{return zero,err}
+    return plan,nil
+}
+
+// Dispatch only published originals. No workers block waiting for receiver
+// custody. The same downstream admission credits and adaptive SQL pool
+// used in benchmark 12 bound projection and SQL work.
+func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,manifest string,prepareMax int,maxWait time.Duration,emit func(sensorsor.BatchSQL)error,blocked func()int)(FrozenSummary,error){
+    if parent==nil||prepareMax<1||prepareMax>32||maxWait<=0||emit==nil{return FrozenSummary{},errors.New("invalid receiver READY source configuration")}
+    summary,err:=validateLocalFrozenRoster(parent,dir,r,manifest);if err!=nil{return summary,err}
+    originals,err:=receiverReadyOriginals(dir,r);if err!=nil{return summary,err}
+    ctx,cancel:=context.WithCancel(parent);defer cancel()
+    jobs:=make(chan receiverReadyOriginal,min(prepareMax,16))
+    var mu sync.Mutex
+    var firstErr error
+    fail:=func(e error){mu.Lock();if firstErr==nil{firstErr=e;cancel()};mu.Unlock()}
+    workers:=newLocalAdaptiveGroup(ctx,1,prepareMax,func()int{if blocked!=nil&&blocked()>0{return 0};return len(jobs)},func(retire <-chan struct{},busy func(bool)){
+        for{
+            if localRetired(retire){return}
+            select{
+            case <-ctx.Done():return
+            case <-retire:return
+            case j,ok:=<-jobs:
+                if !ok{return}
+                busy(true)
+                began:=time.Now()
+                plan,e:=prepareReceiverReady(r,j)
+                prep:=time.Since(began)
+                began=time.Now()
+                if e==nil{e=emit(plan)}
+                busy(false)
+                if e!=nil{fail(fmt.Errorf("C1 READY %s: %w",j.key,e));return}
+                mu.Lock()
+                summary.Batches++;summary.Records+=int64(j.batch.Records);summary.ByStream[j.segment.stream]+=int64(j.batch.Records)
+                summary.LocalPrepareTime+=prep;summary.LocalAdmissionTime+=time.Since(began)
+                mu.Unlock()
+            }
+        }
+    })
+    dispatch:=func()error{
+        pending:=originals
+        last:=time.Now()
+        for len(pending)>0{
+            next:=make([]receiverReadyOriginal,0,len(pending))
+            for _,j:=range pending{
+                _,e:=os.Lstat(filepath.Join(dir,j.key+".ready.json"))
+                if errors.Is(e,os.ErrNotExist){next=append(next,j);continue}
+                if e!=nil{return e}
+                select{case <-ctx.Done():return ctx.Err();case jobs<-j:}
+                last=time.Now()
+                mu.Lock();summary.LocalPeakRawQueue=max(summary.LocalPeakRawQueue,len(jobs));mu.Unlock()
+            }
+            pending=next
+            if len(pending)==0{break}
+            if time.Since(last)>maxWait{return errors.New("C1 receiver READY: no published custody progress within deadline")}
+            timer:=time.NewTimer(100*time.Millisecond)
+            select{case <-ctx.Done():timer.Stop();return ctx.Err();case <-timer.C:}
+        }
+        return nil
+    }
+    if e:=dispatch();e!=nil{fail(e)}
+    close(jobs)
+    stats:=workers.drain()
+    summary.LocalPreparationWorkers=stats.Peak
+    if firstErr!=nil{return summary,firstErr}
+    if err=parent.Err();err!=nil{return summary,err}
+    if summary.Records!=r.Records||summary.Batches!=r.Batches{return summary,errors.New("C1 receiver READY: incomplete source reconciliation")}
+    summary.Files=r.Files
+    return summary,nil
+}
+
+func RunLocalReceiverWriter(ctx context.Context,dir string,r LocalFrozenRoster,manifest,socket,role,authorization string,maxWait time.Duration,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
+    var summary FrozenSummary
+    if authorization!=CloneWriteAuthorization||o.PreparationWorkers<1||o.PreparationWorkers>32||o.BulkGroupRecords<=0{return summary,LocalPoolMetrics{},errors.New("receiver READY writer requires explicit clone authorization and bulk pool")}
+    source:=func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
+        var e error
+        summary,e=streamReceiverReady(c,dir,r,manifest,o.PreparationWorkers,maxWait,emit,blocked)
+        return e
+    }
+    limits:=defaultLocalBulkLimits();limits.Records=o.BulkGroupRecords
+    metrics,err:=runLocalBulkPool(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)},source)
+    return summary,metrics,err
+}
