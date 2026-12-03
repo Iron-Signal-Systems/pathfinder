@@ -1,0 +1,125 @@
+package sensoringest
+
+// Receiver-owned durable raw custody. Payload is persisted once as NDJSON;
+// metadata is separate. A READY name is published only after both payload
+// and receipt have been synced. The reader must have read-only access.
+import (
+    "bytes"
+    "crypto/sha256"
+    "encoding/hex"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "io"
+    "os"
+    "path/filepath"
+    "time"
+)
+
+const ReadyFormat = "pathfinder-receiver-ready-v1"
+
+type ReadyReceipt struct {
+    Format string `json:"format"`
+    CustodyReceipt
+    SchemaVersion string `json:"schema_version"`
+    PayloadBytes int `json:"payload_bytes"`
+    PreservedAt time.Time `json:"preserved_at"`
+}
+
+type ReadyCustody struct { directory string }
+
+// Provision the directory with receiver ownership and a dedicated reader
+// group. Do not create or change permissions on an existing trust root.
+func OpenReadyCustody(directory string)(*ReadyCustody,error){
+    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory{return nil,errors.New("ready custody: canonical absolute directory required")}
+    info,err:=os.Lstat(directory);if err!=nil{return nil,err}
+    if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0750{return nil,errors.New("ready custody: receiver-owned directory must have mode 0750")}
+    return &ReadyCustody{directory:directory},nil
+}
+
+func ReadyKey(sensor string,stream Stream,batch string)(string,error){
+    if !safeIdentity.MatchString(sensor)||!safeIdentity.MatchString(batch){return "",ErrInvalidBatch}
+    switch stream{case Observations,Conntrack,Identity,Health:default:return "",ErrUnsupported}
+    h:=sha256.Sum256([]byte(ReadyFormat+"\x00"+sensor+"\x00"+string(stream)+"\x00"+batch))
+    return hex.EncodeToString(h[:]),nil
+}
+
+// Publish a fully written immutable file without replacing another
+// receiver worker's existing object. Group permissions never allow writes.
+func readyLink(root,dest string,data []byte)(bool,error){
+    f,err:=os.CreateTemp(root,".pending-ready-");if err!=nil{return false,err}
+    defer os.Remove(f.Name())
+    if err=f.Chmod(0440);err!=nil{f.Close();return false,err}
+    if _,err=f.Write(data);err!=nil{f.Close();return false,err}
+    if err=f.Sync();err!=nil{f.Close();return false,err}
+    if err=f.Close();err!=nil{return false,err}
+    if err=os.Link(f.Name(),dest);err!=nil{if errors.Is(err,os.ErrExist){return false,nil};return false,err}
+    return true,nil
+}
+
+func readReadyFile(path string,max int64)([]byte,error){
+    before,err:=os.Lstat(path);if err!=nil{return nil,err}
+    if !before.Mode().IsRegular()||before.Mode().Perm()!=0440||before.Size()<1||before.Size()>max{return nil,ErrCustodyCorrupt}
+    f,err:=os.Open(path);if err!=nil{return nil,err};defer f.Close()
+    info,err:=f.Stat();if err!=nil{return nil,err}
+    if !os.SameFile(before,info){return nil,ErrCustodyCorrupt}
+    raw,err:=io.ReadAll(io.LimitReader(f,max+1));if err!=nil{return nil,err}
+    after,err:=f.Stat();if err!=nil{return nil,err}
+    if int64(len(raw))!=before.Size()||after.Size()!=before.Size()||!after.ModTime().Equal(before.ModTime()){return nil,ErrCustodyCorrupt}
+    return raw,nil
+}
+
+func (s *ReadyCustody) Preserve(batch Batch)(CustodyReceipt,error){
+    var zero CustodyReceipt
+    if s==nil{return zero,errors.New("ready custody not configured")}
+    key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
+    if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
+    count,err:=validateBatch(batch);if err!=nil{return zero,err}
+    sum:=sha256.Sum256(batch.Payload)
+    r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:hex.EncodeToString(sum[:]),RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
+    payload:=filepath.Join(s.directory,key+".ndjson")
+    receipt:=filepath.Join(s.directory,key+".receipt.json")
+    ready:=filepath.Join(s.directory,key+".ready.json")
+    created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return zero,err}
+    if !created{
+        prior,e:=readReadyFile(payload,MaxBatchBytes);if e!=nil{return zero,e}
+        if !bytes.Equal(prior,batch.Payload){return zero,ErrBatchConflict}
+    }
+    data,err:=json.Marshal(r);if err!=nil{return zero,err}
+    _,err=readyLink(s.directory,receipt,data);if err!=nil{return zero,err}
+    // Read the winning receipt, preserving its timestamp across retries.
+    previous,err:=readReadyFile(receipt,64<<10);if err!=nil{return zero,err}
+    var p ReadyReceipt
+    if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
+    if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved{return zero,ErrCustodyCorrupt}
+    // Payload and receipt are durable before the READY link is visible.
+    if err=syncDirectory(s.directory);err!=nil{return zero,err}
+    err=os.Link(receipt,ready)
+    if err!=nil&&!errors.Is(err,os.ErrExist){return zero,err}
+    if errors.Is(err,os.ErrExist){
+        prior,e:=readReadyFile(ready,64<<10);if e!=nil{return zero,e}
+        if !bytes.Equal(prior,previous){return zero,ErrCustodyCorrupt}
+    }
+    if err=syncDirectory(s.directory);err!=nil{return zero,err}
+    p.AlreadyPreserved=!created
+    return p.CustodyReceipt,nil
+}
+
+// ReadReady is the shared C1 read boundary. READY is not an SQL receipt.
+// Validate metadata and raw payload SHA before handing bytes to projection.
+// No decompression or JSONL decoding is performed here.
+func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
+    var r ReadyReceipt
+    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory||len(key)!=64{return r,nil,ErrInvalidBatch}
+    decoded,err:=hex.DecodeString(key);if err!=nil||hex.EncodeToString(decoded)!=key{return r,nil,ErrInvalidBatch}
+    raw,err:=readReadyFile(filepath.Join(directory,key+".ready.json"),64<<10);if err!=nil{return r,nil,err}
+    dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
+    if err=dec.Decode(&r);err!=nil{return r,nil,ErrCustodyCorrupt}
+    var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,nil,ErrCustodyCorrupt}
+    expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
+    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>MaxBatchRecords||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes{return r,nil,ErrCustodyCorrupt}
+    body,err:=readReadyFile(filepath.Join(directory,key+".ndjson"),MaxBatchBytes);if err!=nil{return r,nil,err}
+    h:=sha256.Sum256(body)
+    if len(body)!=r.PayloadBytes||hex.EncodeToString(h[:])!=r.SHA256||body[len(body)-1]!='\n'{return r,nil,fmt.Errorf("%w: READY payload mismatch",ErrCustodyCorrupt)}
+    return r,body,nil
+}
