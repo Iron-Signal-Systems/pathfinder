@@ -149,8 +149,15 @@ if [ "$source_mode" = receiver ]; then
         [ "$gid" = "$(printf '%s\n' "$sg" | cut -d: -f3)" ] || fail "shared GID mismatch"
         [ "$gid" -ge 49100 ] && [ "$gid" -le 49199 ] || fail "unexpected shared group ID"
     fi
+    # Jail-local automatic UID allocation can collide with SoR ownership.
+    # Select a free numeric UID in both participating jails before creation.
     if ! jexec "$ingest" pw usershow -n "$receiver_user" >/dev/null 2>&1; then
-        jexec "$ingest" pw useradd -n "$receiver_user" -g "$reader_group" -d /nonexistent -s /usr/sbin/nologin -w no
+        receiver_uid=49100
+        while jexec "$ingest" pw usershow -u "$receiver_uid" >/dev/null 2>&1 || jexec "$jail" pw usershow -u "$receiver_uid" >/dev/null 2>&1; do
+            receiver_uid=$((receiver_uid+1))
+            [ "$receiver_uid" -le 49199 ] || fail "no free isolated receiver UID"
+        done
+        jexec "$ingest" pw useradd -n "$receiver_user" -u "$receiver_uid" -g "$reader_group" -d /nonexistent -s /usr/sbin/nologin -w no
     fi
     uid=$(jexec -U "$receiver_user" "$ingest" id -u)
     [ "$uid" -gt 0 ] && [ "$(jexec -U "$receiver_user" "$ingest" id -g)" = "$gid" ] || fail "unsafe receiver identity"
