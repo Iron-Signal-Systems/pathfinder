@@ -187,11 +187,24 @@ func timestamp(s string) (time.Time, string, error) {
 	return t, t.UTC().Format(time.RFC3339Nano), nil
 }
 type projectionHeader struct {
+	SchemaVersion string `json:"schema_version"`
+	RecordType string `json:"record_type"`
 	ObservedAt string `json:"observed_at"`
 	TimestampSource string `json:"timestamp_source"`
 }
 
 func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw []byte) error {
+    return e.appendRecord(stream,ctx,segmentOrdinal,raw,"",false)
+}
+
+// AppendValidatedNative combines the native projection decode with wire
+// validation. Legacy entry points and receiver custody validation are unchanged.
+func (e *Evidence) AppendValidatedNative(stream string, ctx Context, segmentOrdinal int64, raw []byte, expectedSensor string)error{
+    if !e.IsNative(){return fmt.Errorf("validated native projection requires native evidence")}
+    return e.appendRecord(stream,ctx,segmentOrdinal,raw,expectedSensor,true)
+}
+
+func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64, raw []byte, expectedSensor string,validate bool) error {
 	ordinal := ctx.StartOrdinal + e.Count
 	if ordinal < 1 || segmentOrdinal < 1 {
 		return fmt.Errorf("invalid source ordinals")
@@ -267,6 +280,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,r.SensorID,"");err!=nil{return err}}
 		_, at, id, _, _, common, err := commonFields(r.projectionHeader)
 		if err != nil { return err }
 		o := r.Observed
@@ -368,6 +382,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"",r.EventType);err!=nil{return err}}
 		_, _, _, _, _, common, err := commonFields(r.projectionHeader)
 		if err != nil { return err }
 		oi, err := projectIP(r.Original.SourceIP)
@@ -423,6 +438,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"","");err!=nil{return err}}
 		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
 		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
@@ -473,6 +489,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"","");err!=nil{return err}}
 		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
 		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
