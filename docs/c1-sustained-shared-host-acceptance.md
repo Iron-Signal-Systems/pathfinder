@@ -8,10 +8,12 @@ Maximize verified source records per unit of CPU, memory, disk I/O and database 
 
 ## Concurrency contract
 
-- Source preparation: adaptive 1–16 workers per writer process, with lower configurable ceilings.
+- Segment readers: adaptive 1–32, independently configurable from preparation. Never exceed available segments.
+- Source preparation: adaptive 1–32 workers per writer process, with lower configurable ceilings.
 - SQL writer: adaptive 1–32 workers across ALL sources and evidence families in the local writer, not 1–32 per sensor or family.
-- Independent B: adaptive 1–8 SQL verifier workers across ALL sources in the verifier process, not a pool per sensor.
+- Independent B: adaptive 1–32 SQL verifier workers across ALL sources in the verifier process, not a pool per sensor.
 - Segment decompression is bounded and separately adaptive. Preparation and verification must not create an unbounded queue or multiply worker limits by source count.
+- Ceilings are per shared processing pool, not a reservation of CPU cores or per-sensor workers. Writer and B remain separate processes; their combined host resource use must be governed and measured.
 - Scaling decisions must consider shared-host CPU headroom, queue pressure and downstream health. Excess workers retire only at safe batch boundaries. Neither a full queue nor a target rate alone justifies expansion.
 - Initial CPU thresholds (75% growth ceiling and 85% retirement threshold) are provisional; validate actual FreeBSD jail-visible host telemetry, include SQL latency and I/O pressure, and prevent competing controllers from collectively overshooting headroom. These thresholds are not a CPU cap or a service-level guarantee.
 
