@@ -11,7 +11,9 @@ import (
     "path/filepath"
 )
 
-const localRosterMaxBytes = 4 << 20
+// Bounded metadata only; permits the larger sealed development roster.
+const LocalRosterMaxBytes = 32 << 20
+const localRosterMaxBytes = LocalRosterMaxBytes
 
 // LoadLocalFrozenRoster verifies an independently exported, operator-pinned
 // roster before decoding any source metadata. The native entry point must
