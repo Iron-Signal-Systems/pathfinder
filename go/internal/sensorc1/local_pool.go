@@ -8,6 +8,7 @@ import (
     "errors"
     "fmt"
     "sync"
+    "sync/atomic"
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
@@ -32,12 +33,15 @@ type LocalFamilyMetrics struct {
     ReplayedBatches,ReplayedRecords int64
     EvidenceRows,CopyCalls int64
     PeakQueued int
+    BlockedAdmissions int64
+    BlockedAdmissionTime time.Duration
     InspectTime,CopyTime,CommitTime time.Duration
 }
 type LocalPoolMetrics struct {
     WorkersOpened,PeakWorkers,WorkersRetired int
     Families map[string]LocalFamilyMetrics
     Elapsed time.Duration
+    PeakBlockedAdmissions int64
 }
 
 var localFamilyNames=[4]string{"observations","conntrack","identity","health"}
@@ -64,6 +68,7 @@ type localPool struct{
     queues [4]chan sensorsor.BatchSQL
     failure error
     metrics LocalPoolMetrics
+    blocked,peakBlocked atomic.Int64
 }
 
 // RunLocalPool owns the entire producer/worker lifetime. A producer may call
@@ -74,6 +79,14 @@ type localPool struct{
 // Success means SQL drained, NOT independent verifier-B acceptance.
 func RunLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerFactory,
     source LocalPlanSource)(LocalPoolMetrics,error){
+    if source==nil{return LocalPoolMetrics{},errors.New("C1 local pool: missing source")}
+    return runLocalPool(parent,o,factory,func(ctx context.Context,emit func(sensorsor.BatchSQL)error,_ func()int)error{return source(ctx,emit)})
+}
+
+// The local source may observe actual downstream queue pressure without
+// changing the public callback contract or any queue capacity.
+func runLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerFactory,
+    source func(context.Context,func(sensorsor.BatchSQL)error,func()int)error)(LocalPoolMetrics,error){
     if parent==nil||factory==nil||source==nil{return LocalPoolMetrics{},errors.New("C1 local pool: incomplete configuration")}
     if err:=o.validate();err!=nil{return LocalPoolMetrics{},err}
     ctx,cancel:=context.WithCancel(parent)
@@ -86,16 +99,17 @@ func RunLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerF
         p.metrics.Families[name]=LocalFamilyMetrics{}
     }
     group:=newLocalAdaptiveGroup(ctx,o.MinWorkers,o.MaxWorkers,func()int{
-        n:=0;for _,q:=range p.queues{n+=len(q)};return n
+        n:=int(p.blocked.Load());for _,q:=range p.queues{n+=len(q)};return n
     },p.runWorker)
 
-    err:=source(ctx,p.admit)
+    err:=source(ctx,p.admit,func()int{return int(p.blocked.Load())})
     if err!=nil{p.fail(err)}
     // Source has joined its producers: only now may queues close.
     for _,q:=range p.queues{close(q)}
     stats:=group.drain()
     p.metrics.PeakWorkers=stats.Peak
     p.metrics.WorkersRetired=stats.Retired
+    p.metrics.PeakBlockedAdmissions=p.peakBlocked.Load()
     p.mu.Lock()
     defer p.mu.Unlock()
     p.metrics.Elapsed=time.Since(started)
@@ -126,12 +140,26 @@ func(p *localPool)admit(b sensorsor.BatchSQL)error{
     if b.Bytes>FrozenChunkBytes||b.Evidence.Count>FrozenChunkRecords{
         return errors.New("C1 local pool: batch exceeds approved frozen bounds")
     }
+    var waited time.Duration
+    blocked:=false
     select{
     case <-p.ctx.Done():return p.ctx.Err()
     case p.queues[i]<-b:
+    default:
+        blocked=true
+        began:=time.Now()
+        n:=p.blocked.Add(1)
+        for old:=p.peakBlocked.Load();n>old;old=p.peakBlocked.Load(){if p.peakBlocked.CompareAndSwap(old,n){break}}
+        select{
+        case <-p.ctx.Done():p.blocked.Add(-1);return p.ctx.Err()
+        case p.queues[i]<-b:
+        }
+        p.blocked.Add(-1)
+        waited=time.Since(began)
     }
     p.mu.Lock()
     m:=p.metrics.Families[b.Stream]
+    if blocked{m.BlockedAdmissions++;m.BlockedAdmissionTime+=waited}
     m.AdmittedBatches++
     m.AdmittedRecords+=int64(b.Evidence.Count)
     if depth:=len(p.queues[i]);depth>m.PeakQueued{m.PeakQueued=depth}
@@ -206,11 +234,11 @@ func RunLocalFrozenWriter(ctx context.Context,root string,roster LocalFrozenRost
     if authorization!=CloneWriteAuthorization||readerWorkers<1||readerWorkers>32{
         return summary,LocalPoolMetrics{},errors.New("C1 local writer: explicit clone authorization required")
     }
-    metrics,err:=RunLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
+    metrics,err:=runLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
         return OpenLocalPGWriter(c,socket,role,authorization)
-    },func(c context.Context,emit func(sensorsor.BatchSQL)error)error{
+    },func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
         var e error
-        summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,o.PreparationWorkers,true,emit)
+        summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,o.PreparationWorkers,true,emit,blocked)
         return e
     })
     return summary,metrics,err
