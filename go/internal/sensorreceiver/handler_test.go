@@ -1,6 +1,8 @@
 package sensorreceiver
 
 import (
+	"compress/gzip"
+	"os"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -125,4 +127,48 @@ func TestMutualTLSIdentityAndReplay(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	defer response.Body.Close()
 	if response.StatusCode != 200 { t.Fatalf("restart replay status=%d", response.StatusCode) }
+
+    // Real authenticated transport, using the same raw READY custody as
+    // historical receiver replay. No C1 process sees compressed bytes.
+    readyDir:=filepath.Join(t.TempDir(),"ready")
+    if err=os.Mkdir(readyDir,0750);err!=nil{t.Fatal(err)}
+    if err=os.Chmod(readyDir,0750);err!=nil{t.Fatal(err)}
+    readyStore,err:=sensoringest.OpenReadyCustody(readyDir);if err!=nil{t.Fatal(err)}
+    readyHandler,err:=NewHandler(readyStore,IdentityPolicy{san.String():"sensor-a"});if err!=nil{t.Fatal(err)}
+    readyServer:=httptest.NewUnstartedServer(readyHandler)
+    readyServer.TLS=&tls.Config{MinVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:pool,Certificates:[]tls.Certificate{serverPair}}
+    readyServer.StartTLS();defer readyServer.Close()
+    compressed:=func(raw []byte)[]byte{
+        var buf bytes.Buffer
+        gz:=gzip.NewWriter(&buf)
+        if _,e:=gz.Write(raw);e!=nil{t.Fatal(e)}
+        if e:=gz.Close();e!=nil{t.Fatal(e)}
+        return buf.Bytes()
+    }
+    post:=func(id,encoding string,wire []byte)int{
+        req,e:=http.NewRequest(http.MethodPost,readyServer.URL+BatchPath,bytes.NewReader(wire));if e!=nil{t.Fatal(e)}
+        req.Header.Set("Content-Type","application/x-ndjson")
+        req.Header.Set("Content-Encoding",encoding)
+        req.Header.Set("X-Pathfinder-Sensor-ID","sensor-a")
+        req.Header.Set("X-Pathfinder-Stream","observations")
+        req.Header.Set("X-Pathfinder-Schema-Version","5")
+        req.Header.Set("X-Pathfinder-Batch-ID",id)
+        res,e:=authorized.Do(req);if e!=nil{t.Fatal(e)}
+        defer res.Body.Close()
+        if _,e=io.Copy(io.Discard,res.Body);e!=nil{t.Fatal(e)}
+        return res.StatusCode
+    }
+    wire:=compressed([]byte(observationRow))
+    if got:=post("ready-a","gzip",wire);got!=201{t.Fatalf("gzip READY status=%d",got)}
+    key,err:=sensoringest.ReadyKey("sensor-a",sensoringest.Observations,"ready-a");if err!=nil{t.Fatal(err)}
+    receipt,payload,err:=sensoringest.ReadReady(readyDir,key)
+    if err!=nil||!bytes.Equal(payload,[]byte(observationRow))||receipt.RecordCount!=1{t.Fatalf("READY mismatch: %+v %v",receipt,err)}
+    if got:=post("ready-a","identity",[]byte(observationRow));got!=200{t.Fatalf("raw replay status=%d",got)}
+    if got:=post("corrupt","gzip",wire[:len(wire)-4]);got!=400{t.Fatalf("truncated gzip status=%d",got)}
+    if got:=post("oversize","gzip",compressed(bytes.Repeat([]byte("x"),sensoringest.MaxBatchBytes+1)));got!=413{t.Fatalf("decoded overflow status=%d",got)}
+    for _,id:=range []string{"corrupt","oversize"}{
+        key,e:=sensoringest.ReadyKey("sensor-a",sensoringest.Observations,id);if e!=nil{t.Fatal(e)}
+        if _,e=os.Lstat(filepath.Join(readyDir,key+".ready.json"));!os.IsNotExist(e){t.Fatalf("invalid batch published READY: %s %v",id,e)}
+    }
+
 }
