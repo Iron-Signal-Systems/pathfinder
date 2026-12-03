@@ -16,7 +16,8 @@ const (
     localBulkMaxProjectedBytes = 1 << 30
     localBulkMaxOriginals = 1000
     localBulkMaxAge = 5 * time.Second
-    localBulkCopyMaxRows = 32768
+    localBulkCopyMaxRows = localBulkTargetRecords
+    localBulkCopyMaxBytes = 128 << 20
 )
 
 type localBulkLimits struct {
@@ -156,7 +157,7 @@ func localBulkMeasuredCopyUnits(plans []localBulkMeasured,name string,emit func(
         for i,size:=range sizes{
             n:=int(size)
             if n<1||n>localCopyMaxBytes{return fmt.Errorf("C1 bulk: %s row exceeds COPY byte limit",name)}
-            if unit.rows==localBulkCopyMaxRows||n>localCopyMaxBytes-unit.bytes{
+            if unit.rows==localBulkCopyMaxRows||n>localBulkCopyMaxBytes-unit.bytes{
                 if err:=flush();err!=nil{return err}
             }
             last:=len(unit.spans)-1
