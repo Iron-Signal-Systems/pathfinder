@@ -1,0 +1,88 @@
+#!/bin/sh
+# C220 local preparation. Preserve both previous databases; empty only a
+# NEW disposable copy of the independently accepted source. No services start.
+set -eu
+umask 077
+fail(){ echo "PATHFINDER_C1_LOCAL_PREP_FAIL $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail "run on C220 host as root"
+[ "$#" = 2 ] || fail "usage: sh $0 HOST_STAGE EXACT_SOURCE_SHA"
+stage=$1; sha=$2
+case "$stage" in /*) ;; *) fail "absolute stage required";; esac
+case "$sha" in ''|*[!0-9a-f]*) fail "invalid source SHA";; esac
+[ "$(printf %s "$sha" | wc -c | tr -d ' ')" = 40 ] || fail "exact source SHA required"
+[ "$(hostname -s)" = c220 ] || fail "wrong host"
+root=/fast/jails/roots/pathfinder-sor
+jail=pathfinder-sor
+[ "$(jls -j "$jail" path)" = "$root" ] || fail "unexpected SoR jail root"
+archive=/mnt/udm-pro-20261120-0500EST
+accepted=pathfinder_c1_accepted_20261124
+candidate=pathfinder_c1_roster_export
+partial=pathfinder_c1_partial_20261203
+clone=pathfinder_c1_clone
+runtime=/usr/local/libexec/pathfinder-c1-local-"$(printf %.12s "$sha")"
+[ ! -e "$root$runtime" ] && [ ! -L "$root$runtime" ] || fail "runtime exists; reconcile, do not overwrite"
+sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
+grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
+mount -p | awk -v dst="$root$archive" '$2==dst && $1=="/work/pathfinder/udm-pro-20261120-0500EST" && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then
+    fail "native C1 worker still active"
+fi
+admin(){ jexec -U postgres "$jail" /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1"; }
+sql(){ db=$1; shift; printf '%s\n' "$*" | admin "$db"; }
+[ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname IN ('$accepted','$clone') AND pg_get_userbyid(datdba)='postgres';")" = 2 ] || fail "expected postgres-owned databases"
+[ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname IN ('$candidate','$partial');")" = 0 ] || fail "candidate or preservation name exists"
+[ "$(sql postgres "SELECT NOT datallowconn FROM pg_database WHERE datname='$accepted';")" = t ] || fail "accepted database must remain locked"
+[ "$(sql postgres "SELECT datallowconn FROM pg_database WHERE datname='$clone';")" = t ] || fail "current clone not connectable"
+[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('$accepted','$clone');")" = 0 ] || fail "active database sessions"
+[ "$(sql postgres "SELECT count(*) FROM pg_roles WHERE rolname IN ('pf-c1-sor','pf-c1-verifier') AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls);")" = 2 ] || fail "unsafe roles"
+[ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname='pathfinder' AND NOT has_database_privilege('pf-c1-sor',oid,'CONNECT') AND NOT has_database_privilege('pf-c1-verifier',oid,'CONNECT');")" = 1 ] || fail "canonical isolation not proven"
+for role in pf-c1-sor pf-c1-verifier; do
+    jexec -U "$role" "$jail" /usr/bin/id -un | grep -Fx "$role" >/dev/null || fail "unexpected OS identity"
+done
+echo "===== EXISTING DATABASES (NO MUTATION YET) ====="
+sql postgres "SELECT datname,datallowconn,pg_size_pretty(pg_database_size(datname)) FROM pg_database WHERE datname IN ('pathfinder','$accepted','$clone') ORDER BY datname;"
+sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;"
+echo "Create isolated copy of $accepted; export roster; empty ONLY that copy; preserve and lock $clone as $partial."
+printf 'Type PREPARE_LOCAL_C1 to approve: '
+IFS= read -r answer
+[ "$answer" = PREPARE_LOCAL_C1 ] || fail "operator approval absent"
+sql postgres "CREATE DATABASE $candidate WITH TEMPLATE $accepted OWNER postgres ALLOW_CONNECTIONS false;"
+sql postgres "REVOKE ALL ON DATABASE $candidate FROM PUBLIC; ALTER DATABASE $candidate ALLOW_CONNECTIONS true;"
+run=$(mktemp -d /var/tmp/pathfinder-c1-local-prep.XXXXXXXX)
+echo "PREPARATION_LOG_DIR=$run"
+admin "$candidate" < "$stage/tools/pathfinder_c1_export_accepted_roster.sql" > "$run/accepted-roster.json"
+[ -s "$run/accepted-roster.json" ] || fail "empty accepted roster"
+[ "$(wc -l < "$run/accepted-roster.json" | tr -d ' ')" = 1 ] || fail "unexpected roster output"
+roster_sha=$(sha256 -q "$run/accepted-roster.json")
+# No CASCADE; exact evidence relations only. Sensor registration remains.
+admin "$candidate" <<'SQL'
+BEGIN;
+TRUNCATE pathfinder.sensor_connection_observation_evidence,
+ pathfinder.sensor_connection_conntrack_evidence, pathfinder.sensor_connection,
+ pathfinder.sensor_dns_question, pathfinder.sensor_dns_record,
+ pathfinder.sensor_identity_endpoint, pathfinder.sensor_observation,
+ pathfinder.sensor_conntrack_event, pathfinder.sensor_identity_snapshot,
+ pathfinder.sensor_health, pathfinder.sensor_batch_index_completion,
+ pathfinder.sensor_batch, pathfinder.sensor_segment;
+COMMIT;
+SQL
+[ "$(sql "$candidate" "SELECT (SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_batch_index_completion),(SELECT count(*) FROM pathfinder.sensor_observation),(SELECT count(*) FROM pathfinder.sensor_conntrack_event),(SELECT count(*) FROM pathfinder.sensor_identity_snapshot),(SELECT count(*) FROM pathfinder.sensor_health),(SELECT count(*) FROM pathfinder.sensor_dns_question),(SELECT count(*) FROM pathfinder.sensor_dns_record),(SELECT count(*) FROM pathfinder.sensor_identity_endpoint),(SELECT count(*) FROM pathfinder.sensor_segment);")" = '0|0|0|0|0|0|0|0|0|0' ] || fail "candidate not empty"
+[ "$(sql "$candidate" "SELECT count(*) FROM pathfinder.sensor WHERE sensor_id='01a20308-5a77-7af7-8d07-79c7b1b34f6b' AND sensor_key='Gateway';")" = 1 ] || fail "sensor identity missing"
+sql postgres "ALTER ROLE \"pf-c1-sor\" IN DATABASE $candidate SET default_transaction_read_only=off; ALTER ROLE \"pf-c1-verifier\" IN DATABASE $candidate SET default_transaction_read_only=on;"
+install -d -o root -g wheel -m 0755 "$root$runtime"
+install -o root -g wheel -m 0555 "$stage/bin/pathfinder-c1-local-dev" "$root$runtime/pathfinder-c1-local-dev"
+install -o root -g wheel -m 0444 "$run/accepted-roster.json" "$root$runtime/accepted-roster.json"
+[ "$(sha256 -q "$root$runtime/pathfinder-c1-local-dev")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
+[ "$(sha256 -q "$root$runtime/accepted-roster.json")" = "$roster_sha" ] || fail "installed roster mismatch"
+[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('$accepted','$clone','$candidate');")" = 0 ] || fail "active session before cutover"
+sql postgres "ALTER DATABASE $clone ALLOW_CONNECTIONS false;"
+sql postgres "ALTER DATABASE $clone RENAME TO $partial;"
+sql postgres "ALTER DATABASE $candidate RENAME TO $clone;"
+sql postgres "GRANT CONNECT ON DATABASE $clone TO \"pf-c1-sor\",\"pf-c1-verifier\";"
+for role in pf-c1-sor pf-c1-verifier; do
+    expected=off; [ "$role" = pf-c1-sor ] || expected=on
+    got=$(jexec -U "$role" "$jail" /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U "$role" -d "$clone" -c "SELECT current_database(),current_user,current_setting('default_transaction_read_only');")
+    [ "$got" = "$clone|$role|$expected" ] || fail "role preflight mismatch $got"
+done
+[ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname IN ('$accepted','$partial') AND NOT datallowconn;")" = 2 ] || fail "preservation lock mismatch"
+echo "PATHFINDER_C1_LOCAL_PREP_PASS source=$sha runtime=$runtime roster_sha256=$roster_sha accepted_locked=true partial_locked=true services_started=0"
