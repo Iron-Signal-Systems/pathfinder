@@ -229,6 +229,9 @@ func(p *localBulkDispatcher)worker(retire <-chan struct{},busy func(bool)){
             f.CommittedRecords+=result.NewRecords;f.ReplayedRecords+=result.ReplayedRecords
             f.EvidenceRows+=result.EvidenceRows;f.CopyCalls+=result.CopyCalls
             f.InspectTime+=result.InspectTime;f.CopyTime+=result.CopyTime;f.CommitTime+=result.CommitTime
+            f.MetadataTime+=result.MetadataTime;f.CompletionTime+=result.CompletionTime;f.TransactionTime+=result.TransactionTime;f.CopyBytes+=result.CopyBytes
+            if f.CopyTables==nil{f.CopyTables=make(map[string]localBulkTableMetrics)}
+            for name,m:=range result.CopyTables{v:=f.CopyTables[name];v.Rows+=m.Rows;v.Calls+=m.Calls;v.Bytes+=m.Bytes;v.Time+=m.Time;f.CopyTables[name]=v}
             p.metrics.Families[g.plans[0].Stream]=f
             p.mu.Unlock()
             select{case <-p.ctx.Done():return;case p.completed<-g:}
