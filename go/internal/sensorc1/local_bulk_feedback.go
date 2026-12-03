@@ -23,10 +23,11 @@ func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,reco
     }
     if f.at.IsZero()||workers!=f.workers{
         f.at=now;f.workers=workers;f.records=records;f.units=units
-        return false,false
+        return f.baselineRate==0&&!now.Before(f.cooldown),false
     }
     duration:=now.Sub(f.at)
-    if duration<localBulkSQLProbeInterval||now.Before(f.cooldown){return false,false}
+    if now.Before(f.cooldown){return false,false}
+    if duration<localBulkSQLProbeInterval{return f.baselineRate==0,false}
     completed:=units-f.units
     // During initial ramp-up permit a gradual probe even before the first
     // large unit completes. Once there is a baseline, require evidence
@@ -36,7 +37,9 @@ func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,reco
             f.at=now;f.records=records;f.units=units
             return true,false
         }
-        return false,false
+        // A saturated queue and no completed units is not proof of
+        // degradation. Permit the existing CPU-gated controller to probe.
+        return true,false
     }
     rate:=float64(records-f.records)/duration.Seconds()
     f.at=now;f.records=records;f.units=units
