@@ -90,6 +90,9 @@ stats_snapshot(){
     query "$clone" "SELECT json_build_object('captured_at',clock_timestamp(),'database',current_database(),'database_stats',(SELECT row_to_json(d) FROM pg_stat_database d WHERE datname=current_database()),'cluster_wal',(SELECT row_to_json(w) FROM pg_stat_wal w),'relation_indexes',(SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.indexrelname),'[]'::json) FROM pg_stat_user_indexes i WHERE i.schemaname='pathfinder'));"
 }
 stats_snapshot before > "$run/pg-before.json"
+# Retain the exact index definitions, uniqueness and constraint ownership;
+# no index is dropped merely because this finite test does not query it.
+query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
 start=$(date +%s)
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
     "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
@@ -123,7 +126,7 @@ while :; do
     sleep 1
 done
 stats_snapshot after > "$run/pg-after.json"
-echo "PG_DIAGNOSTICS=$run/pg-before.json,$run/pg-after.json,$run/pg-waits.tsv (WAL cluster-wide)"
+echo "PG_DIAGNOSTICS=$run/pg-before.json,$run/pg-after.json,$run/pg-waits.tsv,$run/pg-index-contract.tsv (WAL cluster-wide)"
 cat "$run/writer.log"
 if [ "$bulk" = 250000 ]; then
     grep -Fx "PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=250000" "$run/writer.log" >/dev/null || fail "bulk mode not active"
