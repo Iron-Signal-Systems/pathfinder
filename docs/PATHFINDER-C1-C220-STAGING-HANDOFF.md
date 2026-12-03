@@ -1,6 +1,6 @@
 # Pathfinder C1 — C220 staging handoff, TCP-free native development
 
-**Status: isolated development, C220 read-only discovery completed; native mount, clone and 685,218-record replay not accepted.**
+**Status: isolated development; native recovery replay and verifier-only optimization accepted on a test clone. Concurrent performance, restart/persistence and canonical acceptance remain open.**
 **Branch: dev/c1-ingest-sor-20261122.**
 Receiver, UDM-Pro, FI, populated Pathfinder SoR and boot services remain untouched.
 
@@ -117,3 +117,52 @@ The non-B SoR SQL ACK path and the original full verifier method are unchanged.
 
 This code change needs CI and a verifier-only C220 read-only benchmark. Do not
 rerun ingest or modify the 281-batch clone to benchmark B.
+
+
+## C220 optimized verifier-only acceptance (2026-11-24) and next gate
+
+Operator-reported native result for exact source commit
+`915c92504498f58014601b05294f79bf899f586d`:
+`/var/tmp/pathfinder-c1-b-snapshot.CUGJf9IF`. The existing isolated clone
+had 281 completed batches / 685,218 source records both before and after
+the run. Independent B completed in 5m45.107141187s, with zero SQL writes.
+This is a verifier-only measurement against already committed evidence;
+it is not proof of concurrent verification lag. The prior four-worker
+baseline was 11m19.449498056s.
+
+### Next native gate — concurrent ingestion and independent B
+
+1. Reinspect the C220 host, three Pathfinder jails (including dev-pathfinder),
+   actual duplex tmpfs/nullfs mounts, service identities and exact staged
+   binary hashes. Reconcile the approved frozen manifest and registered
+   sensor UUID with prior native evidence. No assumed current runtime state.
+2. Preserve the completed clone until an explicitly approved isolated
+   empty test target is prepared. Native binaries currently restrict the
+   database name to pathfinder_c1_clone; a separate isolated PostgreSQL
+   instance with its own socket and storage is one possible approach.
+   Do not use the populated canonical database or FI; do not silently
+   truncate the accepted clone. Verify initial completion counts of 0|0
+   and empty source evidence before starting a measured replay.
+3. Start SoR and independent SELECT-only B before ingest, with the same
+   exact archive manifest, original sensor identity, and SHA-pinned
+   native binaries. Keep B outside the SQL commit ACK path. Use four B
+   workers as the baseline; do not alter proof strength or serialization.
+4. Record a common host clock at launch and completion of both processes.
+   Sample committed and independently verified record counts at a fixed
+   interval (e.g. 5 seconds), capturing timestamps and both log streams.
+   Check actual process exit statuses and exact final 281|685218
+   reconciliation. A duration subtraction from different process start
+   times is not a valid completion lag. Calculate B completion minus
+   final durable SQL completion (or explicitly identify ingest final ACK
+   as a proxy), and report sample resolution and any clock uncertainty.
+   Report sustained backlog as well as final lag. The target is B
+   completion within 60 seconds, with 30 seconds preferred; a missed
+   performance objective does not waive evidence verification.
+5. Only after the concurrent run passes proceed to controlled process
+   restart, lost-receipt/tmpfs recovery and persistent mount acceptance.
+   No canonical promotion or live receiver acknowledgement.
+
+Operator priority decision (2026-12-03): defer UDM-Pro kernel capture
+drop investigation until later. Continue collecting and retaining health
+telemetry and account for incomplete capture coverage. Do not change the
+sensor capture implementation to meet this backend acceptance gate.
