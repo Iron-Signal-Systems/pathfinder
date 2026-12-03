@@ -41,8 +41,8 @@ func run()error{
     socket:=f.String("postgres-socket","","local PostgreSQL Unix socket directory")
     role:=f.String("postgres-role","","explicit peer-authenticated SQL role matching OS user")
     readers:=f.Int("reader-workers",4,"adaptive segment reader ceiling 1..8")
-    workers:=f.Int("sql-workers",8,"maximum writer workers 8..32 or verifier workers 1..8")
-    minWorkers:=f.Int("sql-workers-min",0,"minimum workers: writer defaults to 8, verifier defaults to 1")
+    workers:=f.Int("sql-workers",0,"maximum adaptive SQL workers: writer defaults to 32, verifier to 8")
+    minWorkers:=f.Int("sql-workers-min",1,"minimum adaptive SQL workers (both modes default to 1)")
     slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
     poll:=f.Duration("poll",100*time.Millisecond,"B completion wait interval")
     maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
@@ -52,8 +52,8 @@ func run()error{
         !filepath.IsAbs(*root)||!filepath.IsAbs(*rosterPath)||*role==""||*socket==""{
         return errors.New("explicit mode, source identities/counts, immutable roster and local SQL role required")
     }
-    if *minWorkers==0{if *mode=="writer"{*minWorkers=8}else{*minWorkers=1}}
-    if *mode=="writer"&&(*minWorkers<8||*workers<*minWorkers||*workers>32){return errors.New("writer SQL bounds must be within 8..32")}
+    if *workers==0{if *mode=="writer"{*workers=32}else{*workers=8}}
+    if *mode=="writer"&&(*minWorkers<1||*workers<*minWorkers||*workers>32){return errors.New("writer SQL bounds must be within 1..32")}
     if *mode=="verifier"&&(*minWorkers<1||*workers<*minWorkers||*workers>8){return errors.New("verifier SQL bounds must be within 1..8")}
     if os.Geteuid()==0{return errors.New("refuse root execution")}
     u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
