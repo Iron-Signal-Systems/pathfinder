@@ -91,6 +91,7 @@ func run()error{
         if summary.Records!=r.Records||committed+replayed!=r.Records||committedBatches+replayedBatches!=int64(r.Batches){
             return errors.New("local writer reconciliation mismatch")
         }
+        printSourceMetrics("writer",summary)
         rate:=float64(0)
         if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
@@ -105,6 +106,7 @@ func run()error{
             fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
         })
     if err!=nil{return err}
+    printSourceMetrics("verifier",result.Source)
     fmt.Printf("PATHFINDER_C1_LOCAL_B_VERIFIED files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false\n",
         result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
     return nil
@@ -120,4 +122,9 @@ func requireRO(path string)error{
     for _,c:=range st.Fstypename{if c==0{break};typ=append(typ,byte(c))}
     if string(typ)!="nullfs"||st.Flags&0x1==0{return errors.New("source must be read-only FreeBSD nullfs")}
     return nil
+}
+
+func printSourceMetrics(mode string,s sensorc1.FrozenSummary){
+    fmt.Printf("PATHFINDER_C1_LOCAL_SOURCE_METRICS mode=%s readers=%d preparers=%d peak_raw_queue=%d read_hash_seconds=%.6f prepare_seconds=%.6f admission_seconds=%.6f durations=summed_worker_time\n",
+        mode,s.LocalReaderWorkers,s.LocalPreparationWorkers,s.LocalPeakRawQueue,s.LocalReadTime.Seconds(),s.LocalPrepareTime.Seconds(),s.LocalAdmissionTime.Seconds())
 }
