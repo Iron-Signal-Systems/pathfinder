@@ -7,7 +7,6 @@ package sensorsor
 // fall back to the original exact-name/last-value validation contract.
 import (
     "bytes"
-    "fmt"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
 )
