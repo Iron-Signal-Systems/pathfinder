@@ -8,7 +8,7 @@ import(
 )
 
 func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
-    ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+    ctx,cancel:=context.WithTimeout(context.Background(),12*time.Second)
     defer cancel()
     var busy atomic.Int64
     var pending atomic.Int64
@@ -26,7 +26,7 @@ func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
         },func()(float64,bool){return float64(cpu.Load()),known.Load()})
     await:=func(want int64){
         t.Helper()
-        deadline:=time.Now().Add(2*time.Second)
+        deadline:=time.Now().Add(5*time.Second)
         for busy.Load()!=want&&time.Now().Before(deadline){time.Sleep(10*time.Millisecond)}
         if busy.Load()!=want{t.Fatalf("active=%d want=%d",busy.Load(),want)}
     }
@@ -78,4 +78,28 @@ func TestLocalAdaptiveDoesNotGrowWhenIdleCapacityCanServeQueue(t *testing.T){
     cancel()
     stats:=group.drain()
     if stats.Peak<2||stats.Peak>3||active.Load()!=0{t.Fatalf("unexpected stats %+v",stats)}
+}
+
+func TestLocalAdaptiveCPUFeedbackSuppressesCachedSampleChurn(t *testing.T){
+    var feedback localAdaptiveCPUFeedback
+    start:=time.Unix(100,0)
+    check:=func(at time.Duration,cpu float64,known,wantRetire,wantGrow bool){
+        t.Helper()
+        retire,grow:=feedback.observe(start.Add(at),cpu,known)
+        if retire!=wantRetire||grow!=wantGrow{
+            t.Fatalf("at %s cpu=%v known=%v retire/grow=%v/%v want=%v/%v",at,cpu,known,retire,grow,wantRetire,wantGrow)
+        }
+    }
+    check(0,40,true,false,true)
+    check(time.Second,95,true,false,false)
+    for i:=1;i<10;i++{check(time.Second+time.Duration(i)*100*time.Millisecond,95,true,false,false)}
+    check(2*time.Second,95,true,true,false)
+    for i:=1;i<10;i++{check(2*time.Second+time.Duration(i)*100*time.Millisecond,95,true,false,false)}
+    check(3*time.Second,95,true,true,false)
+    check(4*time.Second,45,true,false,false)
+    check(4100*time.Millisecond,45,true,false,false)
+    check(5*time.Second,45,true,false,true)
+    check(5100*time.Millisecond,0,false,false,false)
+    check(6*time.Second,40,true,false,false)
+    check(7*time.Second,40,true,false,true)
 }
