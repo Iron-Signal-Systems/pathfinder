@@ -52,7 +52,10 @@ type Prepared struct {
     Evidence       *sensorsor.Evidence `json:"evidence"`
 }
 
-func Prepare(in Input) (Prepared, error) {
+func Prepare(in Input) (Prepared,error){return prepare(in,false)}
+
+// Native plans are internal only, never serialized or admitted by the legacy handoff.
+func prepare(in Input,native bool) (Prepared, error) {
     var zero Prepared
     if !safeID.MatchString(in.SensorID) || !safeID.MatchString(in.WireBatchID) || !uuidPattern.MatchString(in.SensorUUID) || !uuidPattern.MatchString(in.BatchUUID) {
         return zero, errors.New("C1 prepare: invalid operator-provided source identity")
@@ -76,6 +79,7 @@ func Prepare(in Input) (Prepared, error) {
         return zero, errors.New("C1 prepare: unsupported stream/schema")
     }
     evidence := sensorsor.New()
+    if native{evidence=sensorsor.NewNative()}
     ctx := sensorsor.Context{SensorUUID:in.SensorUUID, BatchUUID:in.BatchUUID, StartOrdinal:1}
     scanner := bufio.NewScanner(bytes.NewReader(in.Payload))
     scanner.Buffer(make([]byte, 64<<10), sensoringest.MaxRecordBytes+2)
@@ -107,6 +111,7 @@ func Prepare(in Input) (Prepared, error) {
 // source record with exact original bytes and contiguous source ordinals.
 // It is not independent verifier-B or PostgreSQL commit verification.
 func ValidatePrepared(p Prepared) error {
+    if p.Evidence.IsNative(){return errors.New("C1 prepared: native evidence cannot enter serialized handoff")}
     if p.Format != PreparedFormat || !safeID.MatchString(p.SensorID) ||
         !safeID.MatchString(p.WireBatchID) || !uuidPattern.MatchString(p.SensorUUID) || !uuidPattern.MatchString(p.BatchUUID) ||
         p.Evidence == nil || p.Evidence.Count < 1 || p.Evidence.Count > sensoringest.MaxBatchRecords ||
