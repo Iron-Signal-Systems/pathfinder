@@ -15,6 +15,7 @@ import (
 
 type LocalBOptions struct {
     ReaderWorkers, SQLWorkers int
+    MinSQLWorkers int // zero selects one; SQLWorkers is the ceiling
     Poll, MaxWait time.Duration
 }
 
@@ -22,6 +23,7 @@ type LocalBResult struct {
     Source FrozenSummary
     VerifiedBatches,VerifiedRecords int64
     Elapsed time.Duration
+    WorkersOpened,PeakWorkers,WorkersRetired int
 }
 
 type localBWorker interface {
@@ -39,14 +41,14 @@ func RunLocalFrozenB(ctx context.Context,root string,roster LocalFrozenRoster,ma
 
 func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster,manifest string,
     o LocalBOptions,onProgress func(BVerificationProgress),factory func(context.Context)(localBWorker,error))(result LocalBResult,err error){
-    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>8||o.SQLWorkers<1||o.SQLWorkers>16||
+    if o.MinSQLWorkers==0{o.MinSQLWorkers=1}
+    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>8||o.MinSQLWorkers<1||o.SQLWorkers<o.MinSQLWorkers||o.SQLWorkers>8||
         o.Poll<=0||o.MaxWait<o.Poll{return result,errors.New("C1 local B: invalid bounded reader/SQL worker options")}
     ctx,cancel:=context.WithCancel(parent)
     defer cancel()
     began:=time.Now()
     var mu sync.Mutex
     var failure error
-    var wg sync.WaitGroup
     fail:=func(e error){
         if e==nil{return}
         mu.Lock()
@@ -54,10 +56,7 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
         mu.Unlock()
     }
     jobs:=make(chan sensorsor.BatchSQL,o.SQLWorkers)
-    for i:=0;i<o.SQLWorkers;i++{
-        wg.Add(1)
-        go func(){
-            defer wg.Done()
+    group:=newLocalAdaptiveGroup(ctx,o.MinSQLWorkers,o.SQLWorkers,func()int{return len(jobs)},func(retire <-chan struct{}){
             worker,e:=factory(ctx)
             if e!=nil{fail(e);return}
             if worker==nil{fail(errors.New("C1 local B: nil verifier worker"));return}
@@ -67,8 +66,10 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
                 if e:=worker.Close(closeCtx);e!=nil{fail(e)}
             }()
             for {
+                if localRetired(retire){return}
                 select{
                 case <-ctx.Done():return
+                case <-retire:return
                 case plan,ok:=<-jobs:
                     if !ok{
                         if ctx.Err()==nil{fail(worker.VerifyFinalCatalog(ctx))}
@@ -90,14 +91,16 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
                     mu.Unlock()
                 }
             }
-        }()
-    }
+    })
     summary,e:=StreamLocalFrozenParallel(ctx,root,roster,manifest,o.ReaderWorkers,func(plan sensorsor.BatchSQL)error{
         select{case <-ctx.Done():return ctx.Err();case jobs<-plan:return nil}
     })
     if e!=nil{fail(e)}
     close(jobs)
-    wg.Wait()
+    stats:=group.drain()
+    result.WorkersOpened=stats.Started
+    result.PeakWorkers=stats.Peak
+    result.WorkersRetired=stats.Retired
     result.Source=summary
     result.Elapsed=time.Since(began)
     if failure!=nil{return result,failure}
