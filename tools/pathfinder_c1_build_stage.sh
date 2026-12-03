@@ -47,6 +47,10 @@ for entry in pathfinder_c1_c220_preflight.sh \
     chmod 0755 "$stage/tools/$entry"
 done
 cp "$repo_root/tools/pathfinder_c1_export_accepted_roster.sql" "$stage/tools/"
+for entry in pathfinder_c1_c220_local_prepare.sh pathfinder_c1_c220_local_run.sh; do
+    cp "$repo_root/tools/$entry" "$stage/tools/$entry"
+    chmod 0755 "$stage/tools/$entry"
+done
 cp "$repo_root/docs/PATHFINDER-C1-C220-MOUNT-AND-RAM-ACCEPTANCE.md" "$stage/docs/"
 cp "$repo_root/docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md" "$stage/docs/"
 cp "$repo_root/docs/PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md" "$stage/docs/"
@@ -66,6 +70,8 @@ printf 'source_commit=%s\ntarget=freebsd/amd64\nstatus=unreleased_development_te
    tools/pathfinder_c1_c220_discover.sh \
    tools/pathfinder_c1_verify_stage.sh \
    tools/pathfinder_c1_export_accepted_roster.sql \
+   tools/pathfinder_c1_c220_local_prepare.sh \
+   tools/pathfinder_c1_c220_local_run.sh \
    docs/PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md \
    docs/PATHFINDER-C1-C220-MOUNT-AND-RAM-ACCEPTANCE.md \
    docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md > SHA256SUMS
