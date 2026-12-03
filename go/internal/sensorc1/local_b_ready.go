@@ -27,6 +27,7 @@ type localReadySegment struct {
     LocalFrozenSegment
     stream sensoringest.Stream
     id,path,version string
+    receiverDir,receiverSensorID string
     pending map[string]localReadyBatch
 }
 
@@ -52,6 +53,7 @@ type LocalReadyBOptions struct {
     MinSQLWorkers,MaxSQLWorkers int
     MaxWait time.Duration
     Explain func(string,int,string)
+    ReceiverReadyDir string // read-only receiver custody; no archive filesystem required
 }
 type localReadyJob struct{
     segment *localReadySegment
@@ -88,8 +90,11 @@ func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster
 func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,o LocalReadyBOptions,onProgress func(BVerificationProgress))(result LocalBResult,err error){
     if parent==nil||o.MaxWait<=0||o.MinSQLWorkers<2||o.MaxSQLWorkers<o.MinSQLWorkers||o.MaxSQLWorkers>8{return result,errors.New("C1 ready B: invalid worker bounds or deadline")}
     began:=time.Now()
-    summary,err:=validateLocalFrozenInventory(parent,root,r,manifest);if err!=nil{return result,err}
+    validate:=validateLocalFrozenInventory
+    if o.ReceiverReadyDir!=""{root=o.ReceiverReadyDir;validate=validateLocalFrozenRoster}
+    summary,err:=validate(parent,root,r,manifest);if err!=nil{return result,err}
     segments,err:=localReadySegments(root,r);if err!=nil{return result,err}
+    if o.ReceiverReadyDir!=""{for _,s:=range segments{s.receiverDir=root;s.receiverSensorID=r.SensorID}}
     ctx,cancel:=context.WithCancel(parent);defer cancel()
     v,err:=OpenLocalPGVerifier(ctx,socket,role);if err!=nil{return result,err}
     defer v.Close(context.Background())
@@ -192,7 +197,7 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
     if outstanding.Load()!=0{return result,errors.New("C1 ready B: outstanding custody credit mismatch")}
     if result.VerifiedRecords!=r.Records||result.VerifiedBatches!=int64(r.Batches){return result,errors.New("C1 ready B: source totals mismatch")}
     if err=v.VerifyFinalCatalog(parent);err!=nil{return result,err}
-    if _,err=validateLocalFrozenInventory(parent,root,r,manifest);err!=nil{return result,err}
+    if _,err=validate(parent,root,r,manifest);err!=nil{return result,err}
     summary.Files=r.Files;summary.Batches=r.Batches;summary.Records=r.Records
     result.Source=summary;result.Elapsed=time.Since(began)
     return result,nil
@@ -200,25 +205,42 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
 
 func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor string,s *localReadySegment,group []localReadyBatch,explain func(string,int,string))error{
     if len(group)==0{return errors.New("C1 ready B: empty group")}
-    info,err:=os.Lstat(s.path);if err!=nil{return err}
-    if !info.Mode().IsRegular()||info.Size()!=s.StoredBytes{return errors.New("C1 ready B: source metadata changed")}
-    tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
-    defer tx.Rollback(context.Background())
+    var preserved time.Time
+    segmentRef:=s.path
+    if s.receiverDir==""{
+        info,err:=os.Lstat(s.path);if err!=nil{return err}
+        if !info.Mode().IsRegular()||info.Size()!=s.StoredBytes{return errors.New("C1 ready B: source metadata changed")}
+        preserved=info.ModTime().UTC()
+    }else{segmentRef=receiverSegmentReference(s)}
     ids,wires,hashes,refs:=make([]string,0,len(group)),make([]string,0,len(group)),make([]string,0,len(group)),make([]string,0,len(group))
     counts,sizes,starts:=make([]int64,0,len(group)),make([]int64,0,len(group)),make([]int64,0,len(group))
-    for _,b:=range group{ids=append(ids,b.UUID);wires=append(wires,b.WireID);hashes=append(hashes,b.SHA256);refs=append(refs,fmt.Sprintf("frozen-replay:%s#%s",s.path,b.WireID));counts=append(counts,int64(b.Records));sizes=append(sizes,int64(b.Bytes));starts=append(starts,b.start)}
+    timestamps:=make([]time.Time,0,len(group))
+    for _,b:=range group{
+        ref:=fmt.Sprintf("frozen-replay:%s#%s",s.path,b.WireID)
+        stamp:=preserved
+        if s.receiverDir!=""{
+            key,err:=sensoringest.ReadyKey(s.receiverSensorID,s.stream,b.WireID);if err!=nil{return err}
+            receipt,err:=sensoringest.ReadReadyReceipt(s.receiverDir,key);if err!=nil{return err}
+            if err=checkReceiverReceipt(LocalFrozenRoster{SensorID:s.receiverSensorID},s,b,receipt);err!=nil{return err}
+            ref=receiverBatchReference(key);stamp=receipt.PreservedAt
+        }
+        ids=append(ids,b.UUID);wires=append(wires,b.WireID);hashes=append(hashes,b.SHA256);refs=append(refs,ref)
+        counts=append(counts,int64(b.Records));sizes=append(sizes,int64(b.Bytes));starts=append(starts,b.start);timestamps=append(timestamps,localPGTime(stamp))
+    }
+    tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
+    defer tx.Rollback(context.Background())
     var ok bool
-    if err=tx.QueryRow(ctx,`SELECT count(*)=1 AND COALESCE(bool_and(segment_id=$1::text::uuid AND sensor_id=$2::text::uuid AND stream=$3 AND source_filename=$4 AND stored_sha256=$5 AND stored_bytes=$6 AND record_count=$7 AND custody_reference=$8),false) FROM pathfinder.sensor_segment WHERE segment_id=$1::text::uuid OR (sensor_id=$2::text::uuid AND stream=$3 AND stored_sha256=$5)`,s.id,sensor,string(s.stream),filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,s.path).Scan(&ok);err!=nil{return err}
+    if err=tx.QueryRow(ctx,`SELECT count(*)=1 AND COALESCE(bool_and(segment_id=$1::text::uuid AND sensor_id=$2::text::uuid AND stream=$3 AND source_filename=$4 AND stored_sha256=$5 AND stored_bytes=$6 AND record_count=$7 AND custody_reference=$8),false) FROM pathfinder.sensor_segment WHERE segment_id=$1::text::uuid OR (sensor_id=$2::text::uuid AND stream=$3 AND stored_sha256=$5)`,s.id,sensor,string(s.stream),filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,segmentRef).Scan(&ok);err!=nil{return err}
     if !ok{return errors.New("C1 ready B: segment custody mismatch")}
-    if err=tx.QueryRow(ctx,`WITH e AS (SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::bigint[]) AS x(id,wire,hash,ref,n,bytes))
+    if err=tx.QueryRow(ctx,`WITH e AS (SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::bigint[],$11::timestamptz[]) AS x(id,wire,hash,ref,n,bytes,stamp))
         SELECT count(*)=cardinality($1::text[]) AND COALESCE(bool_and(
             b.batch_id=e.id::uuid AND b.sensor_id=$7::text::uuid AND b.stream=$8 AND b.wire_batch_id=e.wire
             AND b.schema_version=$9 AND b.payload_sha256=e.hash AND b.custody_reference=e.ref
             AND b.record_count=e.n AND b.payload_bytes=e.bytes AND b.segment_id=$10::text::uuid
-            AND b.preserved_at=$11 AND c.indexed_record_count=e.n AND c.indexer_version='sensorsor-copy-v1'),false)
+            AND b.preserved_at=e.stamp AND c.indexed_record_count=e.n AND c.indexer_version='sensorsor-copy-v1'),false)
         FROM e JOIN pathfinder.sensor_batch b ON b.batch_id=e.id::uuid
         JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id`,
-        ids,wires,hashes,refs,counts,sizes,sensor,string(s.stream),s.version,s.id,localPGTime(info.ModTime().UTC())).Scan(&ok);err!=nil{return err}
+        ids,wires,hashes,refs,counts,sizes,sensor,string(s.stream),s.version,s.id,timestamps).Scan(&ok);err!=nil{return err}
     if !ok{return errors.New("C1 ready B: original batch or completion metadata mismatch")}
     table,err:=readbackBase(string(s.stream));if err!=nil{return err}
     // A single bounded parent scan supplies both the ordinal proof and
