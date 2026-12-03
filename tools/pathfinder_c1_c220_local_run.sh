@@ -185,10 +185,17 @@ if [ "$source_mode" = receiver ]; then
     [ "$(sha256 -q "$ingest_root$bin")" = "$(sha256 -q "$root$bin")" ] || fail "receiver executable mismatch"
     [ "$(sha256 -q "$ingest_root$roster")" = "$roster_sha" ] || fail "receiver roster mismatch"
     jexec -U "$receiver_user" "$ingest" test -w "$custody_path" || fail "receiver cannot write custody"
+    # Confirm the mode and group of an actual receiver-created file.
+    jexec -U "$receiver_user" "$ingest" touch "$custody_path/.permission-probe"
+    jexec -U "$receiver_user" "$ingest" chmod 0440 "$custody_path/.permission-probe"
+    [ "$(stat -f '%u:%g:%Lp' "$ingest_root$custody_path/.permission-probe")" = "$uid:$gid:440" ] || fail "receiver file permission mismatch"
     for role in pf-c1-sor pf-c1-verifier; do
         jexec -U "$role" "$jail" test -r "$ready_path" || fail "consumer cannot read READY"
         if jexec -U "$role" "$jail" test -w "$ready_path"; then fail "consumer can write READY"; fi
+        jexec -U "$role" "$jail" test -r "$ready_path/.permission-probe" || fail "consumer cannot read receiver file"
+        if jexec -U "$role" "$jail" test -w "$ready_path/.permission-probe"; then fail "consumer can mutate custody file"; fi
     done
+    jexec -U "$receiver_user" "$ingest" rm "$custody_path/.permission-probe"
     echo "RECEIVER_HANDOFF_PREFLIGHT_PASS receiver=$ingest custody=$ingest_root$custody_path A_B_READY=ro archive_in_sor=false"
     # Preserve receiver arguments without any PostgreSQL role/socket.
     # Writer and B receive a READY path instead of an archive path.
