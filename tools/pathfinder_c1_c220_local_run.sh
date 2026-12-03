@@ -1,0 +1,106 @@
+#!/bin/sh
+# Finite concurrent native local replay; no resets, service or mount changes.
+# Must be run after the explicitly approved local preparation gate.
+set -eu
+umask 077
+fail(){ echo "PATHFINDER_C1_LOCAL_RUN_FAIL $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] && [ "$(hostname -s)" = c220 ] || fail "run as root on C220"
+[ "$#" = 3 ] || fail "usage: sh $0 HOST_STAGE EXACT_SOURCE_SHA ROSTER_SHA256"
+stage=$1; sha=$2; roster_sha=$3
+case "$stage" in /*) ;; *) fail "absolute stage required";; esac
+case "$sha$roster_sha" in *[!0-9a-f]*|'') fail "invalid SHA";; esac
+[ "$(printf %s "$sha" | wc -c | tr -d ' ')" = 40 ] && [ "$(printf %s "$roster_sha" | wc -c | tr -d ' ')" = 64 ] || fail "exact SHA lengths required"
+jail=pathfinder-sor
+root=/fast/jails/roots/pathfinder-sor
+[ "$(jls -j "$jail" path)" = "$root" ] || fail "unexpected jail root"
+runtime=/usr/local/libexec/pathfinder-c1-local-"$(printf %.12s "$sha")"
+bin=$runtime/pathfinder-c1-local-dev
+roster=$runtime/accepted-roster.json
+archive=/mnt/udm-pro-20261120-0500EST
+manifest=f3e796d8230215a28072d28d5a4afd329ea2dbc0b997e3cea11efd899c758c8d
+clone=pathfinder_c1_clone
+sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
+grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
+[ "$(sha256 -q "$root$bin")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
+[ "$(sha256 -q "$root$roster")" = "$roster_sha" ] || fail "roster pin mismatch"
+mount -p | awk -v dst="$root$archive" '$2==dst && $1=="/work/pathfinder/udm-pro-20261120-0500EST" && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then fail "existing C1 workers"; fi
+query(){ jexec -U postgres "$jail" /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1" -c "$2"; }
+[ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname IN ('pathfinder_c1_accepted_20261124','pathfinder_c1_partial_20261203') AND NOT datallowconn;")" = 2 ] || fail "preserved databases not locked"
+[ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname='pathfinder' AND NOT has_database_privilege('pf-c1-sor',oid,'CONNECT') AND NOT has_database_privilege('pf-c1-verifier',oid,'CONNECT');")" = 1 ] || fail "canonical isolation not proven"
+[ "$(query postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='$clone';")" = 0 ] || fail "unexpected clone session"
+families="SELECT (SELECT count(*) FROM pathfinder.sensor_observation),(SELECT count(*) FROM pathfinder.sensor_conntrack_event),(SELECT count(*) FROM pathfinder.sensor_identity_snapshot),(SELECT count(*) FROM pathfinder.sensor_health),(SELECT count(*) FROM pathfinder.sensor_dns_question),(SELECT count(*) FROM pathfinder.sensor_dns_record),(SELECT count(*) FROM pathfinder.sensor_identity_endpoint);"
+completion="SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;"
+[ "$(query "$clone" "$completion")" = '0|0' ] || fail "clone already contains completions"
+[ "$(query "$clone" "$families")" = '0|0|0|0|0|0|0' ] || fail "clone already contains evidence"
+[ "$(query "$clone" "SELECT (SELECT count(*) FROM pathfinder.sensor_segment),(SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_connection),(SELECT count(*) FROM pathfinder.sensor_connection_observation_evidence),(SELECT count(*) FROM pathfinder.sensor_connection_conntrack_evidence);")" = '0|0|0|0|0' ] || fail "clone contains source or derived ledger rows"
+# Recheck both roles using real local peer connections.
+for role in pf-c1-sor pf-c1-verifier; do
+    expected=off; [ "$role" = pf-c1-sor ] || expected=on
+    got=$(jexec -U "$role" "$jail" /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U "$role" -d "$clone" -c "SELECT current_database(),current_user,current_setting('default_transaction_read_only');")
+    [ "$got" = "$clone|$role|$expected" ] || fail "role preflight mismatch $got"
+done
+run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
+echo "RUN_LOG_DIR=$run"
+echo "===== C1 LOCAL CONCURRENT TEST ====="
+echo "writer_readers=8 writer_sql_min=8 writer_sql_max=32 queue_per_family=4 verifier_readers=4 verifier_sql=8"
+echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
+bp=; wp=
+cleanup(){
+    [ -z "$wp" ] || kill -TERM "$wp" 2>/dev/null || :
+    [ -z "$bp" ] || kill -TERM "$bp" 2>/dev/null || :
+    [ -z "$wp" ] || wait "$wp" 2>/dev/null || :
+    [ -z "$bp" ] || wait "$bp" 2>/dev/null || :
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+set -- -frozen-root "$archive" -roster "$roster" -roster-sha256 "$roster_sha" \
+    -expect-manifest-sha256 "$manifest" -sensor-id Gateway \
+    -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
+    -expect-files 9 -expect-batches 281 -expect-records 685218 -postgres-socket /tmp
+start=$(date +%s)
+jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
+    "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 4 -sql-workers 8 \
+    -poll 100ms -max-wait-per-batch 15m "$@" > "$run/verifier.log" 2>&1 &
+bp=$!
+jexec -U pf-c1-sor "$jail" /usr/bin/env \
+    PATHFINDER_C1_SQL_CLONE_APPROVED=I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE \
+    "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 8 -sql-workers-min 8 \
+    -sql-workers 32 -queue-per-family 4 "$@" > "$run/writer.log" 2>&1 &
+wp=$!
+sql_done=; writer_done=; b_done=
+while :; do
+    counts=$(query "$clone" "$completion")
+    now=$(date +%s)
+    elapsed=$((now-start))
+    [ "$elapsed" -le 900 ] || fail "900s acceptance deadline; evidence retained in $run"
+    if [ "$counts" = '281|685218' ] && [ -z "$sql_done" ]; then sql_done=$now; fi
+    progress=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{s=$0} END{print s}' "$run/verifier.log")
+    printf 'T+%ss SQL=%s %s\n' "$elapsed" "$counts" "$progress" | tee -a "$run/progress.log"
+    if [ -n "$wp" ] && ! kill -0 "$wp" 2>/dev/null; then
+        if wait "$wp"; then wp=; writer_done=$now; else wp=; tail -n 20 "$run/writer.log"; fail "writer exited nonzero"; fi
+    fi
+    if [ -n "$bp" ] && ! kill -0 "$bp" 2>/dev/null; then
+        if wait "$bp"; then bp=; b_done=$now; else bp=; tail -n 20 "$run/verifier.log"; fail "B exited nonzero"; fi
+    fi
+    [ -n "$wp" ] || [ -n "$bp" ] || break
+    sleep 1
+done
+cat "$run/writer.log"
+tail -n 5 "$run/verifier.log"
+[ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
+grep -E '^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=9 batches=281 records=685218 new_records=685218 replayed_records=0 ' "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
+grep -E '^PATHFINDER_C1_LOCAL_B_VERIFIED files=9 batches=281 records=685218 .*writes=0 canonical_accepted=false$' "$run/verifier.log" >/dev/null || fail "independent B proof missing"
+[ "$(query "$clone" "$completion")" = '281|685218' ] || fail "final completion mismatch"
+[ "$(query "$clone" "$families")" = '569671|111842|2446|1259|6592|11860|48947' ] || fail "final family mismatch"
+[ "$(query "$clone" "SELECT (SELECT count(*) FROM pathfinder.sensor_segment),(SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_connection),(SELECT count(*) FROM pathfinder.sensor_connection_observation_evidence),(SELECT count(*) FROM pathfinder.sensor_connection_conntrack_evidence);")" = '9|281|0|0|0' ] || fail "final ledger mismatch"
+lag=$((b_done-sql_done))
+echo "SQL_COMPLETION_OBSERVED_SECONDS=$((sql_done-start))"
+echo "WRITER_EXIT_OBSERVED_SECONDS=$((writer_done-start))"
+echo "B_EXIT_OBSERVED_SECONDS=$((b_done-start))"
+echo "OBSERVED_B_LAG_SECONDS=$lag (1s polling plus SQL query overhead)"
+[ "$lag" -le 60 ] && echo "VERIFIER_LAG_TARGET_PASS" || echo "VERIFIER_LAG_TARGET_MISSED"
+rate=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^new_records_per_second=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
+awk -v r="$rate" 'BEGIN {if(r+0>=100000) print "WRITER_STRETCH_TARGET_PASS"; else if(r+0>=50000) print "WRITER_INITIAL_TARGET_PASS"; else print "WRITER_INITIAL_TARGET_MISSED"}'
+echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=685218 batches=281 canonical_accepted=false log_dir=$run"
