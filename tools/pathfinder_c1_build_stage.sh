@@ -22,7 +22,7 @@ command -v go >/dev/null 2>&1 ||
 command -v sha256sum >/dev/null 2>&1 ||
     { echo "PATHFINDER_C1_BUILD_FAIL GNU sha256sum missing on build runner" >&2; exit 1; }
 
-for entry in pathfinder-c1-ingest-dev pathfinder-c1-sor-dev \
+for entry in pathfinder-c1-local-dev pathfinder-c1-ingest-dev pathfinder-c1-sor-dev \
     pathfinder-c1-verifier-dev pathfinder-c1-ram-probe-dev; do
     printf 'C1_FREEBSD_BUILD %s\n' "$entry"
     (
@@ -55,6 +55,7 @@ printf 'source_commit=%s\ntarget=freebsd/amd64\nstatus=unreleased_development_te
 (
  cd "$stage"
  LC_ALL=C sha256sum \
+   bin/pathfinder-c1-local-dev \
    bin/pathfinder-c1-ingest-dev \
    bin/pathfinder-c1-sor-dev \
    bin/pathfinder-c1-verifier-dev \
@@ -68,4 +69,4 @@ printf 'source_commit=%s\ntarget=freebsd/amd64\nstatus=unreleased_development_te
    docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md > SHA256SUMS
  sh tools/pathfinder_c1_verify_stage.sh "$stage"
 )
-printf 'PATHFINDER_C1_FREEBSD_STAGE_BUILD_PASS source=%s target=freebsd/amd64 binaries=5 SQL_writes=0 services_started=0\n' "$want_sha"
+printf 'PATHFINDER_C1_FREEBSD_STAGE_BUILD_PASS source=%s target=freebsd/amd64 binaries=6 SQL_writes=0 services_started=0\n' "$want_sha"
