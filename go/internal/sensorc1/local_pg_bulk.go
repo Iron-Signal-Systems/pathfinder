@@ -178,8 +178,21 @@ func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchS
 func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)(result localBulkCommitResult,err error){
     if w==nil||w.conn==nil||ctx==nil||len(plans)==0{return result,errors.New("C1 bulk SQL: missing worker or original plans")}
     group,e:=newLocalBulkGroup(defaultLocalBulkLimits());if e!=nil{return result,e}
-    first:=plans[0]
     at:=time.Now()
+    for _,b:=range plans{
+        ok,e:=group.tryAdd(b,at);if e!=nil{return result,e}
+        if !ok{return result,errors.New("C1 bulk SQL: unit exceeds group limits")}
+    }
+    return w.commitBulkGroup(ctx,group)
+}
+
+// The group owns immutable, already measured plans. Do not remeasure rows
+// at the SQL boundary. Only membership and SQL projection contracts are checked.
+func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)(result localBulkCommitResult,err error){
+    if w==nil||w.conn==nil||ctx==nil||group==nil||len(group.plans)==0||
+        len(group.plans)!=len(group.measured){return result,errors.New("C1 bulk SQL: invalid measured group")}
+    plans:=group.plans
+    first:=plans[0]
     keys:=make(map[string]bool,len(plans))
     for _,b:=range plans{
         if err=w.validateBulkOriginal(b);err!=nil{return result,err}
@@ -190,8 +203,6 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
         key:=localBulkBatchLock(b)
         if keys[key]{return result,errors.New("C1 bulk SQL: duplicate natural batch identity")}
         keys[key]=true
-        ok,e:=group.tryAdd(b,at)
-        if e!=nil{return result,e};if !ok{return result,errors.New("C1 bulk SQL: unit exceeds group limits")}
     }
     tx,err:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted})
     if err!=nil{return result,err}
@@ -200,10 +211,11 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
     if err=lockBulkOriginals(ctx,tx,plans);err!=nil{return result,err}
     states,err:=inspectBulkOriginals(ctx,tx,plans);if err!=nil{return result,err}
     fresh:=make([]sensorsor.BatchSQL,0,len(plans))
+    measured:=make([]localBulkMeasured,0,len(plans))
     for i,b:=range plans{
         switch states[i]{
         case SQLComplete:result.ReplayedBatches++;result.ReplayedRecords+=int64(b.Evidence.Count)
-        case SQLNew:fresh=append(fresh,b)
+        case SQLNew:fresh=append(fresh,b);measured=append(measured,group.measured[i])
         default:return result,fmt.Errorf("C1 bulk SQL: refuse %s original %s",states[i],b.BatchUUID)
         }
     }
@@ -216,7 +228,7 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
     for _,name:=range localCopyOrder{
         oids:=w.types[name]
         vals:=make([]any,len(oids))
-        err=localBulkCopyUnits(fresh,name,func(unit localBulkCopyUnit)error{
+        err=localBulkMeasuredCopyUnits(measured,name,func(unit localBulkCopyUnit)error{
             spanIndex,offset:=0,0
             began:=time.Now()
             n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder",name},sensorsor.Schema[name],pgx.CopyFromSlice(unit.rows,func(i int)([]any,error){
