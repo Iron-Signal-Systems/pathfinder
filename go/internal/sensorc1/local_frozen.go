@@ -158,7 +158,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         if firstErr==nil{firstErr=e;cancel()}
         mu.Unlock()
     }
-    group:=newLocalAdaptiveGroup(ctx,1,preparers,func()int{return len(rawJobs)},func(retire <-chan struct{}){
+    group:=newLocalAdaptiveGroup(ctx,1,preparers,func()int{return len(rawJobs)},func(retire <-chan struct{},setBusy func(bool)){
         for {
             if localRetired(retire){return}
             select{
@@ -168,10 +168,12 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                 if !ok{return}
                 if ctx.Err()!=nil{return}
                 began:=time.Now()
+                setBusy(true)
                 plan,e:=prepareLocalRawBatch(roster,job)
                 prepTime:=time.Since(began)
                 began=time.Now()
                 if e==nil{e=emit(plan)}
+                setBusy(false)
                 waitTime:=time.Since(began)
                 if e!=nil{fail(fmt.Errorf("C1 local frozen batch %s: %w",job.batch.UUID,e));return}
                 mu.Lock()
@@ -188,7 +190,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     readers:=newLocalAdaptiveGroup(ctx,1,workers,func()int{
         if len(rawJobs)>=cap(rawJobs){return 0}
         return len(jobs)
-    },func(retire <-chan struct{}){
+    },func(retire <-chan struct{},setBusy func(bool)){
             for {
                 if localRetired(retire){return}
                 var s LocalFrozenSegment
@@ -199,6 +201,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                     if !ok{return};s=next
                 }
                 if ctx.Err()!=nil{return}
+                setBusy(true)
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
                 if e==nil{
                     e=readLocalFrozenSegment(ctx,root,s,stream,func(job localRawBatch)error{
@@ -213,6 +216,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                         return nil
                     })
                 }
+                setBusy(false)
                 if e!=nil{fail(fmt.Errorf("C1 local frozen %s: %w",s.RelativePath,e));return}
                 mu.Lock()
                 summary.Files++
