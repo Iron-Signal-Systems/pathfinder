@@ -5,7 +5,9 @@
 package main
 
 import (
+    "bytes"
     "context"
+    "encoding/json"
     "errors"
     "flag"
     "fmt"
@@ -131,7 +133,9 @@ func run()error{
         return nil
     }
     if os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("B refuses writer approval environment")}
-    fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,*readers,*preparers,*minWorkers,*workers,*rosterSHA)
+    actualReaders,actualPreparers:=*readers,*preparers
+    if *bProof=="relational"{actualReaders,actualPreparers=0,0}
+    fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,actualReaders,actualPreparers,*minWorkers,*workers,*rosterSHA)
     resourceStart:=localProcessUsage()
     progress:=func(p sensorc1.BVerificationProgress){
         fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
@@ -139,7 +143,16 @@ func run()error{
     var result sensorc1.LocalBResult
     if *bProof=="relational"{
         fmt.Println("PATHFINDER_C1_LOCAL_B_PROOF mode=relational source=operator_pinned_roster decompression=0 projection=0 exact_field_audit=false")
-        result,err=sensorc1.RunLocalCommitReadyB(ctx,*root,r,*manifest,*socket,*role,*maxWait,progress)
+        opts:=sensorc1.LocalReadyBOptions{MinSQLWorkers:*minWorkers,MaxSQLWorkers:*workers,MaxWait:*maxWait}
+        if os.Getenv("PATHFINDER_C1_B_EXPLAIN")=="1"{
+            opts.Explain=func(table string,n int,plan string){
+                var compact bytes.Buffer
+                if json.Compact(&compact,[]byte(plan))==nil{
+                    fmt.Printf("PATHFINDER_C1_LOCAL_B_PLAN table=%s records=%d plan=%s\n",table,n,compact.String())
+                }
+            }
+        }
+        result,err=sensorc1.RunLocalCommitReadyBAdaptive(ctx,*root,r,*manifest,*socket,*role,opts,progress)
     }else{
         fmt.Println("PATHFINDER_C1_LOCAL_B_PROOF mode=exact independent_source_replay=true")
         result,err=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
