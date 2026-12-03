@@ -11,6 +11,7 @@ import (
     "fmt"
     "os"
     "os/signal"
+    "sort"
     "os/user"
     "path/filepath"
     "syscall"
@@ -102,6 +103,15 @@ func run()error{
             for _,name:=range []string{"observations","conntrack","identity","health"}{
                 x:=m.Families[name]
                 fmt.Printf("PATHFINDER_C1_LOCAL_BULK_FAMILY family=%s groups=%d sql_units=%d peak_group_records=%d peak_ready_units=%d\n",name,x.BulkGroups,x.BulkSQLUnits,x.PeakGroupRecords,x.PeakQueued)
+                fmt.Printf("PATHFINDER_C1_LOCAL_BULK_PHASES family=%s transaction_seconds=%.6f metadata_seconds=%.6f completion_seconds=%.6f copy_estimate_bytes=%d durations=summed_worker_time\n",name,x.TransactionTime.Seconds(),x.MetadataTime.Seconds(),x.CompletionTime.Seconds(),x.CopyBytes)
+                tables:=make([]string,0,len(x.CopyTables))
+                for table:=range x.CopyTables{tables=append(tables,table)}
+                sort.Strings(tables)
+                for _,table:=range tables{
+                    v:=x.CopyTables[table]
+                    rate:=float64(0);if v.Time>0{rate=float64(v.Rows)/v.Time.Seconds()}
+                    fmt.Printf("PATHFINDER_C1_LOCAL_COPY_TABLE table=%s rows=%d calls=%d estimated_bytes=%d worker_seconds=%.6f rows_per_worker_second=%.2f\n",table,v.Rows,v.Calls,v.Bytes,v.Time.Seconds(),rate)
+                }
             }
             fmt.Printf("PATHFINDER_C1_LOCAL_BULK_CREDITS peak_records=%d peak_source_bytes=%d peak_projected_estimate_bytes=%d\n",m.BulkPeakRecords,m.BulkPeakSourceBytes,m.BulkPeakProjectedBytes)
         }
