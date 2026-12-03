@@ -110,3 +110,48 @@ func TestLocalBulkFull250KUnit(t *testing.T){
     units:=splitLocalBulkGroup(g)
     if len(units)!=1||units[0]!=g||!g.due(time.Now()){t.Fatal("250K group must remain one SQL transaction unit")}
 }
+
+func TestLocalBulkContinuousDispatchWhileRegistrationInFlight(t *testing.T){
+    ctx,cancel:=context.WithTimeout(context.Background(),8*time.Second);defer cancel()
+    limits:=defaultLocalBulkLimits()
+    a:=localPoolPlan(t,sensoringest.Health,1)
+    b:=localPoolPlan(t,sensoringest.Health,2)
+    other:=localPoolPlan(t,sensoringest.Conntrack,1)
+    if a.SegmentUUID!=b.SegmentUUID||a.SegmentUUID==other.SegmentUUID{t.Fatal("fixture segment contract")}
+    var closed,firstCommitted atomic.Int64
+    firstStarted:=make(chan struct{})
+    releaseFirst:=make(chan struct{})
+    unrelatedCommitted:=make(chan struct{})
+    metrics,err:=runLocalBulkPool(ctx,LocalPoolOptions{MinWorkers:2,MaxWorkers:2,QueuePerFamily:4},limits,
+        func(context.Context)(localBulkCommitter,error){
+            return &testBulkCommitter{closed:&closed,commit:func(c context.Context,g *localBulkGroup)(localBulkCommitResult,error){
+                for _,p:=range g.plans{
+                    switch p.BatchUUID{
+                    case a.BatchUUID:
+                        close(firstStarted)
+                        select{case <-releaseFirst:case <-c.Done():return localBulkCommitResult{},c.Err()}
+                        firstCommitted.Store(1)
+                    case b.BatchUUID:
+                        if firstCommitted.Load()!=1{return localBulkCommitResult{},errors.New("same segment dispatched before registration commit")}
+                    case other.BatchUUID:
+                        close(unrelatedCommitted)
+                    }
+                }
+                return localBulkCommitResult{NewBatches:int64(len(g.plans)),NewRecords:int64(g.records),CopyCalls:1},nil
+            }},nil
+        },func(c context.Context,emit func(sensorsor.BatchSQL)error,_ func()int)error{
+            if err:=emit(a);err!=nil{return err}
+            select{case <-firstStarted:case <-time.After(2*time.Second):return errors.New("initial partial stalled");case <-c.Done():return c.Err()}
+            if err:=emit(b);err!=nil{return err}
+            if err:=emit(other);err!=nil{return err}
+            // Source still open; an unrelated segment must use the
+            // second worker well before the five-second max group age.
+            select{case <-unrelatedCommitted:case <-time.After(2*time.Second):return errors.New("idle SQL slot starved behind registration");case <-c.Done():return c.Err()}
+            close(releaseFirst)
+            return nil
+        })
+    if err!=nil{t.Fatal(err)}
+    if metrics.Families["health"].CommittedRecords!=2||metrics.Families["conntrack"].CommittedRecords!=1||closed.Load()!=2{
+        t.Fatalf("continuous drain mismatch: %+v",metrics)
+    }
+}
