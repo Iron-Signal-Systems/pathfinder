@@ -83,6 +83,13 @@ set -- -frozen-root "$archive" -roster "$roster" -roster-sha256 "$roster_sha" \
     -expect-manifest-sha256 "$manifest" -sensor-id Gateway \
     -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
     -expect-files "$files" -expect-batches "$batches" -expect-records "$records" -postgres-socket /tmp
+# Read-only clone-specific statistics. WAL counters are cluster-wide, so
+# report their scope explicitly; other services can contribute.
+stats_snapshot(){
+    dest=$1
+    query "$clone" "SELECT json_build_object('captured_at',clock_timestamp(),'database',current_database(),'database_stats',(SELECT row_to_json(d) FROM pg_stat_database d WHERE datname=current_database()),'cluster_wal',(SELECT row_to_json(w) FROM pg_stat_wal w),'relation_indexes',(SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.indexrelname),'[]'::json) FROM pg_stat_user_indexes i WHERE i.schemaname='pathfinder'));"
+}
+stats_snapshot before > "$run/pg-before.json"
 start=$(date +%s)
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
     "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
@@ -100,6 +107,10 @@ while :; do
     elapsed=$((now-start))
     [ "$elapsed" -le "$deadline" ] || fail "${deadline}s acceptance deadline; evidence retained in $run"
     if [ "$counts" = "$expected_completion" ] && [ -z "$sql_done" ]; then sql_done=$now; fi
+    if [ $((elapsed % 5)) -eq 0 ]; then
+        query "$clone" "SELECT coalesce(json_agg(row_to_json(s)),'[]'::json) FROM (SELECT application_name,state,wait_event_type,wait_event,count(*) AS sessions FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'pathfinder-c1-local-%' GROUP BY 1,2,3,4) s;" |
+            awk -v t="$elapsed" '{print t "\t" $0}' >> "$run/pg-waits.tsv"
+    fi
     progress=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{s=$0} END{print s}' "$run/verifier.log")
     printf 'T+%ss SQL=%s %s\n' "$elapsed" "$counts" "$progress" | tee -a "$run/progress.log"
     if [ -n "$wp" ] && ! kill -0 "$wp" 2>/dev/null; then
@@ -111,6 +122,8 @@ while :; do
     [ -n "$wp" ] || [ -n "$bp" ] || break
     sleep 1
 done
+stats_snapshot after > "$run/pg-after.json"
+echo "PG_DIAGNOSTICS=$run/pg-before.json,$run/pg-after.json,$run/pg-waits.tsv (WAL cluster-wide)"
 cat "$run/writer.log"
 if [ "$bulk" = 250000 ]; then
     grep -Fx "PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=250000" "$run/writer.log" >/dev/null || fail "bulk mode not active"
