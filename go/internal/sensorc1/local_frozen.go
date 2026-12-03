@@ -159,8 +159,12 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         if firstErr==nil{firstErr=e;cancel()}
         mu.Unlock()
     }
-    summary.LocalPreparationWorkers=preparers
-    for i:=0;i<preparers;i++{
+    prepActive,prepBusy:=0,0
+    // Called under mu. Grow on actual queue pressure, retain workers until drain.
+    startPreparerLocked:=func(){
+        if prepActive>=preparers||ctx.Err()!=nil{return}
+        prepActive++
+        summary.LocalPreparationWorkers=prepActive
         prepWG.Add(1)
         go func(){
             defer prepWG.Done()
@@ -170,6 +174,9 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                 case job,ok:=<-rawJobs:
                     if !ok{return}
                     if ctx.Err()!=nil{return}
+                    mu.Lock()
+                    prepBusy++
+                    mu.Unlock()
                     began:=time.Now()
                     plan,e:=prepareLocalRawBatch(roster,job)
                     prepTime:=time.Since(began)
@@ -178,6 +185,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                     waitTime:=time.Since(began)
                     if e!=nil{fail(fmt.Errorf("C1 local frozen batch %s: %w",job.batch.UUID,e));return}
                     mu.Lock()
+                    prepBusy--
                     summary.Batches++
                     summary.Records+=int64(job.batch.Records)
                     summary.ByStream[job.stream]+=int64(job.batch.Records)
@@ -188,6 +196,9 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
             }
         }()
     }
+    mu.Lock()
+    for i:=0;i<workers;i++{startPreparerLocked()}
+    mu.Unlock()
     if workers>len(roster.Segments){workers=len(roster.Segments)}
     summary.LocalReaderWorkers=workers
     for i:=0;i<workers;i++{
@@ -204,6 +215,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                         case rawJobs<-job:
                         }
                         mu.Lock()
+                        if len(rawJobs)>prepActive-prepBusy{startPreparerLocked()}
                         summary.LocalReadTime+=job.readTime
                         if depth:=len(rawJobs);depth>summary.LocalPeakRawQueue{summary.LocalPeakRawQueue=depth}
                         mu.Unlock()
