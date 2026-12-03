@@ -60,6 +60,7 @@ type localBulkMeasured struct{
     plan sensorsor.BatchSQL
     rows map[string][]uint32
     bytes int
+    sqlNative bool // rows exclusively owned and normalized for pinned PostgreSQL OIDs
 }
 
 func measureLocalBulkPlan(b sensorsor.BatchSQL,limit int)(localBulkMeasured,error){
@@ -117,7 +118,7 @@ func(g *localBulkGroup)tryAddMeasured(m localBulkMeasured,now time.Time)(bool,er
 }
 
 // A span references rows in the original projection without copying them.
-type localBulkSpan struct { table *sensorsor.Columns; start,end int }
+type localBulkSpan struct { table *sensorsor.Columns; start,end int; sqlNative bool }
 type localBulkCopyUnit struct { spans []localBulkSpan; rows,bytes int }
 
 // Iterate units in original order. Each call receives bounded references
@@ -154,7 +155,7 @@ func localBulkMeasuredCopyUnits(plans []localBulkMeasured,name string,emit func(
             last:=len(unit.spans)-1
             if last>=0&&unit.spans[last].table==table&&unit.spans[last].end==i{
                 unit.spans[last].end++
-            }else{unit.spans=append(unit.spans,localBulkSpan{table,i,i+1})}
+            }else{unit.spans=append(unit.spans,localBulkSpan{table,i,i+1,plan.sqlNative})}
             unit.rows++;unit.bytes+=n
         }
     }
