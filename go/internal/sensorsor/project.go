@@ -54,6 +54,17 @@ func New() *Evidence { return &Evidence{Tables: map[string]*Columns{}} }
 // through the historical JSON/CSV handoff.
 func NewNative() *Evidence { return &Evidence{Tables:map[string]*Columns{},native:true} }
 func(e *Evidence) IsNative()bool{return e!=nil&&e.native}
+// Prevent accidental lossy serialization of native rows. Legacy Evidence
+// still uses exactly the existing JSON structure.
+func(e *Evidence) MarshalJSON()([]byte,error){
+    if e.IsNative(){return nil,fmt.Errorf("native evidence cannot be serialized")}
+    type legacyEvidence Evidence
+    return json.Marshal((*legacyEvidence)(e))
+}
+func(e *Evidence) rawCell(raw []byte)any{
+    if e.native{return json.RawMessage(append([]byte(nil),raw...))}
+    return string(raw)
+}
 func(c *Columns) RowCount()int{if c==nil{return 0};if c.NativeRows!=nil{return len(c.NativeRows)};return len(c.Rows)}
 func (e *Evidence) add(table string, row ...any) error {
     if len(row)!=len(Schema[table]){return fmt.Errorf("%s projection fields=%d want=%d",table,len(row),len(Schema[table]))}
@@ -281,7 +292,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 			requiredText(o.Interface), o.InterfaceIndex, null(c.Direction), c.VLANID, null(c.Zone), null(c.NetworkName), null(c.SVI),
 			null(n.Family), null(n.Protocol), sip, dip, projectPort(n.Protocol, o.Transport.SourcePort), projectPort(n.Protocol, o.Transport.DestinationPort),
 			sm, dm, null(o.Ethernet.EtherType), o.CapturedLength, null(o.DNS.MessageType), null(o.DNS.QueryName), null(o.DNS.QueryType),
-			o.TLS.ClientHelloObserved, null(o.TLS.SNI), null(o.ARP.Operation), c.KernelOffloadSuspected, json.RawMessage(append([]byte(nil),raw...)))
+			o.TLS.ClientHelloObserved, null(o.TLS.SNI), null(o.ARP.Operation), c.KernelOffloadSuspected, e.rawCell(raw))
 		if err := e.add("sensor_observation", row...); err != nil {
 			return err
 		}
@@ -391,7 +402,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 			null(r.Original.Family), null(r.Original.Protocol), oi, od, projectPort(r.Original.Protocol, r.Original.SourcePort), projectPort(r.Original.Protocol, r.Original.DestinationPort),
 			null(r.Reply.Family), null(r.Reply.Protocol), ri, rd, projectPort(r.Reply.Protocol, r.Reply.SourcePort), projectPort(r.Reply.Protocol, r.Reply.DestinationPort),
 			r.SourceNAT, r.DestinationNAT, null(r.TCPState), r.Assured, r.Confirmed, r.SeenReply, r.Dying, r.Offload, r.HardwareOffload,
-			r.TimeoutSeconds, r.Status, r.Mark, oc.Present, op, ob, rc.Present, rp, rb, json.RawMessage(append([]byte(nil),raw...)))
+			r.TimeoutSeconds, r.Status, r.Mark, oc.Present, op, ob, rc.Present, rp, rb, e.rawCell(raw))
 		if err := e.add("sensor_conntrack_event", row...); err != nil {
 			return err
 		}
@@ -418,7 +429,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 			return fmt.Errorf("identity expected_interval_seconds missing/invalid")
 		}
 		snapshot := id
-		if err := e.add("sensor_identity_snapshot", snapshot, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), r.ExpectedIntervalSeconds, requiredText(r.Source), requiredText(r.SourcePath), json.RawMessage(append([]byte(nil),raw...))); err != nil {
+		if err := e.add("sensor_identity_snapshot", snapshot, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), r.ExpectedIntervalSeconds, requiredText(r.Source), requiredText(r.SourcePath), e.rawCell(raw)); err != nil {
 			return err
 		}
 		for i, ep := range r.Endpoints {
@@ -474,7 +485,7 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if capture == nil {
 			return fmt.Errorf("health missing capture.started_at")
 		}
-		if err := e.add("sensor_health", id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), capture, r.ExpectedIntervalSeconds, r.Final, r.Capture.ObservationsWritten, r.Capture.ObservationsDiscarded, r.Capture.WriteFailures, r.Conntrack.Enabled, r.Conntrack.EventsReceived, r.Conntrack.ReceiveOverruns, json.RawMessage(append([]byte(nil),raw...))); err != nil {
+		if err := e.add("sensor_health", id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), capture, r.ExpectedIntervalSeconds, r.Final, r.Capture.ObservationsWritten, r.Capture.ObservationsDiscarded, r.Capture.WriteFailures, r.Conntrack.Enabled, r.Conntrack.EventsReceived, r.Conntrack.ReceiveOverruns, e.rawCell(raw)); err != nil {
 			return err
 		}
 	default:
