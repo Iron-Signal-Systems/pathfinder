@@ -22,6 +22,14 @@ archive=/mnt/udm-pro-20261120-0500EST
 source=/work/pathfinder/udm-pro-20261120-0500EST
 profile=${PATHFINDER_C1_TEST_PROFILE:-small}
 b_proof=${PATHFINDER_C1_B_PROOF:-exact}
+source_mode=${PATHFINDER_C1_SOURCE_MODE:-archive}
+case "$source_mode" in archive|receiver) ;; *) fail "invalid source mode";; esac
+ingest=pathfinder-ingest
+ingest_root=/fast/jails/roots/pathfinder-ingest
+if [ "$source_mode" = receiver ]; then
+    [ "$profile" = 5m ] && [ "$b_proof" = relational ] && [ "$bulk" = 250000 ] || fail "receiver mode requires pinned 5m relational bulk test"
+    [ "$(jls -j "$ingest" path)" = "$ingest_root" ] || fail "unexpected ingest jail root"
+fi
 case "$b_proof" in exact|relational) ;; *) fail "invalid B proof mode";; esac
 [ "$b_proof" = exact ] || [ "$bulk" = 250000 ] || fail "relational B requires bulk writer"
 if [ "$profile" = 5m ]; then
@@ -71,7 +79,11 @@ run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
 echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
-echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+if [ "$source_mode" = receiver ]; then
+    echo "receiver_readers=1..32 writer_archive_readers=0 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+else
+    echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+fi
 if [ "$b_proof" = relational ]; then
     echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=2..8 verifier_coordinator=1 exact_field_audit=false"
 else
@@ -79,20 +91,108 @@ else
 fi
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
-bp=; wp=
+bp=; wp=; rp=; ready_mounted=0; ingest_archive_mounted=0; sor_archive_removed=0
 cleanup(){
+    [ -z "$rp" ] || kill -TERM "$rp" 2>/dev/null || :
     [ -z "$wp" ] || kill -TERM "$wp" 2>/dev/null || :
     [ -z "$bp" ] || kill -TERM "$bp" 2>/dev/null || :
     [ -z "$wp" ] || wait "$wp" 2>/dev/null || :
     [ -z "$bp" ] || wait "$bp" 2>/dev/null || :
+    [ -z "$rp" ] || wait "$rp" 2>/dev/null || :
+    if [ "$ready_mounted" = 1 ]; then
+        umount "$root$ready_path" || echo "CLEANUP_REQUIRED ready mount $root$ready_path" >&2
+    fi
+    # Restore the pre-test archive mount only after A/B have exited.
+    if [ "$sor_archive_removed" = 1 ]; then
+        mount -t nullfs -o ro "$source" "$root$archive" || echo "CLEANUP_REQUIRED restore archive $root$archive" >&2
+    fi
+    if [ "$ingest_archive_mounted" = 1 ]; then
+        umount "$ingest_root$archive" || echo "CLEANUP_REQUIRED archive mount $ingest_root$archive" >&2
+    fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
-set -- -frozen-root "$archive" -roster "$roster" -roster-sha256 "$roster_sha" \
+set -- -roster "$roster" -roster-sha256 "$roster_sha" \
     -expect-manifest-sha256 "$manifest" -sensor-id Gateway \
     -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
-    -expect-files "$files" -expect-batches "$batches" -expect-records "$records" -postgres-socket /tmp
+    -expect-files "$files" -expect-batches "$batches" -expect-records "$records"
+if [ "$source_mode" = receiver ]; then
+    # Explicitly scoped, ephemeral mounts; custody stays on durable receiver
+    # storage after exit. Never reuse a previous READY directory.
+    short=$(printf %.12s "$sha")
+    ready_path=/mnt/pf-c1-ready-$short
+    custody_path=/var/db/pathfinder-c1-ready-$short
+    receiver_user=pf-c1-receiver
+    reader_group=pf-c1-ready
+    # An operator approves the isolated filesystem/account changes separately
+    # from the already-approved database clone. No live service config changes.
+    [ "${PATHFINDER_C1_RECEIVER_TEST_APPROVED:-}" = I_APPROVE_ISOLATED_RECEIVER_HANDOFF ] || fail "explicit receiver test approval required"
+    [ ! -e "$ingest_root$custody_path" ] && [ ! -L "$ingest_root$custody_path" ] || fail "receiver custody already exists; preserve it"
+    [ ! -e "$ingest_root$runtime" ] && [ ! -L "$ingest_root$runtime" ] || fail "receiver test runtime exists"
+    [ ! -e "$root$ready_path" ] && [ ! -L "$root$ready_path" ] || fail "READY mount target exists"
+    [ "$(query postgres "SELECT count(*) FROM pg_roles WHERE rolname='$receiver_user';")" = 0 ] || fail "receiver must not have SQL role"
+    # A matching dedicated group in both jails gives A/B only read access.
+    # Never reuse a numeric group belonging to an unrelated account.
+    ig=$(jexec "$ingest" pw groupshow -n "$reader_group" 2>/dev/null || :)
+    sg=$(jexec "$jail" pw groupshow -n "$reader_group" 2>/dev/null || :)
+    if [ -z "$ig" ] && [ -z "$sg" ]; then
+        gid=49100
+        while jexec "$ingest" pw groupshow -g "$gid" >/dev/null 2>&1 || jexec "$jail" pw groupshow -g "$gid" >/dev/null 2>&1; do
+            gid=$((gid+1)); [ "$gid" -le 49199 ] || fail "no free dedicated shared group"
+        done
+        jexec "$ingest" pw groupadd -n "$reader_group" -g "$gid"
+        jexec "$jail" pw groupadd -n "$reader_group" -g "$gid"
+    else
+        [ -n "$ig" ] && [ -n "$sg" ] || fail "partially provisioned shared group; reconcile"
+        gid=$(printf '%s\n' "$ig" | cut -d: -f3)
+        [ "$gid" = "$(printf '%s\n' "$sg" | cut -d: -f3)" ] || fail "shared GID mismatch"
+        [ "$gid" -ge 49100 ] && [ "$gid" -le 49199 ] || fail "unexpected shared group ID"
+    fi
+    if ! jexec "$ingest" pw usershow -n "$receiver_user" >/dev/null 2>&1; then
+        jexec "$ingest" pw useradd -n "$receiver_user" -g "$reader_group" -d /nonexistent -s /usr/sbin/nologin -w no
+    fi
+    uid=$(jexec -U "$receiver_user" "$ingest" id -u)
+    [ "$uid" -gt 0 ] && [ "$(jexec -U "$receiver_user" "$ingest" id -g)" = "$gid" ] || fail "unsafe receiver identity"
+    jexec "$jail" pw groupmod -n "$reader_group" -m pf-c1-sor,pf-c1-verifier
+    for role in pf-c1-sor pf-c1-verifier; do
+        [ "$(jexec -U "$role" "$jail" id -u)" != "$uid" ] || fail "receiver and consumer UID overlap"
+        case " $(jexec -U "$role" "$jail" id -G) " in *" $gid "*) ;; *) fail "missing consumer group";; esac
+    done
+    # The source archive is already on read-only storage. Move its jail
+    # visibility, without copying or modifying original compressed files.
+    if mount -p | awk -v dst="$ingest_root$archive" '$2==dst{found=1} END{exit !found}'; then fail "ingest archive mount already exists"; fi
+    [ ! -L "$ingest_root$archive" ] || fail "unsafe ingest archive target"
+    install -d -o root -g wheel -m 0755 "$ingest_root$archive"
+    [ -z "$(ls -A "$ingest_root$archive")" ] || fail "nonempty ingest archive target"
+    mount -t nullfs -o ro "$source" "$ingest_root$archive"
+    ingest_archive_mounted=1
+    jexec -U "$receiver_user" "$ingest" test -r "$archive" || fail "receiver archive inaccessible"
+    umount "$root$archive"
+    sor_archive_removed=1
+    [ -z "$(ls -A "$root$archive")" ] || fail "unexpected underlying SoR archive files"
+    # Reserve adequate disk space before the receiver starts; raw custody
+    # is durable evidence, not the 4 GiB outstanding verification budget.
+    avail=$(df -Pk "$ingest_root/var/db" | awk 'NR==2{print $4}')
+    [ "$avail" -ge 20971520 ] || fail "need 20 GiB free receiver custody filesystem space"
+    install -d -o "$uid" -g "$gid" -m 0750 "$ingest_root$custody_path"
+    install -d -o root -g wheel -m 0755 "$root$ready_path"
+    mount -t nullfs -o ro "$ingest_root$custody_path" "$root$ready_path"
+    ready_mounted=1
+    install -d -o root -g wheel -m 0755 "$ingest_root$runtime"
+    install -o root -g wheel -m 0555 "$stage/bin/pathfinder-c1-local-dev" "$ingest_root$bin"
+    install -o root -g wheel -m 0444 "$root$roster" "$ingest_root$roster"
+    [ "$(sha256 -q "$ingest_root$bin")" = "$(sha256 -q "$root$bin")" ] || fail "receiver executable mismatch"
+    [ "$(sha256 -q "$ingest_root$roster")" = "$roster_sha" ] || fail "receiver roster mismatch"
+    jexec -U "$receiver_user" "$ingest" test -w "$custody_path" || fail "receiver cannot write custody"
+    for role in pf-c1-sor pf-c1-verifier; do
+        jexec -U "$role" "$jail" test -r "$ready_path" || fail "consumer cannot read READY"
+        if jexec -U "$role" "$jail" test -w "$ready_path"; then fail "consumer can write READY"; fi
+    done
+    echo "RECEIVER_HANDOFF_PREFLIGHT_PASS receiver=$ingest custody=$ingest_root$custody_path A_B_READY=ro archive_in_sor=false"
+    # Preserve receiver arguments without any PostgreSQL role/socket.
+    # Writer and B receive a READY path instead of an archive path.
+fi
 # Read-only clone-specific statistics. WAL counters are cluster-wide, so
 # report their scope explicitly; other services can contribute.
 stats_snapshot(){
@@ -104,16 +204,28 @@ stats_snapshot before > "$run/pg-before.json"
 # no index is dropped merely because this finite test does not query it.
 query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
 start=$(date +%s)
+if [ "$source_mode" = receiver ]; then
+    # Start consumers before the receiver so the measurement includes the
+    # complete concurrent path, including initial custody publication.
+    source_flag=-ready-dir; source_arg=$ready_path
+else
+    source_flag=-frozen-root; source_arg=$archive
+fi
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED PATHFINDER_C1_B_EXPLAIN=1 \
     "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
-    -poll 100ms -max-wait-per-batch 15m "$@" > "$run/verifier.log" 2>&1 &
+    -poll 100ms -max-wait-per-batch 15m -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
     PATHFINDER_C1_SQL_CLONE_APPROVED=I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE \
     "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 \
-    -sql-workers 32 -queue-per-family 4 -bulk-group-records "$bulk" "$@" > "$run/writer.log" 2>&1 &
+    -sql-workers 32 -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
 wp=$!
-sql_done=; writer_done=; b_done=
+if [ "$source_mode" = receiver ]; then
+    jexec -U "$receiver_user" "$ingest" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
+        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers 32 "$@" > "$run/receiver.log" 2>&1 &
+    rp=$!
+fi
+sql_done=; writer_done=; b_done=; receiver_done=
 while :; do
     counts=$(query "$clone" "$completion")
     now=$(date +%s)
@@ -129,13 +241,20 @@ while :; do
     # SQL sample precedes log sample: B may advance between samples.
     pending=$((committed-verified)); [ "$pending" -ge 0 ] || pending=0
     printf 'T+%ss SQL=%s B_VERIFIED=%s B_PENDING=%s\n' "$elapsed" "$counts" "$verified" "$pending" | tee -a "$run/progress.log"
+    if [ "$source_mode" = receiver ]; then
+        ready_count=$(awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2]}} END{print v+0}' "$run/receiver.log")
+        echo "T+${elapsed}s RECEIVER_READY=$ready_count SQL_COMMITTED=$committed B_VERIFIED=$verified"
+        if [ -n "$rp" ] && ! kill -0 "$rp" 2>/dev/null; then
+            if wait "$rp"; then rp=; receiver_done=$now; else rp=; tail -n 20 "$run/receiver.log"; fail "receiver exited nonzero"; fi
+        fi
+    fi
     if [ -n "$wp" ] && ! kill -0 "$wp" 2>/dev/null; then
         if wait "$wp"; then wp=; writer_done=$now; else wp=; tail -n 20 "$run/writer.log"; fail "writer exited nonzero"; fi
     fi
     if [ -n "$bp" ] && ! kill -0 "$bp" 2>/dev/null; then
         if wait "$bp"; then bp=; b_done=$now; else bp=; tail -n 20 "$run/verifier.log"; fail "B exited nonzero"; fi
     fi
-    [ -n "$wp" ] || [ -n "$bp" ] || break
+    [ -n "$wp" ] || [ -n "$bp" ] || [ -n "$rp" ] || break
     sleep 1
 done
 stats_snapshot after > "$run/pg-after.json"
@@ -171,6 +290,17 @@ case "$profile" in
         ;;
 esac
 [ "$(query "$clone" "SELECT (SELECT count(*) FROM pathfinder.sensor_segment),(SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_connection),(SELECT count(*) FROM pathfinder.sensor_connection_observation_evidence),(SELECT count(*) FROM pathfinder.sensor_connection_conntrack_evidence);")" = "$files|$batches|0|0|0" ] || fail "final ledger mismatch"
+if [ "$source_mode" = receiver ]; then
+    [ -n "$receiver_done" ] || fail "receiver completion clock missing"
+    grep -E "^PATHFINDER_C1_RECEIVER_READY_PASS files=$files batches=$batches records=$records .*SQL_writes=0 canonical_accepted=false$" "$run/receiver.log" || fail "receiver reconciliation missing"
+    grep -Fx "PATHFINDER_C1_LOCAL_WRITER_SOURCE mode=receiver_ready decompression=0" "$run/writer.log" || fail "receiver-only writer source missing"
+    finished=$((receiver_done>writer_done?receiver_done:writer_done))
+    finished=$((finished>b_done?finished:b_done))
+    echo "RECEIVER_EXIT_OBSERVED_SECONDS=$((receiver_done-start))"
+    echo "RECEIVER_TO_B_WALL_SECONDS=$((finished-start))"
+    awk -v n="$records" -v s="$((finished-start))" 'BEGIN{if(s>0)printf "RECEIVER_TO_B_RECORDS_PER_SECOND=%.2f\\n",n/s}'
+    echo "RECEIVER_CUSTODY_RETAINED=$ingest_root$custody_path"
+fi
 lag=$((b_done-sql_done))
 echo "SQL_COMPLETION_OBSERVED_SECONDS=$((sql_done-start))"
 echo "WRITER_EXIT_OBSERVED_SECONDS=$((writer_done-start))"
