@@ -25,6 +25,7 @@ type LocalPoolOptions struct {
     MinWorkers,MaxWorkers int
     QueuePerFamily int
     PreparationWorkers int // zero retains legacy reader-derived ceiling
+    BulkGroupRecords int // explicit opt-in; zero keeps original benchmark path
 }
 
 type LocalFamilyMetrics struct {
@@ -33,6 +34,7 @@ type LocalFamilyMetrics struct {
     ReplayedBatches,ReplayedRecords int64
     EvidenceRows,CopyCalls int64
     PeakQueued int
+    BulkGroups,BulkSQLUnits,PeakGroupRecords int64
     BlockedAdmissions int64
     BlockedAdmissionTime time.Duration
     InspectTime,CopyTime,CommitTime time.Duration
@@ -42,6 +44,7 @@ type LocalPoolMetrics struct {
     Families map[string]LocalFamilyMetrics
     Elapsed time.Duration
     PeakBlockedAdmissions int64
+    BulkPeakRecords,BulkPeakSourceBytes,BulkPeakProjectedBytes int64
 }
 
 var localFamilyNames=[4]string{"observations","conntrack","identity","health"}
@@ -53,7 +56,7 @@ func localFamilyIndex(stream string)int{
 
 func(o LocalPoolOptions)validate()error{
     if o.MinWorkers<1||o.MaxWorkers<o.MinWorkers||o.MaxWorkers>32||
-       o.QueuePerFamily<1||o.QueuePerFamily>16||o.PreparationWorkers<0||o.PreparationWorkers>32 {
+       o.QueuePerFamily<1||o.QueuePerFamily>16||o.PreparationWorkers<0||o.PreparationWorkers>32 || o.BulkGroupRecords<0 || o.BulkGroupRecords>localBulkTargetRecords {
         return errors.New("C1 local pool: workers 1..32, queue slots per family 1..16")
     }
     return nil
@@ -234,12 +237,21 @@ func RunLocalFrozenWriter(ctx context.Context,root string,roster LocalFrozenRost
     if authorization!=CloneWriteAuthorization||readerWorkers<1||readerWorkers>32{
         return summary,LocalPoolMetrics{},errors.New("C1 local writer: explicit clone authorization required")
     }
-    metrics,err:=runLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
-        return OpenLocalPGWriter(c,socket,role,authorization)
-    },func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
+    source:=func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
         var e error
         summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,o.PreparationWorkers,true,emit,blocked)
         return e
-    })
+    }
+    if o.BulkGroupRecords>0{
+        limits:=defaultLocalBulkLimits()
+        limits.Records=o.BulkGroupRecords
+        metrics,err:=runLocalBulkPool(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){
+            return OpenLocalPGWriter(c,socket,role,authorization)
+        },source)
+        return summary,metrics,err
+    }
+    metrics,err:=runLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
+        return OpenLocalPGWriter(c,socket,role,authorization)
+    },source)
     return summary,metrics,err
 }
