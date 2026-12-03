@@ -14,6 +14,7 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "sync"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
@@ -52,9 +53,18 @@ func localDigest(s string) bool {
 // SQL workers; success here is NOT durable SQL or independent B acceptance.
 func StreamLocalFrozen(ctx context.Context, root string, roster LocalFrozenRoster,
     expectedManifest string, emit func(sensorsor.BatchSQL) error)(FrozenSummary,error) {
+    return StreamLocalFrozenParallel(ctx,root,roster,expectedManifest,1,emit)
+}
+
+// StreamLocalFrozenParallel distributes independent accepted segments over
+// bounded reader workers. Original segment order and batch IDs are retained;
+// arrival order across segments is not a source checkpoint. The sink must
+// be safe for concurrent admission and provide bounded backpressure.
+func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
+    expectedManifest string,workers int,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
     summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
         StoredSHA256:map[string]string{}}
-    if ctx==nil || emit==nil || !filepath.IsAbs(root) ||
+    if ctx==nil || emit==nil || workers<1 || workers>8 || !filepath.IsAbs(root) ||
         !safeID.MatchString(roster.SensorID) || !uuidPattern.MatchString(roster.SensorUUID) ||
         !localDigest(expectedManifest) || roster.ManifestSHA256!=expectedManifest ||
         roster.Files<1 || roster.Batches<1 || roster.Records<1 ||
@@ -130,14 +140,48 @@ func StreamLocalFrozen(ctx context.Context, root string, roster LocalFrozenRoste
     })
     if err!=nil{return summary,err}
     if len(seen)!=len(files){return summary,errors.New("C1 local frozen: missing accepted segment")}
-    for _,s:=range roster.Segments {
-        stream,err:=frozenStream(root,filepath.Join(root,s.RelativePath))
-        if err!=nil{return summary,err}
-        if err=streamLocalFrozenSegment(ctx,root,roster,s,stream,emit,&summary);err!=nil {
-            return summary,fmt.Errorf("C1 local frozen %s: %w",s.RelativePath,err)
-        }
-        summary.Files++
+    // Independent files can decode and prepare simultaneously. A single
+    // compressed segment remains sequential; no artificial source splitting.
+    ctx,cancel:=context.WithCancel(ctx)
+    defer cancel()
+    jobs:=make(chan LocalFrozenSegment)
+    var wg sync.WaitGroup
+    var mu sync.Mutex
+    var firstErr error
+    if workers>len(roster.Segments){workers=len(roster.Segments)}
+    for i:=0;i<workers;i++{
+        wg.Add(1)
+        go func(){
+            defer wg.Done()
+            for s:=range jobs{
+                if ctx.Err()!=nil{return}
+                stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
+                part:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{}}
+                if e==nil{e=streamLocalFrozenSegment(ctx,root,roster,s,stream,emit,&part)}
+                mu.Lock()
+                summary.Records+=part.Records
+                summary.Batches+=part.Batches
+                for k,v:=range part.ByStream{summary.ByStream[k]+=v}
+                if e==nil{summary.Files++}else if firstErr==nil{
+                    firstErr=fmt.Errorf("C1 local frozen %s: %w",s.RelativePath,e)
+                    cancel()
+                }
+                mu.Unlock()
+                if e!=nil{return}
+            }
+        }()
     }
+    dispatch:
+    for _,s:=range roster.Segments{
+        select{
+        case <-ctx.Done():break dispatch
+        case jobs<-s:
+        }
+    }
+    close(jobs)
+    wg.Wait()
+    if firstErr!=nil{return summary,firstErr}
+    if err:=ctx.Err();err!=nil{return summary,err}
     if summary.Files!=roster.Files || summary.Batches!=roster.Batches || summary.Records!=roster.Records {
         return summary,errors.New("C1 local frozen: incomplete source reconciliation")
     }
