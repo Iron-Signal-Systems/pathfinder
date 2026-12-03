@@ -43,6 +43,13 @@ func TestActualPostgres18NativeLocalVerifier(t *testing.T){
         })
     }
     if err=b.VerifyFinalCatalog(ctx);err!=nil{t.Fatal(err)}
+    // Raw JSON evidence is verified separately from its typed columns.
+    // Keep typed columns unchanged while introducing an extra JSON key.
+    pgAdminIntegration(t,fmt.Sprintf(`UPDATE pathfinder.sensor_observation SET raw_record=raw_record || '{"ci_tampered":true}'::jsonb WHERE batch_id='%s'::uuid;`,observation.BatchUUID))
+    if err=b.VerifyCommitted(ctx,observation,time.Millisecond,time.Second);err==nil{t.Fatal("raw JSONB tamper not detected")}
+    pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_observation SET raw_record=raw_record-'ci_tampered' WHERE batch_id='%s'::uuid;",observation.BatchUUID))
+    if err=b.VerifyCommitted(ctx,observation,time.Millisecond,time.Second);err!=nil{t.Fatal(err)}
+
     pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_observation SET tls_sni='tampered.invalid' WHERE batch_id='%s'::uuid;",observation.BatchUUID))
     if err=b.VerifyCommitted(ctx,observation,time.Millisecond,time.Second);err==nil{t.Fatal("typed parent tamper not detected")}
     pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_observation SET tls_sni='example.org' WHERE batch_id='%s'::uuid;",observation.BatchUUID))
