@@ -43,7 +43,7 @@ done
 run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
 echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
-echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4 verifier_readers=1..32 verifier_prepare=1..32 verifier_sql=1..32"
+echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4 verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
 bp=; wp=
 cleanup(){
@@ -61,7 +61,7 @@ set -- -frozen-root "$archive" -roster "$roster" -roster-sha256 "$roster_sha" \
     -expect-files 9 -expect-batches 281 -expect-records 685218 -postgres-socket /tmp
 start=$(date +%s)
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
-    "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 -sql-workers 32 \
+    "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
     -poll 100ms -max-wait-per-batch 15m "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
