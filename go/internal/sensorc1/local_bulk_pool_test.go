@@ -55,25 +55,25 @@ func TestLocalBulkDispatcherAgeAndFinalDrain(t *testing.T){
     }
 }
 
-func TestLocalBulkGroupSplitsWithoutLosingOriginals(t *testing.T){
+func TestLocalBulkGroupRemainsOneSQLUnit(t *testing.T){
     a:=localPoolPlan(t,sensoringest.Health,1)
     b:=localPoolPlan(t,sensoringest.Health,2)
     ma,err:=measureLocalBulkPlan(a,localBulkMaxProjectedBytes);if err!=nil{t.Fatal(err)}
     mb,err:=measureLocalBulkPlan(b,localBulkMaxProjectedBytes);if err!=nil{t.Fatal(err)}
-    // Artificial byte pressure exercises split metadata only.
-    ma.bytes=localBulkSQLUnitProjectedBytes
+    // Exceed the former 32 MiB split threshold without exceeding the new group limit.
+    ma.bytes=64<<20
     g,err:=newLocalBulkGroup(defaultLocalBulkLimits());if err!=nil{t.Fatal(err)}
     for _,m:=range []localBulkMeasured{ma,mb}{
         if ok,err:=g.tryAddMeasured(m,time.Now());err!=nil||!ok{t.Fatalf("group: %v %v",ok,err)}
     }
     units:=splitLocalBulkGroup(g)
-    if len(units)!=2||units[0].records+units[1].records!=g.records||
-       units[0].projectedBytes+units[1].projectedBytes!=g.projectedBytes||
-       units[0].plans[0].BatchUUID!=a.BatchUUID||units[1].plans[0].BatchUUID!=b.BatchUUID{
-        t.Fatal("split did not preserve original identity and credits")
+    if len(units)!=1||units[0]!=g||units[0].records!=g.records||
+       units[0].projectedBytes!=g.projectedBytes||
+       units[0].plans[0].BatchUUID!=a.BatchUUID||units[0].plans[1].BatchUUID!=b.BatchUUID{
+        t.Fatal("group was subdivided or original identities changed")
     }
     ledger:=localBulkBudget{}
-    ledger.add(ma);ledger.add(mb);ledger.release(units[0]);ledger.release(units[1])
+    ledger.add(ma);ledger.add(mb);ledger.release(units[0])
     if ledger!=(localBulkBudget{}){t.Fatalf("credit leak: %+v",ledger)}
     ledger.projected=localBulkBudgetProjectedBytes
     if ledger.fits(ma){t.Fatal("exhausted credit accepted original")}
@@ -97,4 +97,16 @@ func TestLocalBulkDispatcherCancelsOnSQLFailure(t *testing.T){
     if !errors.Is(err,injected)||closed.Load()!=1||m.Families["health"].CommittedRecords!=0{
         t.Fatalf("failure/cleanup: %+v %v",m,err)
     }
+}
+
+func TestLocalBulkFull250KUnit(t *testing.T){
+    if localBulkSQLUnitRecords!=250000||localBulkSQLUnitProjectedBytes!=1<<30||localBulkMaxSourceBytes!=1<<30{
+        t.Fatal("incorrect bulk ceilings")
+    }
+    g,err:=newLocalBulkGroup(defaultLocalBulkLimits());if err!=nil{t.Fatal(err)}
+    // Test scheduling metadata, not a real evidence projection. No 1 GiB allocation.
+    g.records=250000;g.sourceBytes=512<<20;g.projectedBytes=1<<30
+    g.plans=[]sensorsor.BatchSQL{localPoolPlan(t,sensoringest.Health,1)}
+    units:=splitLocalBulkGroup(g)
+    if len(units)!=1||units[0]!=g||!g.due(time.Now()){t.Fatal("250K group must remain one SQL transaction unit")}
 }
