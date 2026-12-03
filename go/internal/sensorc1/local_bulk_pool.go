@@ -124,6 +124,18 @@ func(p *localBulkDispatcher)dispatch()error{
     registered:=map[string]bool{}
     const targetServiceTime=time.Second
     const idleReleaseAge=250*time.Millisecond
+    // Count unique unregistered segments at most once, because only
+    // their first unit is eligible until registration commits.
+    eligibleCount:=func()int{
+        n:=0
+        seen:=map[string]bool{}
+        for _,q:=range queues{for _,g:=range q{
+            key:=g.plans[0].SegmentUUID
+            if !registered[key]{if registering[key]||seen[key]{continue};seen[key]=true}
+            n++
+        }}
+        return n
+    }
     input:=p.input
     var pending *localBulkMeasured
     flush:=func(key string,g *localBulkGroup){
@@ -148,21 +160,26 @@ func(p *localBulkDispatcher)dispatch()error{
         // large units when existing workers already have sufficient work.
         // The soft target follows measured transaction service time.
         active:=max(1,int(p.activeWorkers.Load()))
-        readyCount:=int(p.runnable.Load())
+        readyCount:=0
         for key,g:=range open{
             if g.records>=targetRecords[localFamilyIndex(g.plans[0].Stream)] {
-                flush(key,g);readyCount++
+                flush(key,g)
             }
         }
+        readyCount=eligibleCount()
         free:=active-executing-readyCount
         for free>0{
             var key string
             var oldest *localBulkGroup
             for k,g:=range open{
+                if !registered[k]&&registering[k]{continue}
                 if now.Sub(g.first)>=idleReleaseAge && (oldest==nil||g.first.Before(oldest.first)){key,oldest=k,g}
             }
             if oldest==nil{break}
-            flush(key,oldest);free--
+            flush(key,oldest)
+            // A queued first registration may already exist for this
+            // segment; recompute rather than treating it as new capacity.
+            free=active-executing-eligibleCount()
         }
         if pending!=nil{
             if budget.fits(*pending){
@@ -198,14 +215,7 @@ func(p *localBulkDispatcher)dispatch()error{
         }
         // Only count genuinely runnable groups. Waiting on the first
         // segment registration is not demand for more SQL connections.
-        eligibleCount:=0
-        unregisteredSeen:=map[string]bool{}
-        for _,q:=range queues{for _,g:=range q{
-            key:=g.plans[0].SegmentUUID
-            if !registered[key]{if registering[key]||unregisteredSeen[key]{continue};unregisteredSeen[key]=true}
-            eligibleCount++
-        }}
-        p.eligible.Store(int64(eligibleCount))
+        p.eligible.Store(int64(eligibleCount()))
         var out chan *localBulkGroup
         var unit *localBulkGroup
         family,position:=-1,-1
