@@ -143,3 +143,69 @@ func TestActualPostgres18LocalFrozenBulkConcurrentAcceptance(t *testing.T){
         if m.CommittedRecords!=0||m.ReplayedRecords!=1||m.CopyCalls!=0{t.Fatalf("duplicate replay family %s: %+v",stream,m)}
     }
 }
+
+func TestActualPostgres18LocalCommitReadyB(t *testing.T){
+    requireIntegration(t)
+    if os.Getenv("RUNNER_TEMP")==""{t.Fatal("native socket not configured")}
+    socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
+    ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
+    // Isolate the synthetic native sensor registration from legacy frozen fixtures.
+    nativeUUID:=sensorsor.ID("ci-ready-bulk-frozen-sensor",sensorUUID)
+    pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor (sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','udm-ready-bulk-test','unifi','Local ready bulk test') ON CONFLICT (sensor_key) DO NOTHING;",nativeUUID))
+    root:=t.TempDir()
+    roster:=LocalFrozenRoster{SensorID:sensorID,SensorUUID:nativeUUID}
+    summary:=FrozenSummary{StoredSHA256:map[string]string{}}
+    for _,stream:=range []sensoringest.Stream{sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health}{
+        fixture,r:=localRosterFixture(t,stream,true)
+        segment:=r.Segments[0]
+        for i:=range segment.Batches{
+            b:=&segment.Batches[i]
+            b.UUID=sensorsor.ID("frozen-import-batch-v1",nativeUUID,string(stream),b.WireID)
+        }
+        raw,err:=os.ReadFile(filepath.Join(fixture,segment.RelativePath));if err!=nil{t.Fatal(err)}
+        path:=filepath.Join(root,segment.RelativePath)
+        if err=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
+        if err=os.WriteFile(path,raw,0600);err!=nil{t.Fatal(err)}
+        roster.Segments=append(roster.Segments,segment)
+        roster.Files+=r.Files;roster.Batches+=r.Batches;roster.Records+=r.Records
+        summary.StoredSHA256[segment.RelativePath]=segment.SHA256
+    }
+    var err error
+    roster.ManifestSHA256,err=FrozenArchiveFingerprint(summary);if err!=nil{t.Fatal(err)}
+    type outcome struct{result LocalBResult;err error}
+    done:=make(chan outcome,1)
+    go func(){
+        result,err:=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",30*time.Second,nil)
+        done<-outcome{result,err}
+    }()
+    select{
+    case early:=<-done:t.Fatalf("B accepted before SQL commit: %+v",early)
+    case <-time.After(100*time.Millisecond):
+    }
+    _,metrics,err:=RunLocalFrozenWriter(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_app",
+        CloneWriteAuthorization,4,LocalPoolOptions{MinWorkers:4,MaxWorkers:8,QueuePerFamily:2,BulkGroupRecords:250000})
+    if err!=nil{cancel();<-done;t.Fatal(err)}
+    got:=<-done
+    if got.err!=nil||got.result.VerifiedRecords!=4||got.result.VerifiedBatches!=4||got.result.Source.Files!=4{
+        t.Fatalf("commit-ready B: %+v error=%v writer=%+v",got.result,got.err,metrics)
+    }
+    if got.result.Source.LocalReaderWorkers!=0||got.result.Source.LocalPreparationWorkers!=0||got.result.PeakWorkers!=1{
+        t.Fatalf("relational proof unexpectedly ran source projection: %+v",got.result)
+    }
+    // Restart must discover durable committed originals even if NOTIFY
+    // occurred before LISTEN. No writer-supplied proof or replay required.
+    again,err:=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil)
+    if err!=nil||again.VerifiedRecords!=4{t.Fatalf("durable ledger recovery: %+v %v",again,err)}
+    // A matching count in the completion ledger is insufficient if the
+    // committed parent ordinal is wrong.
+    pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_health SET segment_record_ordinal=segment_record_ordinal+1 WHERE sensor_id='%s';",nativeUUID))
+    if _,err=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil);err==nil{
+        t.Fatal("B accepted wrong parent ordinal")
+    }
+    pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_health SET segment_record_ordinal=segment_record_ordinal-1 WHERE sensor_id='%s';",nativeUUID))
+    // Missing DNS child must fail despite exact parent/completion counts.
+    pgAdminIntegration(t,fmt.Sprintf("DELETE FROM pathfinder.sensor_dns_question d USING pathfinder.sensor_observation o WHERE d.observation_id=o.observation_id AND d.observation_at=o.observed_at AND o.sensor_id='%s';",nativeUUID))
+    if _,err=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil);err==nil{
+        t.Fatal("B accepted missing DNS child")
+    }
+}
