@@ -95,7 +95,7 @@ func run()error{
             return errors.New("local writer reconciliation mismatch")
         }
         printSourceMetrics("writer",summary)
-    fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d\n",m.WorkersOpened,m.PeakWorkers)
+    fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d retired=%d\n",m.WorkersOpened,m.PeakWorkers,m.WorkersRetired)
         rate:=float64(0)
         if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
