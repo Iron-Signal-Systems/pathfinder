@@ -45,6 +45,7 @@ func run()error{
     workers:=f.Int("sql-workers",0,"adaptive SQL ceiling; writer default 32, B default 8")
     minWorkers:=f.Int("sql-workers-min",0,"minimum SQL workers; writer default 1, B default 2")
     slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
+    bulkRecords:=f.Int("bulk-group-records",0,"writer-only bulk group target 1..250000; zero selects original path")
     poll:=f.Duration("poll",100*time.Millisecond,"B completion wait interval")
     maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
     if err:=f.Parse(os.Args[1:]);err!=nil{return err}
@@ -59,6 +60,7 @@ func run()error{
     if *readers<1||*readers>ceiling||*preparers<1||*preparers>ceiling{return fmt.Errorf("reader and preparation ceilings must be within 1..%d",ceiling)}
     if *mode=="writer"&&(*minWorkers<1||*workers<*minWorkers||*workers>32){return errors.New("writer SQL bounds must be within 1..32")}
     if *mode=="verifier"&&(*minWorkers<2||*workers<*minWorkers||*workers>8){return errors.New("verifier SQL bounds must be within 2..8")}
+    if *bulkRecords<0||*bulkRecords>250000||(*mode=="verifier"&&*bulkRecords!=0){return errors.New("invalid writer-only bulk group target")}
     if os.Geteuid()==0{return errors.New("refuse root execution")}
     u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
     if u.Username!=*role{return errors.New("OS and SQL role must match")}
@@ -83,9 +85,10 @@ func run()error{
         if approval!=sensorc1.CloneWriteAuthorization{return errors.New("explicit isolated clone approval missing")}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",
             r.Files,r.Batches,r.Records,*readers,*preparers,*minWorkers,*workers,*rosterSHA)
+        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=%d\n",*bulkRecords)
         resourceStart:=localProcessUsage()
         summary,m,err:=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,
-            sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots,PreparationWorkers:*preparers})
+            sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots,PreparationWorkers:*preparers,BulkGroupRecords:*bulkRecords})
         var committed,replayed,committedBatches,replayedBatches,evidence,copyCalls int64
         for _,name:=range []string{"observations","conntrack","identity","health"}{
             x:=m.Families[name]
@@ -94,6 +97,13 @@ func run()error{
             evidence+=x.EvidenceRows;copyCalls+=x.CopyCalls
             fmt.Printf("PATHFINDER_C1_LOCAL_FAMILY family=%s admitted=%d committed=%d replayed=%d evidence_rows=%d copy_calls=%d peak_queue=%d blocked_admissions=%d blocked_admission_seconds=%.6f inspect_seconds=%.6f copy_seconds=%.6f commit_seconds=%.6f\n",
                 name,x.AdmittedRecords,x.CommittedRecords,x.ReplayedRecords,x.EvidenceRows,x.CopyCalls,x.PeakQueued,x.BlockedAdmissions,x.BlockedAdmissionTime.Seconds(),x.InspectTime.Seconds(),x.CopyTime.Seconds(),x.CommitTime.Seconds())
+        }
+        if *bulkRecords>0{
+            for _,name:=range []string{"observations","conntrack","identity","health"}{
+                x:=m.Families[name]
+                fmt.Printf("PATHFINDER_C1_LOCAL_BULK_FAMILY family=%s groups=%d sql_units=%d peak_group_records=%d peak_ready_units=%d\n",name,x.BulkGroups,x.BulkSQLUnits,x.PeakGroupRecords,x.PeakQueued)
+            }
+            fmt.Printf("PATHFINDER_C1_LOCAL_BULK_CREDITS peak_records=%d peak_source_bytes=%d peak_projected_estimate_bytes=%d\n",m.BulkPeakRecords,m.BulkPeakSourceBytes,m.BulkPeakProjectedBytes)
         }
         if err!=nil{return err}
         if summary.Records!=r.Records||committed+replayed!=r.Records||committedBatches+replayedBatches!=int64(r.Batches){
