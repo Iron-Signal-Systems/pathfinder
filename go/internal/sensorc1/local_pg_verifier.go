@@ -6,10 +6,10 @@ package sensorc1
 import (
     "bytes"
     "context"
+    "encoding/binary"
     "encoding/json"
     "errors"
     "fmt"
-    "io"
     "math/big"
     "path/filepath"
     "reflect"
@@ -113,8 +113,7 @@ func localJSONEqual(a,b []byte)(bool,error){
         d:=json.NewDecoder(bytes.NewReader(raw));d.UseNumber()
         var x any
         if err:=d.Decode(&x);err!=nil{return nil,err}
-        var extra any
-        if err:=d.Decode(&extra);err!=io.EOF{return nil,errors.New("C1 local B: trailing JSON value")}
+        if len(bytes.Trim(raw[d.InputOffset():]," \t\r\n"))!=0{return nil,errors.New("C1 local B: trailing JSON value")}
         return x,nil
     }
     x,err:=decode(a);if err!=nil{return false,err}
@@ -136,8 +135,50 @@ func localJSONValueEqual(a,b any)bool{
         y,ok:=b.(map[string]any);if !ok||len(x)!=len(y){return false}
         for k,v:=range x{w,ok:=y[k];if !ok||!localJSONValueEqual(v,w){return false}}
         return true
-    default:return reflect.DeepEqual(a,b)
+    case string:
+        y,ok:=b.(string);return ok&&x==y
+    case bool:
+        y,ok:=b.(bool);return ok&&x==y
+    case nil:return b==nil
+    default:return false
     }
+}
+
+// Compare common binary PostgreSQL fields without allocating/encoding an
+// intermediate value. Keep the existing pgx codec for more complex binary
+// formats, and the exact JSONB structural comparator for raw evidence.
+func localBEqualCell(types *pgtype.Map,oid uint32,val any,actual,scratch []byte)(bool,[]byte,error){
+    if val==nil{return actual==nil,scratch,nil}
+    if actual==nil{return false,scratch,nil}
+    switch oid{
+    case pgtype.TextOID,pgtype.VarcharOID,pgtype.BPCharOID:
+        if s,ok:=val.(string);ok{return s==string(actual),scratch,nil}
+    case pgtype.Int4OID:
+        if n,ok:=val.(int32);ok{return len(actual)==4&&int32(binary.BigEndian.Uint32(actual))==n,scratch,nil}
+    case pgtype.Int8OID:
+        if n,ok:=val.(int64);ok{return len(actual)==8&&int64(binary.BigEndian.Uint64(actual))==n,scratch,nil}
+    case pgtype.BoolOID:
+        if b,ok:=val.(bool);ok{
+            expected:=byte(0);if b{expected=1}
+            return len(actual)==1&&actual[0]==expected,scratch,nil
+        }
+    case pgtype.UUIDOID:
+        if u,ok:=val.(pgtype.UUID);ok&&u.Valid{return bytes.Equal(u.Bytes[:],actual),scratch,nil}
+    case pgtype.JSONBOID:
+        if raw,ok:=val.(json.RawMessage);ok{
+            if len(actual)<1||actual[0]!=1{return false,scratch,errors.New("C1 local B: invalid JSONB binary version")}
+            equal,err:=localJSONEqual(raw,actual[1:])
+            return equal,scratch,err
+        }
+    }
+    encoded,err:=types.Encode(oid,pgtype.BinaryFormatCode,val,scratch[:0])
+    if err!=nil{return false,scratch,err}
+    equal:=bytes.Equal(encoded,actual)
+    if !equal&&oid==pgtype.JSONBOID{
+        if len(encoded)<1||len(actual)<1||encoded[0]!=1||actual[0]!=1{return false,encoded[:0],errors.New("C1 local B: invalid JSONB binary version")}
+        equal,err=localJSONEqual(encoded[1:],actual[1:])
+    }
+    return equal,encoded[:0],err
 }
 
 // Order by source ordinal rather than database insertion order. Child
@@ -197,14 +238,9 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
                 continue
             }
             if actual[j]==nil{return fmt.Errorf("C1 local B: %s row %d unexpected null %s",name,i+1,fields[j].Name)}
-            encoded,err:=v.conn.TypeMap().Encode(oid,pgtype.BinaryFormatCode,val,scratch[:0])
+            equal,nextScratch,err:=localBEqualCell(v.conn.TypeMap(),oid,val,actual[j],scratch)
             if err!=nil{return err}
-            equal:=bytes.Equal(encoded,actual[j])
-            if !equal&&oid==pgtype.JSONBOID{
-                if len(encoded)<1||len(actual[j])<1||encoded[0]!=1||actual[j][0]!=1{return errors.New("C1 local B: invalid JSONB binary version")}
-                equal,err=localJSONEqual(encoded[1:],actual[j][1:]);if err!=nil{return err}
-            }
-            scratch=encoded[:0]
+            scratch=nextScratch
             if !equal{return fmt.Errorf("C1 local B: %s row %d mismatch %s",name,i+1,fields[j].Name)}
         }
         i++
