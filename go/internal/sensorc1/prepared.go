@@ -56,6 +56,14 @@ func Prepare(in Input) (Prepared,error){return prepare(in,false)}
 
 // Native plans are internal only, never serialized or admitted by the legacy handoff.
 func prepare(in Input,native bool) (Prepared, error) {
+    return prepareWithVerifiedDigest(in,native,"")
+}
+
+// A nonempty digest is ONLY supplied by the local reader after hashing
+// an exclusively owned raw payload against the pinned original roster.
+// All other entry points compute their own digest. B has its own reader.
+func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prepared,error) {
+    if verifiedDigest!=""&&!localDigest(verifiedDigest){return Prepared{},errors.New("C1 prepare: invalid verified digest")}
     var zero Prepared
     if !safeID.MatchString(in.SensorID) || !safeID.MatchString(in.WireBatchID) || !uuidPattern.MatchString(in.SensorUUID) || !uuidPattern.MatchString(in.BatchUUID) {
         return zero, errors.New("C1 prepare: invalid operator-provided source identity")
@@ -99,10 +107,11 @@ func prepare(in Input,native bool) (Prepared, error) {
     }
     if err := scanner.Err(); err != nil { return zero, fmt.Errorf("C1 prepare: scan: %w", err) }
     if evidence.Count == 0 { return zero, errors.New("C1 prepare: empty input") }
-    digest := sha256.Sum256(in.Payload)
+    digest:=verifiedDigest
+    if digest==""{sum:=sha256.Sum256(in.Payload);digest=hex.EncodeToString(sum[:])}
     return Prepared{Format:PreparedFormat, SensorID:in.SensorID, SensorUUID:in.SensorUUID,
         Stream:in.Stream, SchemaVersion:in.SchemaVersion, WireBatchID:in.WireBatchID,
-        BatchUUID:in.BatchUUID, PayloadSHA256:hex.EncodeToString(digest[:]),
+        BatchUUID:in.BatchUUID, PayloadSHA256:digest,
         PayloadBytes:len(in.Payload), SegmentOrdinalStart:in.SegmentOrdinalStart,
         Evidence:evidence}, nil
 }
