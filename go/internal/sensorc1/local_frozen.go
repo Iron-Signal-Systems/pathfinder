@@ -63,14 +63,14 @@ func StreamLocalFrozen(ctx context.Context, root string, roster LocalFrozenRoste
 // be safe for concurrent admission and provide bounded backpressure.
 func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
     expectedManifest string,workers int,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
-    return streamLocalFrozenParallel(ctx,root,roster,expectedManifest,workers,false,emit)
+    return streamLocalFrozenParallel(ctx,root,roster,expectedManifest,workers,0,false,emit)
 }
 
 func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
-    expectedManifest string,workers int,native bool,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
+    expectedManifest string,workers,prepareMax int,native bool,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
     summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
         StoredSHA256:map[string]string{}}
-    if ctx==nil || emit==nil || workers<1 || workers>8 || !filepath.IsAbs(root) ||
+    if ctx==nil || emit==nil || workers<1 || workers>32 || prepareMax<0 || prepareMax>32 || !filepath.IsAbs(root) ||
         !safeID.MatchString(roster.SensorID) || !uuidPattern.MatchString(roster.SensorUUID) ||
         !localDigest(expectedManifest) || roster.ManifestSHA256!=expectedManifest ||
         roster.Files<1 || roster.Batches<1 || roster.Records<1 ||
@@ -153,9 +153,13 @@ func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     ctx,cancel:=context.WithCancel(ctx)
     defer cancel()
     jobs:=make(chan LocalFrozenSegment,workers)
-    preparers:=workers*2
-    if workers==1{preparers=1} // preserve serial library wrapper behavior
-    rawJobs:=make(chan localRawBatch,preparers)
+    preparers:=prepareMax
+    if preparers==0{
+        preparers=min(workers*2,32)
+        if workers==1{preparers=1} // legacy serial wrapper
+    }
+    // Worker ceilings and outstanding payload capacity are separate budgets.
+    rawJobs:=make(chan localRawBatch,min(preparers,16))
     var mu sync.Mutex
     var firstErr error
     fail:=func(e error){
