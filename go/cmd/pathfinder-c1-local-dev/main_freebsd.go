@@ -1,0 +1,123 @@
+//go:build freebsd && pathfinder_c1_dev
+
+// One-jail C1 historical replay. Writer and B are separate invocations of
+// the SAME executable, with different Unix identities and SQL roles.
+package main
+
+import (
+    "context"
+    "errors"
+    "flag"
+    "fmt"
+    "os"
+    "os/signal"
+    "os/user"
+    "path/filepath"
+    "syscall"
+    "time"
+
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorc1"
+)
+
+func main(){
+    if err:=run();err!=nil{
+        fmt.Fprintln(os.Stderr,"PATHFINDER_C1_LOCAL_STOP:",err)
+        os.Exit(1)
+    }
+}
+
+func run()error{
+    f:=flag.NewFlagSet("pathfinder-c1-local-dev",flag.ContinueOnError)
+    mode:=f.String("mode","","writer or verifier")
+    root:=f.String("frozen-root","","read-only nullfs frozen archive")
+    rosterPath:=f.String("roster","","root-owned accepted original batch roster")
+    rosterSHA:=f.String("roster-sha256","","independent roster SHA-256")
+    manifest:=f.String("expect-manifest-sha256","","accepted original file manifest SHA-256")
+    sensor:=f.String("sensor-id","","registered sensor key")
+    uuid:=f.String("sensor-uuid","","registered sensor UUID")
+    files:=f.Int("expect-files",0,"exact original files")
+    batches:=f.Int("expect-batches",0,"exact original batches")
+    records:=f.Int64("expect-records",0,"exact original records")
+    socket:=f.String("postgres-socket","","local PostgreSQL Unix socket directory")
+    role:=f.String("postgres-role","","explicit peer-authenticated SQL role matching OS user")
+    readers:=f.Int("reader-workers",4,"independent segment readers 1..8")
+    workers:=f.Int("sql-workers",8,"maximum writer workers 1..32 or verifier workers 1..16")
+    minWorkers:=f.Int("sql-workers-min",4,"initial writer workers")
+    slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
+    poll:=f.Duration("poll",100*time.Millisecond,"B completion wait interval")
+    maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
+    if err:=f.Parse(os.Args[1:]);err!=nil{return err}
+    if f.NArg()!=0||(*mode!="writer"&&*mode!="verifier")||
+        *sensor==""||*uuid==""||*manifest==""||*files<1||*batches<1||*records<1||
+        !filepath.IsAbs(*root)||!filepath.IsAbs(*rosterPath)||*role==""||*socket==""{
+        return errors.New("explicit mode, source identities/counts, immutable roster and local SQL role required")
+    }
+    if os.Geteuid()==0{return errors.New("refuse root execution")}
+    u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
+    if u.Username!=*role{return errors.New("OS and SQL role must match")}
+    wantRole:="pf-c1-sor"
+    if *mode=="verifier"{wantRole="pf-c1-verifier"}
+    if *role!=wantRole{return errors.New("incorrect development role for selected mode")}
+    if err:=requireRO(*root);err!=nil{return err}
+    info,err:=os.Lstat(*rosterPath);if err!=nil{return err}
+    st,ok:=info.Sys().(*syscall.Stat_t)
+    if !ok||st.Uid!=0||!info.Mode().IsRegular()||info.Mode().Perm()&0222!=0{
+        return errors.New("roster must be a root-owned read-only regular file")
+    }
+    r,err:=sensorc1.LoadLocalFrozenRoster(*rosterPath,*rosterSHA);if err!=nil{return err}
+    if r.SensorID!=*sensor||r.SensorUUID!=*uuid||r.ManifestSHA256!=*manifest||
+        r.Files!=*files||r.Batches!=*batches||r.Records!=*records{
+        return errors.New("accepted roster differs from explicit source pins")
+    }
+    ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT)
+    defer stop()
+    if *mode=="writer"{
+        approval:=os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")
+        if approval!=sensorc1.CloneWriteAuthorization{return errors.New("explicit isolated clone approval missing")}
+        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_START files=%d batches=%d records=%d reader_workers=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",
+            r.Files,r.Batches,r.Records,*readers,*minWorkers,*workers,*rosterSHA)
+        summary,m,err:=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,
+            sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots})
+        var committed,replayed,committedBatches,replayedBatches,evidence,copyCalls int64
+        for _,name:=range []string{"observations","conntrack","identity","health"}{
+            x:=m.Families[name]
+            committed+=x.CommittedRecords;replayed+=x.ReplayedRecords
+            committedBatches+=x.CommittedBatches;replayedBatches+=x.ReplayedBatches
+            evidence+=x.EvidenceRows;copyCalls+=x.CopyCalls
+            fmt.Printf("PATHFINDER_C1_LOCAL_FAMILY family=%s admitted=%d committed=%d replayed=%d evidence_rows=%d copy_calls=%d peak_queue=%d inspect_seconds=%.6f copy_seconds=%.6f commit_seconds=%.6f\n",
+                name,x.AdmittedRecords,x.CommittedRecords,x.ReplayedRecords,x.EvidenceRows,x.CopyCalls,x.PeakQueued,x.InspectTime.Seconds(),x.CopyTime.Seconds(),x.CommitTime.Seconds())
+        }
+        if err!=nil{return err}
+        if summary.Records!=r.Records||committed+replayed!=r.Records||committedBatches+replayedBatches!=int64(r.Batches){
+            return errors.New("local writer reconciliation mismatch")
+        }
+        rate:=float64(0)
+        if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
+        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
+            summary.Files,summary.Batches,summary.Records,committed,replayed,evidence,copyCalls,m.WorkersOpened,m.Elapsed.Seconds(),rate)
+        return nil
+    }
+    if os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("B refuses writer approval environment")}
+    fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d sql_workers=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,*readers,*workers,*rosterSHA)
+    result,err:=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
+        sensorc1.LocalBOptions{ReaderWorkers:*readers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},
+        func(p sensorc1.BVerificationProgress){
+            fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
+        })
+    if err!=nil{return err}
+    fmt.Printf("PATHFINDER_C1_LOCAL_B_VERIFIED files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false\n",
+        result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
+    return nil
+}
+
+func requireRO(path string)error{
+    if filepath.Clean(path)!=path{return errors.New("noncanonical source path")}
+    i,err:=os.Lstat(path);if err!=nil{return err}
+    if !i.IsDir()||i.Mode()&os.ModeSymlink!=0{return errors.New("source must be an actual directory")}
+    var st syscall.Statfs_t
+    if err:=syscall.Statfs(path,&st);err!=nil{return err}
+    var typ []byte
+    for _,c:=range st.Fstypename{if c==0{break};typ=append(typ,byte(c))}
+    if string(typ)!="nullfs"||st.Flags&0x1==0{return errors.New("source must be read-only FreeBSD nullfs")}
+    return nil
+}
