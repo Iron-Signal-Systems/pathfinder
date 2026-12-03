@@ -15,6 +15,7 @@ import (
     "path/filepath"
     "strings"
     "sync"
+    "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
@@ -56,9 +57,9 @@ func StreamLocalFrozen(ctx context.Context, root string, roster LocalFrozenRoste
     return StreamLocalFrozenParallel(ctx,root,roster,expectedManifest,1,emit)
 }
 
-// StreamLocalFrozenParallel distributes independent accepted segments over
-// bounded reader workers. Original segment order and batch IDs are retained;
-// arrival order across segments is not a source checkpoint. The sink must
+// StreamLocalFrozenParallel separates bounded segment reading from parallel
+// batch preparation. Original ordinal identities are retained; arrival order
+// within or across segments is not a source checkpoint. The sink must
 // be safe for concurrent admission and provide bounded backpressure.
 func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
     expectedManifest string,workers int,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
@@ -140,34 +141,79 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     })
     if err!=nil{return summary,err}
     if len(seen)!=len(files){return summary,errors.New("C1 local frozen: missing accepted segment")}
-    // Independent files can decode and prepare simultaneously. A single
-    // compressed segment remains sequential; no artificial source splitting.
+    // A gzip stream is sequential, but projection of its already bounded
+    // original batches is independent. Keep a separate global raw queue
+    // and preparation pool so the last large segment can occupy all
+    // preparation workers. No file is reopened or decoded twice.
     ctx,cancel:=context.WithCancel(ctx)
     defer cancel()
     jobs:=make(chan LocalFrozenSegment)
-    var wg sync.WaitGroup
+    preparers:=workers*2
+    if workers==1{preparers=1} // preserve serial library wrapper behavior
+    rawJobs:=make(chan localRawBatch,preparers)
+    var readersWG,prepWG sync.WaitGroup
     var mu sync.Mutex
     var firstErr error
-    if workers>len(roster.Segments){workers=len(roster.Segments)}
-    for i:=0;i<workers;i++{
-        wg.Add(1)
+    fail:=func(e error){
+        mu.Lock()
+        if firstErr==nil{firstErr=e;cancel()}
+        mu.Unlock()
+    }
+    summary.LocalPreparationWorkers=preparers
+    for i:=0;i<preparers;i++{
+        prepWG.Add(1)
         go func(){
-            defer wg.Done()
+            defer prepWG.Done()
+            for {
+                select{
+                case <-ctx.Done():return
+                case job,ok:=<-rawJobs:
+                    if !ok{return}
+                    if ctx.Err()!=nil{return}
+                    began:=time.Now()
+                    plan,e:=prepareLocalRawBatch(roster,job)
+                    prepTime:=time.Since(began)
+                    began=time.Now()
+                    if e==nil{e=emit(plan)}
+                    waitTime:=time.Since(began)
+                    if e!=nil{fail(fmt.Errorf("C1 local frozen batch %s: %w",job.batch.UUID,e));return}
+                    mu.Lock()
+                    summary.Batches++
+                    summary.Records+=int64(job.batch.Records)
+                    summary.ByStream[job.stream]+=int64(job.batch.Records)
+                    summary.LocalPrepareTime+=prepTime
+                    summary.LocalAdmissionTime+=waitTime
+                    mu.Unlock()
+                }
+            }
+        }()
+    }
+    if workers>len(roster.Segments){workers=len(roster.Segments)}
+    summary.LocalReaderWorkers=workers
+    for i:=0;i<workers;i++{
+        readersWG.Add(1)
+        go func(){
+            defer readersWG.Done()
             for s:=range jobs{
                 if ctx.Err()!=nil{return}
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
-                part:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{}}
-                if e==nil{e=streamLocalFrozenSegment(ctx,root,roster,s,stream,emit,&part)}
-                mu.Lock()
-                summary.Records+=part.Records
-                summary.Batches+=part.Batches
-                for k,v:=range part.ByStream{summary.ByStream[k]+=v}
-                if e==nil{summary.Files++}else if firstErr==nil{
-                    firstErr=fmt.Errorf("C1 local frozen %s: %w",s.RelativePath,e)
-                    cancel()
+                if e==nil{
+                    e=readLocalFrozenSegment(ctx,root,s,stream,func(job localRawBatch)error{
+                        select{
+                        case <-ctx.Done():return ctx.Err()
+                        case rawJobs<-job:
+                        }
+                        mu.Lock()
+                        summary.LocalReadTime+=job.readTime
+                        if depth:=len(rawJobs);depth>summary.LocalPeakRawQueue{summary.LocalPeakRawQueue=depth}
+                        mu.Unlock()
+                        return nil
+                    })
                 }
+                if e!=nil{fail(fmt.Errorf("C1 local frozen %s: %w",s.RelativePath,e));return}
+                mu.Lock()
+                summary.Files++
                 mu.Unlock()
-                if e!=nil{return}
             }
         }()
     }
@@ -179,7 +225,9 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         }
     }
     close(jobs)
-    wg.Wait()
+    readersWG.Wait()
+    close(rawJobs)
+    prepWG.Wait()
     if firstErr!=nil{return summary,firstErr}
     if err:=ctx.Err();err!=nil{return summary,err}
     if summary.Files!=roster.Files || summary.Batches!=roster.Batches || summary.Records!=roster.Records {
@@ -188,8 +236,43 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     return summary,nil
 }
 
-func streamLocalFrozenSegment(ctx context.Context,root string,r LocalFrozenRoster,s LocalFrozenSegment,
-    stream sensoringest.Stream,emit func(sensorsor.BatchSQL)error,summary *FrozenSummary)error{
+type localRawBatch struct {
+    segment LocalFrozenSegment
+    batch LocalFrozenBatch
+    stream sensoringest.Stream
+    path string
+    preservedAt time.Time
+    ordinal int64
+    payload []byte
+    readTime time.Duration
+}
+
+func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch)(sensorsor.BatchSQL,error){
+    var zero sensorsor.BatchSQL
+    b,s:=j.batch,j.segment
+    version:=map[sensoringest.Stream]string{
+        sensoringest.Observations:"5",sensoringest.Conntrack:"1",
+        sensoringest.Identity:"1",sensoringest.Health:"2",
+    }[j.stream]
+    prepared,err:=Prepare(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
+        SchemaVersion:version,WireBatchID:b.WireID,BatchUUID:b.UUID,
+        SegmentOrdinalStart:j.ordinal,Payload:j.payload})
+    if err!=nil{return zero,err}
+    if prepared.Evidence.Count!=b.Records||prepared.PayloadSHA256!=b.SHA256{return zero,errors.New("original batch identity/count mismatch")}
+    plan:=sensorsor.BatchSQL{
+        SensorUUID:r.SensorUUID,SegmentUUID:sensorsor.ID("frozen-import-segment-v1",r.SensorUUID,string(j.stream),s.SHA256),
+        BatchUUID:b.UUID,Stream:string(j.stream),WireBatchID:b.WireID,SchemaVersion:version,
+        SegmentFilename:filepath.Base(j.path),SegmentSHA:s.SHA256,SegmentReference:j.path,
+        SegmentBytes:s.StoredBytes,SegmentRecords:s.Records,SHA:b.SHA256,
+        Reference:fmt.Sprintf("frozen-replay:%s#%s",j.path,b.WireID),
+        Bytes:b.Bytes,PreservedAt:j.preservedAt,Evidence:prepared.Evidence,
+    }
+    if err:=plan.Validate();err!=nil{return zero,err}
+    return plan,nil
+}
+
+func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment,
+    stream sensoringest.Stream,emit func(localRawBatch)error)error{
     path:=filepath.Join(root,s.RelativePath)
     before,err:=os.Lstat(path);if err!=nil{return err}
     if !before.Mode().IsRegular() || before.Size()!=s.StoredBytes{return errors.New("source changed before open")}
@@ -202,36 +285,17 @@ func streamLocalFrozenSegment(ctx context.Context,root string,r LocalFrozenRoste
         gz,e:=gzip.NewReader(input);if e!=nil{return e};defer gz.Close()
         input=gz
     }
-    version:=map[sensoringest.Stream]string{
-        sensoringest.Observations:"5",sensoringest.Conntrack:"1",
-        sensoringest.Identity:"1",sensoringest.Health:"2",
-    }[stream]
     ordinal:=int64(1)
     for _,b:=range s.Batches{
         if err:=ctx.Err();err!=nil{return err}
+        began:=time.Now()
         raw:=make([]byte,b.Bytes)
         if _,err:=io.ReadFull(input,raw);err!=nil{return err}
         h:=sha256.Sum256(raw)
         if hex.EncodeToString(h[:])!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
-        prepared,err:=Prepare(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:stream,
-            SchemaVersion:version,WireBatchID:b.WireID,BatchUUID:b.UUID,
-            SegmentOrdinalStart:ordinal,Payload:raw})
-        if err!=nil{return err}
-        if prepared.Evidence.Count!=b.Records{return errors.New("original batch count mismatch")}
-        plan:=sensorsor.BatchSQL{
-            SensorUUID:r.SensorUUID,SegmentUUID:sensorsor.ID("frozen-import-segment-v1",r.SensorUUID,string(stream),s.SHA256),
-            BatchUUID:b.UUID,Stream:string(stream),WireBatchID:b.WireID,SchemaVersion:version,
-            SegmentFilename:filepath.Base(path),SegmentSHA:s.SHA256,SegmentReference:path,
-            SegmentBytes:s.StoredBytes,SegmentRecords:s.Records,SHA:b.SHA256,
-            Reference:fmt.Sprintf("frozen-replay:%s#%s",path,b.WireID),
-            Bytes:b.Bytes,PreservedAt:info.ModTime().UTC(),Evidence:prepared.Evidence,
-        }
-        if err:=plan.Validate();err!=nil{return err}
-        if err:=emit(plan);err!=nil{return err}
+        if err:=emit(localRawBatch{segment:s,batch:b,stream:stream,path:path,preservedAt:info.ModTime().UTC(),
+            ordinal:ordinal,payload:raw,readTime:time.Since(began)});err!=nil{return err}
         ordinal+=int64(b.Records)
-        summary.Batches++
-        summary.Records+=int64(b.Records)
-        summary.ByStream[stream]+=int64(b.Records)
     }
     var extra [1]byte
     if n,e:=io.ReadFull(input,extra[:]);n!=0||e!=io.EOF{return errors.New("unexpected trailing source bytes or gzip failure")}
