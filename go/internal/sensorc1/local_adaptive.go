@@ -25,7 +25,44 @@ type localAdaptiveGroup struct {
 // Busy and retiring are guarded by the group mutex. Opening a connection
 // counts as available capacity, not as another reason to grow the pool.
 type localAdaptiveWorker struct{busy,retiring bool}
-const localAdaptiveIdleRetire = 30*time.Second
+const (
+    localAdaptiveIdleRetire = 30*time.Second
+    localAdaptiveSampleInterval = time.Second
+    localAdaptiveRecoverySamples = 2
+    localAdaptiveHighSamples = 2
+)
+// One fresh sample per decision interval. A cached observation must not
+// repeatedly retire workers. Once pressure has caused retirement, wait
+// for sustained headroom before allowing growth again.
+type localAdaptiveCPUFeedback struct {
+    next time.Time
+    high,low int
+    recovering bool
+}
+func(f *localAdaptiveCPUFeedback)observe(now time.Time,cpu float64,known bool)(retire,grow bool){
+    if !known{
+        f.high=0;f.low=0;f.recovering=true
+        return false,false
+    }
+    if !now.Before(f.next){
+        f.next=now.Add(localAdaptiveSampleInterval)
+        switch {
+        case cpu>=85:
+            f.high++;f.low=0
+            if f.high>=localAdaptiveHighSamples{
+                f.recovering=true
+                return true,false
+            }
+        case cpu<75:
+            f.high=0;f.low++
+            if f.low>=localAdaptiveRecoverySamples{f.recovering=false}
+        default:
+            f.high=0;f.low=0
+        }
+    }
+    return false,cpu<75&&!f.recovering
+}
+
 
 func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)))*localAdaptiveGroup{
     return newLocalAdaptiveGroupWithCPU(ctx,min,max,pending,run,localHostCPU)
@@ -69,6 +106,7 @@ func(g *localAdaptiveGroup)control(){
     tick:=time.NewTicker(100*time.Millisecond)
     defer tick.Stop()
     pressure,idle:=0,0
+    var feedback localAdaptiveCPUFeedback
     closing:=g.stop
     draining:=false
     for{
@@ -78,6 +116,7 @@ func(g *localAdaptiveGroup)control(){
         case <-tick.C:
             pending:=g.pending()
             cpu,known:=g.sample()
+            retire,grow:=feedback.observe(time.Now(),cpu,known)
             g.mu.Lock()
             if draining&&len(g.active)==0{g.mu.Unlock();return}
             available,busy:=0,0
@@ -89,10 +128,10 @@ func(g *localAdaptiveGroup)control(){
             // Sustained pressure alone cannot authorize additional workers.
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
-            if (known&&cpu>=85)||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
+            if retire||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
-            }else if known&&cpu<75&&pressure>=2{
+            }else if grow&&pressure>=2{
                 g.startLocked()
                 pressure=0
             }
