@@ -50,6 +50,7 @@ type localBulkDispatcher struct{
     ready chan *localBulkGroup
     completed chan *localBulkGroup
     runnable atomic.Int64
+    eligible atomic.Int64
     finishedRecords,finishedUnits atomic.Int64
     activeWorkers atomic.Int64
     pressure atomic.Bool
@@ -195,6 +196,16 @@ func(p *localBulkDispatcher)dispatch()error{
                 }
             }
         }
+        // Only count genuinely runnable groups. Waiting on the first
+        // segment registration is not demand for more SQL connections.
+        eligibleCount:=0
+        unregisteredSeen:=map[string]bool{}
+        for _,q:=range queues{for _,g:=range q{
+            key:=g.plans[0].SegmentUUID
+            if !registered[key]{if registering[key]||unregisteredSeen[key]{continue};unregisteredSeen[key]=true}
+            eligibleCount++
+        }}
+        p.eligible.Store(int64(eligibleCount))
         var out chan *localBulkGroup
         var unit *localBulkGroup
         family,position:=-1,-1
@@ -301,7 +312,7 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
     for _,name:=range localFamilyNames{p.metrics.Families[name]=LocalFamilyMetrics{}}
     p.activeWorkers.Store(int64(o.MinWorkers))
     var feedback localBulkSQLFeedback
-    workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.runnable.Load())},p.worker,localHostCPU,
+    workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.eligible.Load())},p.worker,localHostCPU,
         func(now time.Time,workers,busy,pending int)(bool,bool){p.activeWorkers.Store(int64(workers));return feedback.observe(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load())})
     done:=make(chan struct{})
     go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
