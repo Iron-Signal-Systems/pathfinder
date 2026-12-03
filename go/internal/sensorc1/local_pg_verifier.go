@@ -158,11 +158,12 @@ func localBQuery(name string)(string,error){
 }
 
 func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.BatchSQL,name string)error{
-    var expected [][]string
-    if table:=b.Evidence.Tables[name];table!=nil{
+    table:=b.Evidence.Tables[name]
+    if table!=nil{
         if !sameReadbackSchema(table,name){return errors.New("C1 local B: invalid original column roster")}
-        expected=table.Rows
+        if b.Evidence.IsNative()!=(table.NativeRows!=nil)||(table.NativeRows!=nil&&len(table.Rows)!=0){return errors.New("C1 local B: mixed native and historical projection")}
     }
+    expectedCount:=table.RowCount()
     q,err:=localBQuery(name);if err!=nil{return err}
     rows,err:=tx.Query(ctx,q,pgx.QueryResultFormats{pgtype.BinaryFormatCode},b.BatchUUID)
     if err!=nil{return err}
@@ -179,11 +180,18 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
     scratch:=make([]byte,0,4096)
     cache:=make(localValueCache)
     for rows.Next(){
-        if i>=len(expected){return fmt.Errorf("C1 local B: extra %s row",name)}
-        want:=expected[i];actual:=rows.RawValues()
-        if len(want)!=len(oids)||len(actual)!=len(oids){return errors.New("C1 local B: row width drift")}
+        if i>=expectedCount{return fmt.Errorf("C1 local B: extra %s row",name)}
+        actual:=rows.RawValues()
+        var native []any
+        var legacy []string
+        width:=0
+        if table.NativeRows!=nil{native=table.NativeRows[i];width=len(native)}else{legacy=table.Rows[i];width=len(legacy)}
+        if width!=len(oids)||len(actual)!=len(oids){return errors.New("C1 local B: row width drift")}
         for j,oid:=range oids{
-            val,err:=cache.value(oid,want[j]);if err!=nil{return err}
+            var val any
+            var err error
+            if native!=nil{val,err=localNativeCopyValue(cache,oid,native[j])}else{val,err=cache.value(oid,legacy[j])}
+            if err!=nil{return err}
             if val==nil{
                 if actual[j]!=nil{return fmt.Errorf("C1 local B: %s row %d unexpected nonnull %s",name,i+1,fields[j].Name)}
                 continue
@@ -202,7 +210,7 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
         i++
     }
     if err=rows.Err();err!=nil{return err}
-    if i!=len(expected){return fmt.Errorf("C1 local B: %s row count %d/%d",name,i,len(expected))}
+    if i!=expectedCount{return fmt.Errorf("C1 local B: %s row count %d/%d",name,i,expectedCount)}
     return nil
 }
 
@@ -213,7 +221,7 @@ func(v *LocalPGVerifier)VerifyCommitted(ctx context.Context,b sensorsor.BatchSQL
     if v==nil||v.conn==nil||ctx==nil||poll<=0||maxWait<poll{return errors.New("C1 local B: invalid verification configuration")}
     if err:=b.Validate();err!=nil{return err}
     base,err:=readbackBase(b.Stream);if err!=nil{return err}
-    if parent:=b.Evidence.Tables[base];parent==nil||len(parent.Rows)!=b.Evidence.Count{return errors.New("C1 local B: missing original parent rows")}
+    if parent:=b.Evidence.Tables[base];parent==nil||parent.RowCount()!=b.Evidence.Count{return errors.New("C1 local B: missing original parent rows")}
     names:=[]string{base}
     if base=="sensor_observation"{names=append(names,"sensor_dns_question","sensor_dns_record")}
     if base=="sensor_identity_snapshot"{names=append(names,"sensor_identity_endpoint")}
