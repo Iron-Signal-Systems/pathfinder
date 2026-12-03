@@ -1,0 +1,270 @@
+package sensorc1
+
+// The bulk dispatcher owns one global evidence budget. Open groups,
+// runnable SQL units and executing units all consume the same credits.
+// Readers/preparers do not create additional SQL pools per segment.
+import (
+    "context"
+    "errors"
+    "fmt"
+    "sync"
+    "sync/atomic"
+    "time"
+
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
+)
+
+const (
+    localBulkBudgetRecords = 1000000
+    localBulkBudgetSourceBytes = 256 << 20
+    localBulkBudgetProjectedBytes = 512 << 20
+    localBulkSQLUnitRecords = 25000
+    localBulkSQLUnitProjectedBytes = 32 << 20
+)
+
+type localBulkBudget struct{ records,source,projected int }
+func(b localBulkBudget)fits(m localBulkMeasured)bool{
+    return m.plan.Evidence.Count<=localBulkBudgetRecords-b.records&&
+        m.plan.Bytes<=localBulkBudgetSourceBytes-b.source&&
+        m.bytes<=localBulkBudgetProjectedBytes-b.projected
+}
+func(b *localBulkBudget)add(m localBulkMeasured){
+    b.records+=m.plan.Evidence.Count;b.source+=m.plan.Bytes;b.projected+=m.bytes
+}
+func(b *localBulkBudget)release(g *localBulkGroup){
+    b.records-=g.records;b.source-=g.sourceBytes;b.projected-=g.projectedBytes
+}
+
+type localBulkCommitter interface{
+    commitBulkGroup(context.Context,*localBulkGroup)(localBulkCommitResult,error)
+    Close(context.Context)error
+}
+type localBulkFactory func(context.Context)(localBulkCommitter,error)
+
+type localBulkDispatcher struct{
+    ctx context.Context
+    cancel context.CancelFunc
+    factory localBulkFactory
+    limits localBulkLimits
+    input chan localBulkMeasured
+    ready chan *localBulkGroup
+    completed chan *localBulkGroup
+    runnable atomic.Int64
+    pressure atomic.Bool
+    blocked,peakBlocked atomic.Int64
+    mu sync.Mutex
+    failure error
+    metrics LocalPoolMetrics
+}
+
+func(p *localBulkDispatcher)fail(err error){
+    if err==nil{return}
+    p.mu.Lock()
+    if p.failure==nil{p.failure=err;p.cancel()}
+    p.mu.Unlock()
+}
+
+func(p *localBulkDispatcher)admit(b sensorsor.BatchSQL)error{
+    if err:=p.ctx.Err();err!=nil{return err}
+    if err:=b.Validate();err!=nil{return err}
+    if localFamilyIndex(b.Stream)<0||b.Bytes>FrozenChunkBytes||b.Evidence.Count>FrozenChunkRecords{
+        return errors.New("C1 bulk: original outside frozen source contract")
+    }
+    m,err:=measureLocalBulkPlan(b,p.limits.ProjectedBytes);if err!=nil{return err}
+    if b.Evidence.Count>p.limits.Records||b.Bytes>p.limits.SourceBytes{
+        return errors.New("C1 bulk: original outside group bounds")
+    }
+    waited:=time.Duration(0)
+    blocked:=false
+    select{
+    case <-p.ctx.Done():return p.ctx.Err()
+    case p.input<-m:
+    default:
+        began:=time.Now();blocked=true
+        n:=p.blocked.Add(1)
+        for old:=p.peakBlocked.Load();n>old;old=p.peakBlocked.Load(){if p.peakBlocked.CompareAndSwap(old,n){break}}
+        select{
+        case <-p.ctx.Done():p.blocked.Add(-1);return p.ctx.Err()
+        case p.input<-m:
+        }
+        p.blocked.Add(-1);waited=time.Since(began)
+    }
+    p.mu.Lock()
+    f:=p.metrics.Families[b.Stream]
+    f.AdmittedBatches++;f.AdmittedRecords+=int64(b.Evidence.Count)
+    if blocked{f.BlockedAdmissions++;f.BlockedAdmissionTime+=waited}
+    p.metrics.Families[b.Stream]=f
+    p.mu.Unlock()
+    return nil
+}
+
+// Split a released processing group into independent transaction units.
+// Copy only plan references and size vectors, never the evidence rows.
+// Independent backing arrays allow completed units to release their memory
+// even if another unit from the same group is still executing.
+func splitLocalBulkGroup(g *localBulkGroup)[]*localBulkGroup{
+    var out []*localBulkGroup
+    var unit *localBulkGroup
+    for _,m:=range g.measured{
+        if unit==nil||unit.records+m.plan.Evidence.Count>localBulkSQLUnitRecords||
+            unit.projectedBytes+m.bytes>localBulkSQLUnitProjectedBytes{
+            unit=&localBulkGroup{limits:g.limits,first:g.first}
+            out=append(out,unit)
+        }
+        unit.plans=append(unit.plans,m.plan)
+        unit.measured=append(unit.measured,m)
+        unit.records+=m.plan.Evidence.Count
+        unit.sourceBytes+=m.plan.Bytes
+        unit.projectedBytes+=m.bytes
+    }
+    return out
+}
+
+func(p *localBulkDispatcher)dispatch()error{
+    defer close(p.ready)
+    tick:=time.NewTicker(25*time.Millisecond);defer tick.Stop()
+    open:=make(map[string]*localBulkGroup)
+    var queues [4][]*localBulkGroup
+    var budget localBulkBudget
+    nextFamily:=0
+    input:=p.input
+    var pending *localBulkMeasured
+    flush:=func(key string,g *localBulkGroup){
+        delete(open,key)
+        units:=splitLocalBulkGroup(g)
+        i:=localFamilyIndex(g.plans[0].Stream)
+        queues[i]=append(queues[i],units...)
+        p.runnable.Add(int64(len(units)))
+        p.mu.Lock()
+        f:=p.metrics.Families[g.plans[0].Stream]
+        f.BulkGroups++;f.BulkSQLUnits+=int64(len(units))
+        if len(queues[i])>f.PeakQueued{f.PeakQueued=len(queues[i])}
+        if int64(g.records)>f.PeakGroupRecords{f.PeakGroupRecords=int64(g.records)}
+        p.metrics.Families[g.plans[0].Stream]=f
+        p.mu.Unlock()
+    }
+    for{
+        if err:=p.ctx.Err();err!=nil{return err}
+        now:=time.Now()
+        for key,g:=range open{if g.due(now)||input==nil{flush(key,g)}}
+        if pending!=nil{
+            if budget.fits(*pending){
+                key:=pending.plan.SegmentUUID
+                g:=open[key]
+                if g==nil{g,_=newLocalBulkGroup(p.limits);open[key]=g}
+                ok,err:=g.tryAddMeasured(*pending,now);if err!=nil{return err}
+                if !ok{
+                    flush(key,g)
+                    g,_=newLocalBulkGroup(p.limits);open[key]=g
+                    ok,err=g.tryAddMeasured(*pending,now)
+                    if err!=nil{return err};if !ok{return errors.New("C1 bulk: original cannot fit empty group")}
+                }
+                budget.add(*pending)
+                p.mu.Lock()
+                if int64(budget.records)>p.metrics.BulkPeakRecords{p.metrics.BulkPeakRecords=int64(budget.records)}
+                if int64(budget.source)>p.metrics.BulkPeakSourceBytes{p.metrics.BulkPeakSourceBytes=int64(budget.source)}
+                if int64(budget.projected)>p.metrics.BulkPeakProjectedBytes{p.metrics.BulkPeakProjectedBytes=int64(budget.projected)}
+                p.mu.Unlock()
+                pending=nil;p.pressure.Store(false)
+                if g.due(now)||input==nil{flush(key,g)}
+            }else{
+                // Credits may be held by unsealed groups. Publish them
+                // before waiting; otherwise memory pressure can deadlock.
+                p.pressure.Store(true)
+                for key,g:=range open{flush(key,g)}
+            }
+        }
+        var out chan *localBulkGroup
+        var unit *localBulkGroup
+        family:=-1
+        for n:=0;n<len(queues);n++{
+            i:=(nextFamily+n)%len(queues)
+            if len(queues[i])>0{out=p.ready;unit=queues[i][0];family=i;break}
+        }
+        if input==nil&&pending==nil&&len(open)==0&&unit==nil&&budget.records==0{
+            if budget.source!=0||budget.projected!=0{return errors.New("C1 bulk: outstanding credit mismatch")}
+            return nil
+        }
+        receive:=input
+        if pending!=nil{receive=nil}
+        select{
+        case <-p.ctx.Done():return p.ctx.Err()
+        case <-tick.C:
+        case m,ok:=<-receive:
+            if !ok{input=nil}else{pending=&m}
+        case out<-unit:
+            queues[family][0]=nil;queues[family]=queues[family][1:]
+            nextFamily=(family+1)%len(queues)
+            p.runnable.Add(-1)
+        case done:=<-p.completed:
+            budget.release(done)
+            if budget.records<0||budget.source<0||budget.projected<0{return errors.New("C1 bulk: negative credit ledger")}
+        }
+    }
+}
+
+func(p *localBulkDispatcher)worker(retire <-chan struct{},busy func(bool)){
+    w,err:=p.factory(p.ctx);if err!=nil{p.fail(err);return}
+    if w==nil{p.fail(errors.New("C1 bulk: nil worker"));return}
+    p.mu.Lock();p.metrics.WorkersOpened++;p.mu.Unlock()
+    defer func(){
+        ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
+        if err:=w.Close(ctx);err!=nil{p.fail(err)}
+    }()
+    for{
+        if p.ctx.Err()!=nil||localRetired(retire){return}
+        select{
+        case <-p.ctx.Done():return
+        case <-retire:return
+        case g,ok:=<-p.ready:
+            if !ok{return}
+            busy(true)
+            result,err:=w.commitBulkGroup(p.ctx,g)
+            if err==nil&&(result.NewRecords+result.ReplayedRecords!=int64(g.records)||
+                result.NewBatches+result.ReplayedBatches!=int64(len(g.plans))){
+                err=errors.New("C1 bulk: SQL unit reconciliation mismatch")
+            }
+            if err!=nil{p.fail(err);return}
+            p.mu.Lock()
+            f:=p.metrics.Families[g.plans[0].Stream]
+            f.CommittedBatches+=result.NewBatches;f.ReplayedBatches+=result.ReplayedBatches
+            f.CommittedRecords+=result.NewRecords;f.ReplayedRecords+=result.ReplayedRecords
+            f.EvidenceRows+=result.EvidenceRows;f.CopyCalls+=result.CopyCalls
+            f.InspectTime+=result.InspectTime;f.CopyTime+=result.CopyTime;f.CommitTime+=result.CommitTime
+            p.metrics.Families[g.plans[0].Stream]=f
+            p.mu.Unlock()
+            select{case <-p.ctx.Done():return;case p.completed<-g:}
+            busy(false)
+        }
+    }
+}
+
+func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulkLimits,factory localBulkFactory,
+    source func(context.Context,func(sensorsor.BatchSQL)error,func()int)error)(LocalPoolMetrics,error){
+    if parent==nil||factory==nil||source==nil{return LocalPoolMetrics{},errors.New("C1 bulk: incomplete configuration")}
+    if err:=o.validate();err!=nil{return LocalPoolMetrics{},err}
+    if err:=limits.validate();err!=nil{return LocalPoolMetrics{},err}
+    ctx,cancel:=context.WithCancel(parent);defer cancel()
+    start:=time.Now()
+    p:=&localBulkDispatcher{ctx:ctx,cancel:cancel,factory:factory,limits:limits,
+        input:make(chan localBulkMeasured),ready:make(chan *localBulkGroup),completed:make(chan *localBulkGroup,o.MaxWorkers),
+        metrics:LocalPoolMetrics{Families:map[string]LocalFamilyMetrics{}}}
+    for _,name:=range localFamilyNames{p.metrics.Families[name]=LocalFamilyMetrics{}}
+    workers:=newLocalAdaptiveGroup(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.runnable.Load())},p.worker)
+    done:=make(chan struct{})
+    go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
+    if err:=source(ctx,p.admit,func()int{if p.pressure.Load(){return 1};return 0});err!=nil{p.fail(err)}
+    close(p.input);<-done
+    stats:=workers.drain()
+    p.mu.Lock();defer p.mu.Unlock()
+    p.metrics.PeakWorkers=stats.Peak;p.metrics.WorkersRetired=stats.Retired;p.metrics.PeakBlockedAdmissions=p.peakBlocked.Load()
+    p.metrics.Elapsed=time.Since(start)
+    if p.failure!=nil{return p.metrics,p.failure}
+    if err:=parent.Err();err!=nil{return p.metrics,err}
+    for name,f:=range p.metrics.Families{
+        if f.AdmittedBatches!=f.CommittedBatches+f.ReplayedBatches||f.AdmittedRecords!=f.CommittedRecords+f.ReplayedRecords{
+            return p.metrics,fmt.Errorf("C1 bulk: undrained family %s",name)
+        }
+    }
+    return p.metrics,nil
+}
