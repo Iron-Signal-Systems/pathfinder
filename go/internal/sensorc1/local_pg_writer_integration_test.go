@@ -35,12 +35,15 @@ func TestActualPostgres18LocalBinaryCOPY(t *testing.T){
             original.Input.BatchUUID=sensorsor.ID("frozen-import-batch-v1",sensorUUID,string(stream),original.Input.WireBatchID)
             prepared,err:=Prepare(original.Input);if err!=nil{t.Fatal(err)}
             plan,err:=BuildSoRBatch(prepared,original);if err!=nil{t.Fatal(err)}
-            result,err:=w.Commit(ctx,plan)
+            native,err:=prepare(original.Input,true);if err!=nil{t.Fatal(err)}
+            nativePlan:=plan
+            nativePlan.Evidence=native.Evidence
+            result,err:=w.Commit(ctx,nativePlan)
             if err!=nil||result.AlreadyCommitted||result.SourceRows!=1||result.CopyCalls<1{t.Fatalf("native commit: %+v %v",result,err)}
             if err:=verifier.VerifyBCompleteAfterInspect(ctx,plan);err!=nil{t.Fatalf("legacy exact independent verifier vs binary writer: %v",err)}
-            result,err=w.Commit(ctx,plan)
+            result,err=w.Commit(ctx,nativePlan)
             if err!=nil||!result.AlreadyCommitted||result.CopyCalls!=0{t.Fatalf("duplicate native replay: %+v %v",result,err)}
-            conflicting:=plan
+            conflicting:=nativePlan
             conflicting.SHA=localTestDigest([]byte("conflicting payload"))
             if _,err:=w.Commit(ctx,conflicting);err==nil{t.Fatal("conflicting source accepted")}
         })
