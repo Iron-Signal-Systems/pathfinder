@@ -161,7 +161,8 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     }
     prepActive,prepBusy:=0,0
     // Called under mu. Grow on actual queue pressure, retain workers until drain.
-    startPreparerLocked:=func(){
+    var startPreparerLocked func()
+    startPreparerLocked=func(){
         if prepActive>=preparers||ctx.Err()!=nil{return}
         prepActive++
         summary.LocalPreparationWorkers=prepActive
@@ -176,6 +177,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                     if ctx.Err()!=nil{return}
                     mu.Lock()
                     prepBusy++
+                    if len(rawJobs)>prepActive-prepBusy{startPreparerLocked()}
                     mu.Unlock()
                     began:=time.Now()
                     plan,e:=prepareLocalRawBatch(roster,job)
