@@ -17,6 +17,14 @@ type localBulkCommitResult struct {
     NewBatches, ReplayedBatches, NewRecords, ReplayedRecords int64
     EvidenceRows, CopyCalls int64
     InspectTime, CopyTime, CommitTime time.Duration
+    MetadataTime, CompletionTime, TransactionTime time.Duration
+    CopyBytes int64
+    CopyTables map[string]localBulkTableMetrics
+}
+
+type localBulkTableMetrics struct{
+    Rows,Calls,Bytes int64
+    Time time.Duration
 }
 
 func(w *LocalPGWriter)validateBulkOriginal(b sensorsor.BatchSQL)error{
@@ -204,6 +212,7 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
         if keys[key]{return result,errors.New("C1 bulk SQL: duplicate natural batch identity")}
         keys[key]=true
     }
+    transactionStart:=time.Now()
     tx,err:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted})
     if err!=nil{return result,err}
     defer tx.Rollback(context.Background())
@@ -220,10 +229,13 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
         }
     }
     result.InspectTime=time.Since(began)
+    began=time.Now()
     if len(fresh)>0{
         if err=registerBulkSegment(ctx,tx,fresh[0]);err!=nil{return result,err}
         if err=registerBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
     }
+    result.MetadataTime=time.Since(began)
+    result.CopyTables=make(map[string]localBulkTableMetrics)
     cache:=make(localValueCache)
     for _,name:=range localCopyOrder{
         oids:=w.types[name]
@@ -250,18 +262,23 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
                 if span.start+offset==span.end{spanIndex++;offset=0}
                 return vals,nil
             }))
-            result.CopyTime+=time.Since(began)
+            elapsed:=time.Since(began)
+            result.CopyTime+=elapsed
             if e!=nil{return e}
             if n!=int64(unit.rows)||spanIndex!=len(unit.spans){return errors.New("C1 bulk SQL: incomplete COPY unit")}
-            result.CopyCalls++;result.EvidenceRows+=n
+            result.CopyCalls++;result.EvidenceRows+=n;result.CopyBytes+=int64(unit.bytes)
+            m:=result.CopyTables[name];m.Rows+=n;m.Calls++;m.Bytes+=int64(unit.bytes);m.Time+=elapsed;result.CopyTables[name]=m
             return nil
         })
         if err!=nil{return result,err}
     }
+    began=time.Now()
     if err=completeBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
+    result.CompletionTime=time.Since(began)
     began=time.Now()
     if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},fmt.Errorf("C1 bulk SQL: commit uncertain; reconcile every original: %w",err)}
     result.CommitTime=time.Since(began)
+    result.TransactionTime=time.Since(transactionStart)
     for _,b:=range fresh{result.NewBatches++;result.NewRecords+=int64(b.Evidence.Count)}
     return result,nil
 }
