@@ -67,7 +67,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
 }
 
 func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
-    expectedManifest string,workers,prepareMax int,native bool,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
+    expectedManifest string,workers,prepareMax int,native bool,emit func(sensorsor.BatchSQL)error,downstreamBlocked ...func()int)(FrozenSummary,error){
     summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
         StoredSHA256:map[string]string{}}
     if ctx==nil || emit==nil || workers<1 || workers>32 || prepareMax<0 || prepareMax>32 || !filepath.IsAbs(root) ||
@@ -167,7 +167,13 @@ func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         if firstErr==nil{firstErr=e;cancel()}
         mu.Unlock()
     }
-    group:=newLocalAdaptiveGroup(ctx,1,preparers,func()int{return len(rawJobs)},func(retire <-chan struct{},setBusy func(bool)){
+    group:=newLocalAdaptiveGroup(ctx,1,preparers,func()int{
+        // Existing preparers still drain every source batch. Do not add
+        // upstream workers when finished projections are already blocked
+        // on SQL admission. The SQL pool sees those waiting producers.
+        if len(downstreamBlocked)>0&&downstreamBlocked[0]!=nil&&downstreamBlocked[0]()>0{return 0}
+        return len(rawJobs)
+    },func(retire <-chan struct{},setBusy func(bool)){
         for {
             if localRetired(retire){return}
             select{
