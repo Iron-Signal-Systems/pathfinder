@@ -12,8 +12,7 @@ import (
 
 // One SQL unit initially contains originals from exactly one segment.
 // This limits segment-registration contention without serializing unrelated
-// segments. The scheduler may split a 250K group into several SQL units.
-// Runtime integration remains separate from this transaction primitive.
+// segments. A bounded group is one SQL transaction, up to 250K records.
 type localBulkCommitResult struct {
     NewBatches, ReplayedBatches, NewRecords, ReplayedRecords int64
     EvidenceRows, CopyCalls int64
@@ -192,6 +191,7 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     if w==nil||w.conn==nil||ctx==nil||group==nil||len(group.plans)==0||
         len(group.plans)!=len(group.measured){return result,errors.New("C1 bulk SQL: invalid measured group")}
     plans:=group.plans
+    for _,m:=range group.measured{if m.sqlNative{if err=localBulkCatalogMatches(w.types);err!=nil{return result,err};break}}
     first:=plans[0]
     keys:=make(map[string]bool,len(plans))
     for _,b:=range plans{
@@ -239,6 +239,7 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
                 if table.NativeRows!=nil{
                     row:=table.NativeRows[index]
                     if len(row)!=len(oids){return nil,errors.New("C1 bulk SQL: invalid native row width")}
+                    if span.sqlNative{offset++;if span.start+offset==span.end{spanIndex++;offset=0};return row,nil}
                     for j,cell:=range row{v,e:=localNativeCopyValue(cache,oids[j],cell);if e!=nil{return nil,e};vals[j]=v}
                 }else{
                     row:=table.Rows[index]
