@@ -63,6 +63,11 @@ func StreamLocalFrozen(ctx context.Context, root string, roster LocalFrozenRoste
 // be safe for concurrent admission and provide bounded backpressure.
 func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
     expectedManifest string,workers int,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
+    return streamLocalFrozenParallel(ctx,root,roster,expectedManifest,workers,false,emit)
+}
+
+func streamLocalFrozenParallel(ctx context.Context,root string,roster LocalFrozenRoster,
+    expectedManifest string,workers int,native bool,emit func(sensorsor.BatchSQL)error)(FrozenSummary,error){
     summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
         StoredSHA256:map[string]string{}}
     if ctx==nil || emit==nil || workers<1 || workers>8 || !filepath.IsAbs(root) ||
@@ -169,7 +174,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                 if ctx.Err()!=nil{return}
                 began:=time.Now()
                 setBusy(true)
-                plan,e:=prepareLocalRawBatch(roster,job)
+                plan,e:=prepareLocalRawBatch(roster,job,native)
                 prepTime:=time.Since(began)
                 began=time.Now()
                 if e==nil{e=emit(plan)}
@@ -255,16 +260,16 @@ type localRawBatch struct {
     readTime time.Duration
 }
 
-func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch)(sensorsor.BatchSQL,error){
+func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch,native bool)(sensorsor.BatchSQL,error){
     var zero sensorsor.BatchSQL
     b,s:=j.batch,j.segment
     version:=map[sensoringest.Stream]string{
         sensoringest.Observations:"5",sensoringest.Conntrack:"1",
         sensoringest.Identity:"1",sensoringest.Health:"2",
     }[j.stream]
-    prepared,err:=Prepare(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
+    prepared,err:=prepare(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
         SchemaVersion:version,WireBatchID:b.WireID,BatchUUID:b.UUID,
-        SegmentOrdinalStart:j.ordinal,Payload:j.payload})
+        SegmentOrdinalStart:j.ordinal,Payload:j.payload},native)
     if err!=nil{return zero,err}
     if prepared.Evidence.Count!=b.Records||prepared.PayloadSHA256!=b.SHA256{return zero,errors.New("original batch identity/count mismatch")}
     plan:=sensorsor.BatchSQL{
