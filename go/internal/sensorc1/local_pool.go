@@ -91,9 +91,8 @@ func RunLocalPool(parent context.Context,o LocalPoolOptions,factory LocalWorkerF
     err:=source(ctx,p.admit)
     if err!=nil{p.fail(err)}
     // Source has joined its producers: only now may queues close.
-    group.stopScaling()
     for _,q:=range p.queues{close(q)}
-    stats:=group.wait()
+    stats:=group.drain()
     p.metrics.PeakWorkers=stats.Peak
     p.mu.Lock()
     defer p.mu.Unlock()
