@@ -9,6 +9,63 @@
 **Branch: dev/c1-ingest-sor-20261122.**
 Receiver, UDM-Pro, FI, populated Pathfinder SoR and boot services remain untouched.
 
+## Current native local C1 gate (supersedes Gates 1–6 below)
+
+The one-jail native executable is `pathfinder-c1-local-dev`. The legacy
+two-jail executables and RAM documentation remain in the staging package
+for historical evidence only. Do not use them for the next benchmark.
+The complete local writer and B use separate process/SQL identities
+`pf-c1-sor` and `pf-c1-verifier`, both inside `pathfinder-sor`.
+The frozen archive is read once per independent process; there is no
+inter-jail handoff or startup full archive cache.
+
+Obtain the exact successful CI stage through the existing dev-pathfinder
+fetch helper. Verify all 15 SHA-256 entries, including the new binary,
+accepted roster export SQL, preparation and run scripts. Record the
+full commit hash independently. On C220 as root:
+
+    sh "$STAGE/tools/pathfinder_c1_c220_local_prepare.sh" "$STAGE" "$SHA"
+
+The preparation gate must display the existing databases and request
+`PREPARE_LOCAL_C1` before any database mutations. It copies the locked
+`pathfinder_c1_accepted_20261124` using PostgreSQL's template facility,
+exports the exact accepted roster from the new isolated copy, then
+truncates ONLY the new copy's evidence tables (no CASCADE). It preserves
+the interrupted test as locked `pathfinder_c1_partial_20261203` and
+keeps the previously accepted database locked. No old database is
+dropped or truncated. Failure retains the candidate and logs; do not
+blindly rerun or manually unlock the accepted original. The script
+installs only a new versioned executable and root-owned read-only roster,
+then verifies peer connections to the new empty clone. Record the roster
+SHA-256 printed at `PATHFINDER_C1_LOCAL_PREP_PASS`.
+
+After this gate passes, launch the finite concurrent run:
+
+    sh "$STAGE/tools/pathfinder_c1_c220_local_run.sh" "$STAGE" "$SHA" "$ROSTER_SHA"
+
+Initial measurement configuration: writer 8 segment readers, adaptive
+8–32 SQL workers, four queue slots per evidence family; B 4 segment
+readers and 8 read-only SQL workers. This is a chosen baseline for the
+32-logical-CPU C220, not a demonstrated optimum. No rc services, listener,
+RAM mounts or sensor changes are required. The new executable verifies
+the source roster and exact source pins, and checks each original batch's
+hash before admission. B independently reads originals and verifies every
+projected SQL column and child row in read-only transactions.
+
+Capture the writer/B logs and common host-clock completion measurements
+in the printed run directory. Require 281 complete batches, 685,218 new
+source records (no replay counted), exact seven evidence-table totals,
+nine segments and zero derived connections, plus the independent B
+success marker. The run harness reports integrity separately from the
+50k/100k records/sec goals and the 60-second lag target. A missed
+throughput target is not a failed evidence proof, nor is it a release
+acceptance. The writer reports its own high-resolution elapsed time;
+host polling at one second plus SQL-query overhead bounds the observed
+completion lag. C220 recovery, reboot/persistence, live receiver and
+canonical acceptance remain separate, later gates.
+
+## Historical two-jail runbook (DO NOT use for the next test)
+
 ## Transport correction
 
 Read [TCP-free tmpfs design](PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md). Native C1 uses **two separate host tmpfs instances and four jail nullfs views**, not a TCP or mTLS control listener. Ingest: work RW, receipts RO. SoR: work RO, receipts RW. The original FI reference design has tmpfs payloads but mTLS/TCP control, which is deliberately *not* reused by Pathfinder. The existing 93db76cd0e55 stage is for source discovery only; **do not deploy its TCP native binaries.**
