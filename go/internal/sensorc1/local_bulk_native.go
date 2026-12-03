@@ -30,24 +30,20 @@ func localBulkCatalogMatches(types map[string][]uint32)error{
     return nil
 }
 
-// Transfer ownership of native rows to the writer representation. No
-// duplicate row slices or second evidence payload. B has its own decode
-// and independently verifies original projection values.
-func normalizeLocalBulkNative(b sensorsor.BatchSQL)error{
-    if b.Evidence==nil||!b.Evidence.IsNative(){return errors.New("C1 bulk: native evidence required")}
-    cache:=make(localValueCache)
-    for name,table:=range b.Evidence.Tables{
-        oids:=localBulkNativeOIDs[name]
-        if table==nil||len(oids)==0||len(oids)!=len(table.Names)||len(table.Rows)!=0{return fmt.Errorf("C1 bulk: invalid native table %s",name)}
-        for j,col:=range sensorsor.Schema[name]{if table.Names[j]!=col{return fmt.Errorf("C1 bulk: column mismatch %s",name)}}
-        for _,row:=range table.NativeRows{
-            if len(row)!=len(oids){return errors.New("C1 bulk: invalid native width")}
-            for j,v:=range row{
-                x,err:=localNativeCopyValue(cache,oids[j],v)
-                if err!=nil{return fmt.Errorf("C1 bulk: %s.%s: %w",name,table.Names[j],err)}
-                row[j]=x
-            }
-        }
+// The measurement pass calls these exactly once on writer-owned rows.
+func checkLocalBulkNativeTable(name string,table *sensorsor.Columns)error{
+    oids:=localBulkNativeOIDs[name]
+    if table==nil||len(oids)==0||len(oids)!=len(table.Names)||len(table.Rows)!=0{return fmt.Errorf("C1 bulk: invalid native table %s",name)}
+    for j,col:=range sensorsor.Schema[name]{if table.Names[j]!=col{return fmt.Errorf("C1 bulk: column mismatch %s",name)}}
+    return nil
+}
+func normalizeLocalBulkNativeRow(cache localValueCache,name string,row []any)error{
+    oids:=localBulkNativeOIDs[name]
+    if len(row)!=len(oids){return errors.New("C1 bulk: invalid native width")}
+    for j,v:=range row{
+        x,err:=localNativeCopyValue(cache,oids[j],v)
+        if err!=nil{return fmt.Errorf("C1 bulk: %s.%s: %w",name,sensorsor.Schema[name][j],err)}
+        row[j]=x
     }
     return nil
 }
