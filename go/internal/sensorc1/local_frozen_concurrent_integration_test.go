@@ -215,3 +215,64 @@ func TestActualPostgres18LocalCommitReadyB(t *testing.T){
         t.Fatal("B accepted missing DNS child")
     }
 }
+
+func TestActualPostgres18ReceiverReadyConcurrent(t *testing.T){
+    requireIntegration(t)
+    if os.Getenv("RUNNER_TEMP")==""{t.Fatal("native socket not configured")}
+    socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
+    ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
+    // Isolate the synthetic native sensor registration from legacy frozen fixtures.
+    nativeUUID:=sensorsor.ID("ci-receiver-ready-sensor",sensorUUID)
+    pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor (sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','udm-receiver-ready-test','unifi','Receiver READY test') ON CONFLICT (sensor_key) DO NOTHING;",nativeUUID))
+    root:=t.TempDir()
+    roster:=LocalFrozenRoster{SensorID:sensorID,SensorUUID:nativeUUID}
+    summary:=FrozenSummary{StoredSHA256:map[string]string{}}
+    for _,stream:=range []sensoringest.Stream{sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health}{
+        fixture,r:=localRosterFixture(t,stream,true)
+        segment:=r.Segments[0]
+        for i:=range segment.Batches{
+            b:=&segment.Batches[i]
+            b.UUID=sensorsor.ID("frozen-import-batch-v1",nativeUUID,string(stream),b.WireID)
+        }
+        raw,err:=os.ReadFile(filepath.Join(fixture,segment.RelativePath));if err!=nil{t.Fatal(err)}
+        path:=filepath.Join(root,segment.RelativePath)
+        if err=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
+        if err=os.WriteFile(path,raw,0600);err!=nil{t.Fatal(err)}
+        roster.Segments=append(roster.Segments,segment)
+        roster.Files+=r.Files;roster.Batches+=r.Batches;roster.Records+=r.Records
+        summary.StoredSHA256[segment.RelativePath]=segment.SHA256
+    }
+    var err error
+    roster.ManifestSHA256,err=FrozenArchiveFingerprint(summary);if err!=nil{t.Fatal(err)}
+    ready:=filepath.Join(t.TempDir(),"receiver-ready")
+    if err=os.Mkdir(ready,0750);err!=nil{t.Fatal(err)}
+    if err=os.Chmod(ready,0750);err!=nil{t.Fatal(err)}
+    store,err:=sensoringest.OpenReadyCustody(ready);if err!=nil{t.Fatal(err)}
+    type outcome struct{result LocalBResult;err error}
+    bDone:=make(chan outcome,1)
+    aDone:=make(chan error,1)
+    go func(){
+        result,e:=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:30*time.Second,ReceiverReadyDir:ready},nil)
+        bDone<-outcome{result,e}
+    }()
+    go func(){
+        result,metrics,e:=RunLocalReceiverWriter(ctx,ready,roster,roster.ManifestSHA256,socket,"pathfinder_app",CloneWriteAuthorization,30*time.Second,LocalPoolOptions{MinWorkers:1,MaxWorkers:8,QueuePerFamily:2,PreparationWorkers:8,BulkGroupRecords:250000})
+        if e==nil&&(result.Records!=4||result.LocalReaderWorkers!=0){e=fmt.Errorf("writer READY source mismatch: %+v %+v",result,metrics)}
+        aDone<-e
+    }()
+    select{case e:=<-aDone:t.Fatalf("A exited before receiver READY: %v",e);case b:=<-bDone:t.Fatalf("B exited before receiver READY: %+v",b);case <-time.After(100*time.Millisecond):}
+    receiver,err:=ReplayFrozenToReceiver(ctx,root,roster,roster.ManifestSHA256,store,4,nil)
+    if err!=nil{cancel();<-aDone;<-bDone;t.Fatal(err)}
+    if receiver.Records!=4||receiver.Batches!=4{t.Fatalf("receiver totals: %+v",receiver)}
+    if err=<-aDone;err!=nil{cancel();<-bDone;t.Fatal(err)}
+    verified:=<-bDone
+    if verified.err!=nil||verified.result.VerifiedRecords!=4||verified.result.Source.LocalReaderWorkers!=0||verified.result.Source.LocalPreparationWorkers!=0{t.Fatalf("B READY proof: %+v",verified)}
+    // Remove the compressed archive: both consumers must recover using
+    // only receiver-published custody. B reads no NDJSON payload.
+    if err=os.RemoveAll(root);err!=nil{t.Fatal(err)}
+    _,metrics,err:=RunLocalReceiverWriter(ctx,ready,roster,roster.ManifestSHA256,socket,"pathfinder_app",CloneWriteAuthorization,5*time.Second,LocalPoolOptions{MinWorkers:1,MaxWorkers:8,QueuePerFamily:2,PreparationWorkers:8,BulkGroupRecords:250000})
+    if err!=nil{t.Fatal(err)}
+    for _,f:=range metrics.Families{if f.CommittedRecords!=0||f.ReplayedRecords!=1{t.Fatalf("READY replay: %+v",f)}}
+    pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_batch SET preserved_at=preserved_at+interval '1 second' WHERE sensor_id='%s';",nativeUUID))
+    if _,err=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:5*time.Second,ReceiverReadyDir:ready},nil);err==nil{t.Fatal("B accepted receiver timestamp tamper")}
+}
