@@ -220,16 +220,16 @@ func(p *localPool)runWorker(){
 // RunLocalFrozenWriter connects the single-pass roster reader directly to
 // the native SQL dispatcher. No source cache or IPC process is involved.
 func RunLocalFrozenWriter(ctx context.Context,root string,roster LocalFrozenRoster,
-    manifest,socket,role,authorization string,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
+    manifest,socket,role,authorization string,readerWorkers int,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
     var summary FrozenSummary
-    if authorization!=CloneWriteAuthorization{
+    if authorization!=CloneWriteAuthorization||readerWorkers<1||readerWorkers>8{
         return summary,LocalPoolMetrics{},errors.New("C1 local writer: explicit clone authorization required")
     }
     metrics,err:=RunLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
         return OpenLocalPGWriter(c,socket,role,authorization)
     },func(c context.Context,emit func(sensorsor.BatchSQL)error)error{
         var e error
-        summary,e=StreamLocalFrozen(c,root,roster,manifest,emit)
+        summary,e=StreamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,emit)
         return e
     })
     return summary,metrics,err
