@@ -60,15 +60,18 @@ func(g *localAdaptiveGroup)control(){
     tick:=time.NewTicker(100*time.Millisecond)
     defer tick.Stop()
     pressure,idle:=0,0
+    closing:=g.stop
+    draining:=false
     for{
         select{
         case <-g.ctx.Done():return
-        case <-g.stop:return
+        case <-closing:draining=true;closing=nil
         case <-tick.C:
             pending:=g.pending()
             cpu,known:=g.sample()
             if pending>0{pressure++;idle=0}else{idle++;pressure=0}
             g.mu.Lock()
+            if draining&&len(g.active)==0{g.mu.Unlock();return}
             // Sustained pressure alone cannot authorize additional workers.
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
@@ -83,10 +86,12 @@ func(g *localAdaptiveGroup)control(){
         }
     }
 }
-// Stop the controller BEFORE closing source queues and waiting for workers.
-// This excludes all concurrent WaitGroup.Add calls during final drain.
-func(g *localAdaptiveGroup)stopScaling(){close(g.stop);<-g.done}
-func(g *localAdaptiveGroup)wait()localAdaptiveStats{
+// Close all input queues before calling drain. The controller can still
+// respond to queued work until the final worker exits. WaitGroup.Wait runs
+// only once the controller has stopped, excluding concurrent Add calls.
+func(g *localAdaptiveGroup)drain()localAdaptiveStats{
+    close(g.stop)
+    <-g.done
     g.wg.Wait()
     g.mu.Lock();defer g.mu.Unlock()
     return g.stats
