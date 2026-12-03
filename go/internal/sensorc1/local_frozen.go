@@ -147,11 +147,10 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
     // preparation workers. No file is reopened or decoded twice.
     ctx,cancel:=context.WithCancel(ctx)
     defer cancel()
-    jobs:=make(chan LocalFrozenSegment)
+    jobs:=make(chan LocalFrozenSegment,workers)
     preparers:=workers*2
     if workers==1{preparers=1} // preserve serial library wrapper behavior
     rawJobs:=make(chan localRawBatch,preparers)
-    var readersWG sync.WaitGroup
     var mu sync.Mutex
     var firstErr error
     fail:=func(e error){
@@ -186,12 +185,19 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         }
     })
     if workers>len(roster.Segments){workers=len(roster.Segments)}
-    summary.LocalReaderWorkers=workers
-    for i:=0;i<workers;i++{
-        readersWG.Add(1)
-        go func(){
-            defer readersWG.Done()
-            for s:=range jobs{
+    readers:=newLocalAdaptiveGroup(ctx,1,workers,func()int{
+        if len(rawJobs)>=cap(rawJobs){return 0}
+        return len(jobs)
+    },func(retire <-chan struct{}){
+            for {
+                if localRetired(retire){return}
+                var s LocalFrozenSegment
+                select{
+                case <-ctx.Done():return
+                case <-retire:return
+                case next,ok:=<-jobs:
+                    if !ok{return};s=next
+                }
                 if ctx.Err()!=nil{return}
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
                 if e==nil{
@@ -212,8 +218,7 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
                 summary.Files++
                 mu.Unlock()
             }
-        }()
-    }
+    })
     dispatch:
     for _,s:=range roster.Segments{
         select{
@@ -222,7 +227,8 @@ func StreamLocalFrozenParallel(ctx context.Context,root string,roster LocalFroze
         }
     }
     close(jobs)
-    readersWG.Wait()
+    readerStats:=readers.drain()
+    summary.LocalReaderWorkers=readerStats.Peak
     close(rawJobs)
     stats:=group.drain()
     summary.LocalPreparationWorkers=stats.Peak
