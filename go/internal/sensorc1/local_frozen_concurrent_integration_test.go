@@ -1,0 +1,75 @@
+//go:build pathfinder_pg18_integration
+
+package sensorc1
+
+import (
+    "context"
+    "fmt"
+    "os"
+    "path/filepath"
+    "testing"
+    "time"
+
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+)
+
+// Exercise the actual local source -> adaptive SQL pool -> independent native
+// verifier chain, not only isolated SQL components. CI shares a process for
+// this integration test; the FreeBSD acceptance harness uses separate OS
+// processes and SQL identities inside pathfinder-sor.
+func TestActualPostgres18LocalFrozenConcurrentAcceptance(t *testing.T){
+    requireIntegration(t)
+    if os.Getenv("RUNNER_TEMP")==""{t.Fatal("native socket not configured")}
+    socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
+    ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
+    pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor (sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','udm-test','unifi','Local native test') ON CONFLICT (sensor_key) DO NOTHING;",sensorUUID))
+    root:=t.TempDir()
+    roster:=LocalFrozenRoster{SensorID:sensorID,SensorUUID:sensorUUID}
+    summary:=FrozenSummary{StoredSHA256:map[string]string{}}
+    for _,stream:=range []sensoringest.Stream{sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health}{
+        fixture,r:=localRosterFixture(t,stream,true)
+        segment:=r.Segments[0]
+        raw,err:=os.ReadFile(filepath.Join(fixture,segment.RelativePath));if err!=nil{t.Fatal(err)}
+        path:=filepath.Join(root,segment.RelativePath)
+        if err=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
+        if err=os.WriteFile(path,raw,0600);err!=nil{t.Fatal(err)}
+        roster.Segments=append(roster.Segments,segment)
+        roster.Files+=r.Files;roster.Batches+=r.Batches;roster.Records+=r.Records
+        summary.StoredSHA256[segment.RelativePath]=segment.SHA256
+    }
+    var err error
+    roster.ManifestSHA256,err=FrozenArchiveFingerprint(summary);if err!=nil{t.Fatal(err)}
+    type bOutcome struct{result LocalBResult;err error}
+    done:=make(chan bOutcome,1)
+    go func(){
+        result,err:=RunLocalFrozenB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",
+            LocalBOptions{ReaderWorkers:4,SQLWorkers:4,Poll:10*time.Millisecond,MaxWait:30*time.Second},nil)
+        done<-bOutcome{result,err}
+    }()
+    // B is launched independently before the writer and cannot claim
+    // verification merely because the pinned source exists.
+    select{
+    case early:=<-done:t.Fatalf("B completed before writer: %+v",early)
+    case <-time.After(100*time.Millisecond):
+    }
+    result,metrics,err:=RunLocalFrozenWriter(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_app",
+        CloneWriteAuthorization,4,LocalPoolOptions{MinWorkers:4,MaxWorkers:8,QueuePerFamily:2})
+    if err!=nil{cancel();<-done;t.Fatal(err)}
+    if result.Records!=4||result.Batches!=4||result.Files!=4{t.Fatalf("writer source reconciliation: %+v",result)}
+    for _,stream:=range localFamilyNames{
+        m:=metrics.Families[stream]
+        if m.CommittedRecords!=1||m.ReplayedRecords!=0||m.CopyCalls<1{t.Fatalf("writer family %s: %+v",stream,m)}
+    }
+    verified:=<-done
+    if verified.err!=nil||verified.result.VerifiedRecords!=4||verified.result.VerifiedBatches!=4||verified.result.Source.Files!=4{
+        t.Fatalf("independent concurrent B: %+v error=%v",verified.result,verified.err)
+    }
+    // A second writer pass must be entirely replay, never new throughput.
+    _,metrics,err=RunLocalFrozenWriter(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_app",
+        CloneWriteAuthorization,4,LocalPoolOptions{MinWorkers:4,MaxWorkers:8,QueuePerFamily:2})
+    if err!=nil{t.Fatal(err)}
+    for _,stream:=range localFamilyNames{
+        m:=metrics.Families[stream]
+        if m.CommittedRecords!=0||m.ReplayedRecords!=1||m.CopyCalls!=0{t.Fatalf("duplicate replay family %s: %+v",stream,m)}
+    }
+}
