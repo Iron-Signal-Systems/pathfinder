@@ -40,9 +40,9 @@ func run()error{
     records:=f.Int64("expect-records",0,"exact original records")
     socket:=f.String("postgres-socket","","local PostgreSQL Unix socket directory")
     role:=f.String("postgres-role","","explicit peer-authenticated SQL role matching OS user")
-    readers:=f.Int("reader-workers",4,"independent segment readers 1..8")
-    workers:=f.Int("sql-workers",8,"maximum writer workers 1..32 or verifier workers 1..16")
-    minWorkers:=f.Int("sql-workers-min",4,"initial writer workers")
+    readers:=f.Int("reader-workers",4,"adaptive segment reader ceiling 1..8")
+    workers:=f.Int("sql-workers",8,"maximum writer workers 8..32 or verifier workers 1..8")
+    minWorkers:=f.Int("sql-workers-min",0,"minimum workers: writer defaults to 8, verifier defaults to 1")
     slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
     poll:=f.Duration("poll",100*time.Millisecond,"B completion wait interval")
     maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
@@ -52,6 +52,9 @@ func run()error{
         !filepath.IsAbs(*root)||!filepath.IsAbs(*rosterPath)||*role==""||*socket==""{
         return errors.New("explicit mode, source identities/counts, immutable roster and local SQL role required")
     }
+    if *minWorkers==0{if *mode=="writer"{*minWorkers=8}else{*minWorkers=1}}
+    if *mode=="writer"&&(*minWorkers<8||*workers<*minWorkers||*workers>32){return errors.New("writer SQL bounds must be within 8..32")}
+    if *mode=="verifier"&&(*minWorkers<1||*workers<*minWorkers||*workers>8){return errors.New("verifier SQL bounds must be within 1..8")}
     if os.Geteuid()==0{return errors.New("refuse root execution")}
     u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
     if u.Username!=*role{return errors.New("OS and SQL role must match")}
@@ -92,6 +95,7 @@ func run()error{
             return errors.New("local writer reconciliation mismatch")
         }
         printSourceMetrics("writer",summary)
+    fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d\n",m.WorkersOpened,m.PeakWorkers)
         rate:=float64(0)
         if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
@@ -101,12 +105,13 @@ func run()error{
     if os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("B refuses writer approval environment")}
     fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d sql_workers=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,*readers,*workers,*rosterSHA)
     result,err:=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
-        sensorc1.LocalBOptions{ReaderWorkers:*readers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},
+        sensorc1.LocalBOptions{ReaderWorkers:*readers,MinSQLWorkers:*minWorkers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},
         func(p sensorc1.BVerificationProgress){
             fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
         })
     if err!=nil{return err}
     printSourceMetrics("verifier",result.Source)
+    fmt.Printf("PATHFINDER_C1_LOCAL_B_WORKERS opened=%d peak=%d retired=%d\n",result.WorkersOpened,result.PeakWorkers,result.WorkersRetired)
     fmt.Printf("PATHFINDER_C1_LOCAL_B_VERIFIED files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false\n",
         result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
     return nil
