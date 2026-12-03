@@ -47,6 +47,7 @@ type localBulkGroup struct {
     ids map[string]struct{}
     records,sourceBytes,projectedBytes int
     first time.Time
+    serviceTime time.Duration // worker writes before returning credit ownership
 }
 
 func newLocalBulkGroup(l localBulkLimits)(*localBulkGroup,error){
