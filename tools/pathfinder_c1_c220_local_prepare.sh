@@ -15,15 +15,22 @@ root=/fast/jails/roots/pathfinder-sor
 jail=pathfinder-sor
 [ "$(jls -j "$jail" path)" = "$root" ] || fail "unexpected SoR jail root"
 archive=/mnt/udm-pro-20261120-0500EST
+source=/work/pathfinder/udm-pro-20261120-0500EST
+profile=${PATHFINDER_C1_TEST_PROFILE:-small}
 accepted=pathfinder_c1_accepted_20261124
 candidate=pathfinder_c1_roster_export
 partial=pathfinder_c1_partial_20261203
 clone=pathfinder_c1_clone
+case "$profile" in
+    small) ;;
+    5m) archive=/mnt/udm-pro-20261203-5m; source=/work/pathfinder/udm-pro-20261203-5m; partial=pathfinder_c1_bench8_20261203 ;;
+    *) fail "unsupported test profile";;
+esac
 runtime=/usr/local/libexec/pathfinder-c1-local-"$(printf %.12s "$sha")"
 [ ! -e "$root$runtime" ] && [ ! -L "$root$runtime" ] || fail "runtime exists; reconcile, do not overwrite"
 sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
 grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
-mount -p | awk -v dst="$root$archive" '$2==dst && $1=="/work/pathfinder/udm-pro-20261120-0500EST" && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
 if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then
     fail "native C1 worker still active"
 fi
@@ -42,15 +49,39 @@ done
 echo "===== EXISTING DATABASES (NO MUTATION YET) ====="
 sql postgres "SELECT datname,datallowconn,pg_size_pretty(pg_database_size(datname)) FROM pg_database WHERE datname IN ('pathfinder','$accepted','$clone') ORDER BY datname;"
 sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;"
-echo "Create isolated copy of $accepted; export roster; empty ONLY that copy; preserve and lock $clone as $partial."
+run=$(mktemp -d /var/tmp/pathfinder-c1-local-prep.XXXXXXXX)
+echo "PREPARATION_LOG_DIR=$run"
+if [ "$profile" = 5m ]; then
+    [ "$(sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;")" = '281|685218' ] || fail "benchmark 8 not complete"
+    echo "===== PIN 5M SEALED DEVELOPMENT ARCHIVE ====="
+    "$stage/bin/pathfinder-c1-frozen-check" -development-roster -roster-workers 8 \
+        -root "$root$archive" -sensor-id Gateway -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
+        -expect-files 8 -expect-records 5008675 > "$run/accepted-roster.json" 2> "$run/roster-progress.log" &
+    rp=$!
+    trap 'kill -TERM "$rp" 2>/dev/null || :; wait "$rp" 2>/dev/null || :' INT HUP TERM
+    while kill -0 "$rp" 2>/dev/null; do
+        tail -n 1 "$run/roster-progress.log"
+        sleep 2
+    done
+    wait "$rp" || { cat "$run/roster-progress.log"; fail "development roster failed"; }
+    trap - INT HUP TERM
+    cat "$run/roster-progress.log"
+    awk '/^C1_DEVELOPMENT_ROSTER_PASS /{
+        for(i=1;i<=NF;i++){split($i,a,"=");if(a[1]=="batches")b=a[2];if(a[1]=="manifest")m=a[2]}
+        if(b~/^[1-9][0-9]*$/&&length(m)==64&&m!~/[^0-9a-f]/)print b,m
+    }' "$run/roster-progress.log" > "$run/development-pin"
+    [ "$(wc -l < "$run/development-pin" | tr -d ' ')" = 1 ] || fail "invalid development pin"
+    echo "Source-only roster; independent B required, not historical acceptance."
+fi
+echo "Create isolated copy of $accepted; empty ONLY that copy; preserve and lock $clone as $partial (profile=$profile)."
 printf 'Type PREPARE_LOCAL_C1 to approve: '
 IFS= read -r answer
 [ "$answer" = PREPARE_LOCAL_C1 ] || fail "operator approval absent"
 sql postgres "CREATE DATABASE $candidate WITH TEMPLATE $accepted OWNER postgres ALLOW_CONNECTIONS false;"
 sql postgres "REVOKE ALL ON DATABASE $candidate FROM PUBLIC; ALTER DATABASE $candidate ALLOW_CONNECTIONS true;"
-run=$(mktemp -d /var/tmp/pathfinder-c1-local-prep.XXXXXXXX)
-echo "PREPARATION_LOG_DIR=$run"
-admin "$candidate" < "$stage/tools/pathfinder_c1_export_accepted_roster.sql" > "$run/accepted-roster.json"
+if [ "$profile" = small ]; then
+    admin "$candidate" < "$stage/tools/pathfinder_c1_export_accepted_roster.sql" > "$run/accepted-roster.json"
+fi
 [ -s "$run/accepted-roster.json" ] || fail "empty accepted roster"
 [ "$(wc -l < "$run/accepted-roster.json" | tr -d ' ')" = 1 ] || fail "unexpected roster output"
 roster_sha=$(sha256 -q "$run/accepted-roster.json")
@@ -72,6 +103,9 @@ sql postgres "ALTER ROLE \"pf-c1-sor\" IN DATABASE $candidate SET default_transa
 install -d -o root -g wheel -m 0755 "$root$runtime"
 install -o root -g wheel -m 0555 "$stage/bin/pathfinder-c1-local-dev" "$root$runtime/pathfinder-c1-local-dev"
 install -o root -g wheel -m 0444 "$run/accepted-roster.json" "$root$runtime/accepted-roster.json"
+if [ "$profile" = 5m ]; then
+    install -o root -g wheel -m 0444 "$run/development-pin" "$root$runtime/development-pin"
+fi
 [ "$(sha256 -q "$root$runtime/pathfinder-c1-local-dev")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
 [ "$(sha256 -q "$root$runtime/accepted-roster.json")" = "$roster_sha" ] || fail "installed roster mismatch"
 [ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('$accepted','$clone','$candidate');")" = 0 ] || fail "active session before cutover"
