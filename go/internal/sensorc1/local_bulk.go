@@ -42,6 +42,7 @@ func(l localBulkLimits)validate()error{
 type localBulkGroup struct {
     limits localBulkLimits
     plans []sensorsor.BatchSQL
+    measured []localBulkMeasured
     ids map[string]struct{}
     records,sourceBytes,projectedBytes int
     first time.Time
@@ -52,18 +53,34 @@ func newLocalBulkGroup(l localBulkLimits)(*localBulkGroup,error){
     return &localBulkGroup{limits:l,ids:make(map[string]struct{})},nil
 }
 
-// This is an estimated encoded byte budget, not a bound on actual heap RSS.
-func localBulkProjectedBytes(b sensorsor.BatchSQL,limit int)(int,error){
-    total:=0
-    for _,table:=range b.Evidence.Tables{
-        if table==nil{return 0,errors.New("C1 bulk: nil projected table")}
-        for i:=0;i<table.RowCount();i++{
+// Compute encoded-size estimates once per admitted original. The same
+// compact row-size vector drives group accounting and COPY partitioning;
+// no second walk over all projected columns is necessary.
+type localBulkMeasured struct{
+    plan sensorsor.BatchSQL
+    rows map[string][]uint32
+    bytes int
+}
+
+func measureLocalBulkPlan(b sensorsor.BatchSQL,limit int)(localBulkMeasured,error){
+    m:=localBulkMeasured{plan:b}
+    if b.Evidence==nil{return m,errors.New("C1 bulk: missing evidence")}
+    m.rows=make(map[string][]uint32,len(b.Evidence.Tables))
+    for name,table:=range b.Evidence.Tables{
+        if table==nil{return m,errors.New("C1 bulk: nil projected table")}
+        sizes:=make([]uint32,table.RowCount())
+        for i:=range sizes{
             n:=localCopyRowBytes(table,i)
-            if n<1||n>localCopyMaxBytes||n>limit-total{return 0,errors.New("C1 bulk: original exceeds projected byte bounds")}
-            total+=n
+            if n<1||n>localCopyMaxBytes||n>limit-m.bytes{return m,errors.New("C1 bulk: original exceeds projected byte bounds")}
+            sizes[i]=uint32(n);m.bytes+=n
         }
+        m.rows[name]=sizes
     }
-    return total,nil
+    return m,nil
+}
+
+func localBulkProjectedBytes(b sensorsor.BatchSQL,limit int)(int,error){
+    m,err:=measureLocalBulkPlan(b,limit);return m.bytes,err
 }
 
 func(g *localBulkGroup)due(now time.Time)bool{
@@ -74,16 +91,24 @@ func(g *localBulkGroup)due(now time.Time)bool{
 
 // false,nil means release the current group and retry the unchanged input.
 func(g *localBulkGroup)tryAdd(b sensorsor.BatchSQL,now time.Time)(bool,error){
+    m,err:=measureLocalBulkPlan(b,g.limits.ProjectedBytes);if err!=nil{return false,err}
+    return g.tryAddMeasured(m,now)
+}
+
+func(g *localBulkGroup)tryAddMeasured(m localBulkMeasured,now time.Time)(bool,error){
+    b:=m.plan
     if now.IsZero(){return false,errors.New("C1 bulk: missing admission time")}
     if err:=b.Validate();err!=nil{return false,err}
     if _,ok:=g.ids[b.BatchUUID];ok{return false,errors.New("C1 bulk: duplicate original batch identity")}
     if b.Evidence.Count>g.limits.Records||b.Bytes>g.limits.SourceBytes{return false,errors.New("C1 bulk: original exceeds group record/source byte bounds")}
-    projected,err:=localBulkProjectedBytes(b,g.limits.ProjectedBytes);if err!=nil{return false,err}
+    projected:=m.bytes
+    if projected<1||projected>g.limits.ProjectedBytes{return false,errors.New("C1 bulk: original exceeds projected byte bounds")}
     if g.due(now)||b.Evidence.Count>g.limits.Records-g.records||
         b.Bytes>g.limits.SourceBytes-g.sourceBytes||
         projected>g.limits.ProjectedBytes-g.projectedBytes{return false,nil}
     if len(g.plans)==0{g.first=now}
     g.plans=append(g.plans,b)
+    g.measured=append(g.measured,m)
     g.ids[b.BatchUUID]=struct{}{}
     g.records+=b.Evidence.Count
     g.sourceBytes+=b.Bytes
@@ -99,6 +124,14 @@ type localBulkCopyUnit struct { spans []localBulkSpan; rows,bytes int }
 // spanning potentially many original batches. Caller owns execution and
 // must discard the group on any failure rather than publish completion.
 func localBulkCopyUnits(plans []sensorsor.BatchSQL,name string,emit func(localBulkCopyUnit)error)error{
+    measured:=make([]localBulkMeasured,0,len(plans))
+    for _,p:=range plans{
+        m,err:=measureLocalBulkPlan(p,localBulkMaxProjectedBytes);if err!=nil{return err}
+        measured=append(measured,m)
+    }
+    return localBulkMeasuredCopyUnits(measured,name,emit)
+}
+func localBulkMeasuredCopyUnits(plans []localBulkMeasured,name string,emit func(localBulkCopyUnit)error)error{
     if emit==nil{return errors.New("C1 bulk: missing COPY consumer")}
     unit:=localBulkCopyUnit{}
     flush:=func()error{
@@ -108,11 +141,12 @@ func localBulkCopyUnits(plans []sensorsor.BatchSQL,name string,emit func(localBu
         return nil
     }
     for _,plan:=range plans{
-        if plan.Evidence==nil{return errors.New("C1 bulk: missing evidence")}
-        table:=plan.Evidence.Tables[name]
+        table:=plan.plan.Evidence.Tables[name]
         if table==nil{continue}
-        for i:=0;i<table.RowCount();i++{
-            n:=localCopyRowBytes(table,i)
+        sizes:=plan.rows[name]
+        if len(sizes)!=table.RowCount(){return errors.New("C1 bulk: projected rows changed after measurement")}
+        for i,size:=range sizes{
+            n:=int(size)
             if n<1||n>localCopyMaxBytes{return fmt.Errorf("C1 bulk: %s row exceeds COPY byte limit",name)}
             if unit.rows==localBulkCopyMaxRows||n>localCopyMaxBytes-unit.bytes{
                 if err:=flush();err!=nil{return err}
