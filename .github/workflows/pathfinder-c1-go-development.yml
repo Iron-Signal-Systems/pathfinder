@@ -4,8 +4,11 @@ on:
     branches:
       - dev/c1-ingest-sor-20261122
     paths:
+      - 'go/go.mod'
+      - 'go/go.sum'
       - 'go/internal/sensorc1/**'
       - 'go/cmd/pathfinder-c1-frozen-check/**'
+      - 'go/cmd/pathfinder-c1-local-dev/**'
       - 'go/cmd/pathfinder-c1-ingest-dev/**'
       - 'go/cmd/pathfinder-c1-sor-dev/**'
       - 'go/cmd/pathfinder-c1-verifier-dev/**'
@@ -29,6 +32,7 @@ on:
     paths:
       - 'go/internal/sensorc1/**'
       - 'go/cmd/pathfinder-c1-frozen-check/**'
+      - 'go/cmd/pathfinder-c1-local-dev/**'
       - 'go/cmd/pathfinder-c1-ingest-dev/**'
       - 'go/cmd/pathfinder-c1-sor-dev/**'
       - 'go/cmd/pathfinder-c1-verifier-dev/**'
@@ -44,9 +48,10 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
       - name: Format in isolated CI checkout
         working-directory: go
-        run: gofmt -w internal/sensorc1/*.go cmd/pathfinder-c1-frozen-check/*.go
+        run: gofmt -w internal/sensorc1/*.go cmd/pathfinder-c1-frozen-check/*.go cmd/pathfinder-c1-local-dev/*.go
       - name: Unit tests
         working-directory: go
         run: go test ./internal/sensorc1 ./cmd/pathfinder-c1-frozen-check
@@ -86,7 +91,7 @@ jobs:
         run: |
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/pathfinder-c1-frozen-check
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensorc1
-          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -tags pathfinder_c1_dev ./cmd/pathfinder-c1-ingest-dev ./cmd/pathfinder-c1-sor-dev ./cmd/pathfinder-c1-verifier-dev ./cmd/pathfinder-c1-ram-probe-dev
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -tags pathfinder_c1_dev ./cmd/pathfinder-c1-local-dev ./cmd/pathfinder-c1-ingest-dev ./cmd/pathfinder-c1-sor-dev ./cmd/pathfinder-c1-verifier-dev ./cmd/pathfinder-c1-ram-probe-dev
 
   postgres18-clone:
     name: PostgreSQL 18 disposable clone integration (NO C220 access)
@@ -96,6 +101,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
       - name: Start PostgreSQL 18 with an ephemeral local socket
         shell: bash
         run: |
@@ -171,7 +177,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go/go.mod
-      - name: Build four pinned FreeBSD development binaries and checksums
+          cache-dependency-path: go/go.sum
+      - name: Build pinned FreeBSD local and historical development binaries and checksums
         shell: bash
         run: |
           set -euo pipefail
