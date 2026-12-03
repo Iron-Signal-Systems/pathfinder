@@ -149,6 +149,7 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
                 before:=assigned
                 var readyBytes int64
                 for _,s:=range segments{for id,p:=range s.pending{if ready[id]{readyBytes+=int64(p.Bytes)}}}
+                if readyBytes<=0{return errors.New("C1 ready B: unmatched durable identities")}
                 // A dynamic fair share, not a configured batch size.
                 // Leave enough independent work for the adaptive pool,
                 // including when only one segment has a ready backlog.
@@ -165,7 +166,9 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
                     assigned+=len(j.batches)
                 }
                 if assigned==before{
-                    if outstanding.Load()==0{return errors.New("C1 ready B: unmatched durable identities or oversized original")}
+                    // A proof may have returned its credits between the
+                    // capacity check and this branch; retry with full capacity.
+                    if outstanding.Load()==0{continue}
                     select{case <-ctx.Done():return ctx.Err();case <-returned:}
                 }
             }
