@@ -64,16 +64,23 @@ type localBulkMeasured struct{
 }
 
 func measureLocalBulkPlan(b sensorsor.BatchSQL,limit int)(localBulkMeasured,error){
-    m:=localBulkMeasured{plan:b}
+    return measureLocalBulkPlanMode(b,limit,false)
+}
+
+func measureLocalBulkPlanMode(b sensorsor.BatchSQL,limit int,normalize bool)(localBulkMeasured,error){
+    m:=localBulkMeasured{plan:b,sqlNative:normalize&&b.Evidence!=nil&&b.Evidence.IsNative()}
+    cache:=make(localValueCache)
     if b.Evidence==nil{return m,errors.New("C1 bulk: missing evidence")}
     m.rows=make(map[string][]uint32,len(b.Evidence.Tables))
     for name,table:=range b.Evidence.Tables{
         if table==nil{return m,errors.New("C1 bulk: nil projected table")}
+        if m.sqlNative{if err:=checkLocalBulkNativeTable(name,table);err!=nil{return m,err}}
         sizes:=make([]uint32,table.RowCount())
         for i:=range sizes{
             n:=localCopyRowBytes(table,i)
             if n<1||n>localCopyMaxBytes||n>limit-m.bytes{return m,errors.New("C1 bulk: original exceeds projected byte bounds")}
             sizes[i]=uint32(n);m.bytes+=n
+            if m.sqlNative{if err:=normalizeLocalBulkNativeRow(cache,name,table.NativeRows[i]);err!=nil{return m,err}}
         }
         m.rows[name]=sizes
     }
