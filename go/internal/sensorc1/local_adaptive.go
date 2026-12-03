@@ -16,6 +16,7 @@ type localAdaptiveGroup struct {
     pending func() int
     run func(<-chan struct{},func(bool))
     sample func() localCPUSample
+    feedback func(time.Time,int,int,int)(bool,bool) // optional SQL-only performance feedback
     mu sync.Mutex
     wg sync.WaitGroup
     active map[chan struct{}]*localAdaptiveWorker
@@ -69,7 +70,10 @@ func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run
     return newLocalAdaptiveGroupWithCPU(ctx,min,max,pending,run,localHostCPU)
 }
 func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample)*localAdaptiveGroup{
-    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,
+    return newLocalAdaptiveGroupWithFeedback(ctx,min,max,pending,run,sample,nil)
+}
+func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int)(bool,bool))*localAdaptiveGroup{
+    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,
         active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
     for i:=0;i<min;i++{g.startLocked()}
@@ -128,10 +132,12 @@ func(g *localAdaptiveGroup)control(){
             // Sustained pressure alone cannot authorize additional workers.
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
-            if retire||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
+            sqlGrow,sqlRetire:=true,false
+            if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(time.Now(),len(g.active),busy,pending)}
+            if retire||sqlRetire||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
-            }else if grow&&pressure>=2{
+            }else if grow&&sqlGrow&&pressure>=2{
                 g.startLocked()
                 pressure=0
             }
