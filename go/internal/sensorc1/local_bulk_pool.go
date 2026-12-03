@@ -16,8 +16,8 @@ import (
 
 const (
     localBulkBudgetRecords = 1000000
-    localBulkBudgetSourceBytes = 256 << 20
-    localBulkBudgetProjectedBytes = 512 << 20
+    localBulkBudgetSourceBytes = 4 << 30
+    localBulkBudgetProjectedBytes = 4 << 30
     localBulkSQLUnitRecords = 25000
     localBulkSQLUnitProjectedBytes = 32 << 20
 )
