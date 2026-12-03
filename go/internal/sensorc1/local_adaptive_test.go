@@ -48,3 +48,34 @@ func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
         t.Fatalf("adaptive lifecycle mismatch: %+v active=%d",stats,busy.Load())
     }
 }
+
+func TestLocalAdaptiveDoesNotGrowWhenIdleCapacityCanServeQueue(t *testing.T){
+    ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+    defer cancel()
+    var pending atomic.Int64
+    var active atomic.Int64
+    var working atomic.Bool
+    pending.Store(1)
+    group:=newLocalAdaptiveGroupWithCPU(ctx,1,3,func()int{return int(pending.Load())},
+        func(retire <-chan struct{},setBusy func(bool)){
+            active.Add(1)
+            defer active.Add(-1)
+            ticker:=time.NewTicker(10*time.Millisecond);defer ticker.Stop()
+            for{
+                select{
+                case <-ctx.Done():return
+                case <-retire:return
+                case <-ticker.C:setBusy(working.Load())
+                }
+            }
+        },func()(float64,bool){return 20,true})
+    time.Sleep(500*time.Millisecond)
+    if active.Load()!=1{t.Fatalf("idle capacity did not prevent growth: %d",active.Load())}
+    working.Store(true)
+    deadline:=time.Now().Add(2*time.Second)
+    for active.Load()<2&&time.Now().Before(deadline){time.Sleep(10*time.Millisecond)}
+    if active.Load()<2{t.Fatal("busy worker did not allow queued work to scale")}
+    cancel()
+    stats:=group.drain()
+    if stats.Peak<2||stats.Peak>3||active.Load()!=0{t.Fatalf("unexpected stats %+v",stats)}
+}
