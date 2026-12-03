@@ -79,6 +79,7 @@ func run()error{
         if approval!=sensorc1.CloneWriteAuthorization{return errors.New("explicit isolated clone approval missing")}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_START files=%d batches=%d records=%d reader_workers=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",
             r.Files,r.Batches,r.Records,*readers,*minWorkers,*workers,*rosterSHA)
+        resourceStart:=localProcessUsage()
         summary,m,err:=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,
             sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots})
         var committed,replayed,committedBatches,replayedBatches,evidence,copyCalls int64
@@ -95,7 +96,8 @@ func run()error{
             return errors.New("local writer reconciliation mismatch")
         }
         printSourceMetrics("writer",summary)
-    fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d retired=%d\n",m.WorkersOpened,m.PeakWorkers,m.WorkersRetired)
+        printProcessUsage("writer",resourceStart,committed)
+        fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_WORKERS opened=%d peak=%d retired=%d\n",m.WorkersOpened,m.PeakWorkers,m.WorkersRetired)
         rate:=float64(0)
         if m.Elapsed>0{rate=float64(committed)/m.Elapsed.Seconds()}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=%d batches=%d records=%d new_records=%d replayed_records=%d evidence_rows=%d copy_calls=%d workers=%d elapsed_seconds=%.6f new_records_per_second=%.2f canonical_accepted=false independent_b_required=true\n",
@@ -104,6 +106,7 @@ func run()error{
     }
     if os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("B refuses writer approval environment")}
     fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d sql_workers=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,*readers,*workers,*rosterSHA)
+    resourceStart:=localProcessUsage()
     result,err:=sensorc1.RunLocalFrozenB(ctx,*root,r,*manifest,*socket,*role,
         sensorc1.LocalBOptions{ReaderWorkers:*readers,MinSQLWorkers:*minWorkers,SQLWorkers:*workers,Poll:*poll,MaxWait:*maxWait},
         func(p sensorc1.BVerificationProgress){
@@ -111,6 +114,7 @@ func run()error{
         })
     if err!=nil{return err}
     printSourceMetrics("verifier",result.Source)
+    printProcessUsage("verifier",resourceStart,result.VerifiedRecords)
     fmt.Printf("PATHFINDER_C1_LOCAL_B_WORKERS opened=%d peak=%d retired=%d\n",result.WorkersOpened,result.PeakWorkers,result.WorkersRetired)
     fmt.Printf("PATHFINDER_C1_LOCAL_B_VERIFIED files=%d batches=%d records=%d elapsed_seconds=%.6f writes=0 canonical_accepted=false\n",
         result.Source.Files,result.VerifiedBatches,result.VerifiedRecords,result.Elapsed.Seconds())
@@ -132,4 +136,34 @@ func requireRO(path string)error{
 func printSourceMetrics(mode string,s sensorc1.FrozenSummary){
     fmt.Printf("PATHFINDER_C1_LOCAL_SOURCE_METRICS mode=%s readers=%d preparers=%d peak_raw_queue=%d read_hash_seconds=%.6f prepare_seconds=%.6f admission_seconds=%.6f durations=summed_worker_time\n",
         mode,s.LocalReaderWorkers,s.LocalPreparationWorkers,s.LocalPeakRawQueue,s.LocalReadTime.Seconds(),s.LocalPrepareTime.Seconds(),s.LocalAdmissionTime.Seconds())
+}
+
+type localResourceUsage struct {
+    user,system float64
+    rssKiB int64
+    valid bool
+}
+func localProcessUsage()localResourceUsage{
+    var r syscall.Rusage
+    if err:=syscall.Getrusage(syscall.RUSAGE_SELF,&r);err!=nil{return localResourceUsage{}}
+    return localResourceUsage{
+        user:float64(r.Utime.Sec)+float64(r.Utime.Usec)/1e6,
+        system:float64(r.Stime.Sec)+float64(r.Stime.Usec)/1e6,
+        rssKiB:int64(r.Maxrss),valid:true,
+    }
+}
+func printProcessUsage(mode string,before localResourceUsage,records int64){
+    after:=localProcessUsage()
+    if !before.valid||!after.valid{
+        fmt.Printf("PATHFINDER_C1_LOCAL_PROCESS_USAGE mode=%s available=false scope=self_only\n",mode)
+        return
+    }
+    user,system:=after.user-before.user,after.system-before.system
+    cpu:=user+system
+    rate:=0.0
+    if cpu>0{rate=float64(records)/cpu}
+    // FreeBSD ru_maxrss is the lifetime maximum resident set in KiB.
+    // CPU excludes SQL backend processes and other host services.
+    fmt.Printf("PATHFINDER_C1_LOCAL_PROCESS_USAGE mode=%s available=true user_cpu_seconds=%.6f system_cpu_seconds=%.6f records_per_process_cpu_second=%.2f peak_rss_kib=%d scope=self_only\n",
+        mode,user,system,rate,after.rssKiB)
 }
