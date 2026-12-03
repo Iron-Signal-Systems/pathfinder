@@ -95,7 +95,7 @@ func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster
                 }
             }
     })
-    summary,e:=StreamLocalFrozenParallel(ctx,root,roster,manifest,o.ReaderWorkers,func(plan sensorsor.BatchSQL)error{
+    summary,e:=streamLocalFrozenParallel(ctx,root,roster,manifest,o.ReaderWorkers,true,func(plan sensorsor.BatchSQL)error{
         select{case <-ctx.Done():return ctx.Err();case jobs<-plan:return nil}
     })
     if e!=nil{fail(e)}
