@@ -208,7 +208,7 @@ func RunLocalFrozenWriter(ctx context.Context,root string,roster LocalFrozenRost
         return OpenLocalPGWriter(c,socket,role,authorization)
     },func(c context.Context,emit func(sensorsor.BatchSQL)error)error{
         var e error
-        summary,e=StreamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,emit)
+        summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,true,emit)
         return e
     })
     return summary,metrics,err
