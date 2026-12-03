@@ -21,14 +21,19 @@ roster=$runtime/accepted-roster.json
 archive=/mnt/udm-pro-20261120-0500EST
 source=/work/pathfinder/udm-pro-20261120-0500EST
 profile=${PATHFINDER_C1_TEST_PROFILE:-small}
+b_proof=${PATHFINDER_C1_B_PROOF:-exact}
+case "$b_proof" in exact|relational) ;; *) fail "invalid B proof mode";; esac
+[ "$b_proof" = exact ] || [ "$bulk" = 250000 ] || fail "relational B requires bulk writer"
+if [ "$profile" = 5m ]; then
+    source=$(mount -p | awk -v root="$root" '$3=="nullfs" && index($1,"/work/pathfinder/udm-pro-20261203-5m.")==1 {n=split($1,p,"/");if ($2==root "/mnt/" p[n] && index("," $4 ",", ",ro,")>0){print $1;found++}} END {exit found!=1}') || fail "missing unique 5m source mount"
+    archive="/mnt/$(basename "$source")"
+fi
 files=9; batches=281; records=685218; deadline=900
 manifest=f3e796d8230215a28072d28d5a4afd329ea2dbc0b997e3cea11efd899c758c8d
 clone=pathfinder_c1_clone
 case "$profile" in
     small) ;;
     5m)
-        archive=/mnt/udm-pro-20261203-5m
-        source=/work/pathfinder/udm-pro-20261203-5m
         files=8; records=5008675; deadline=1800
         [ "$bulk" = 250000 ] || fail "5m requires 250K bulk mode"
         IFS=" " read -r batches manifest extra < "$root$runtime/development-pin"
@@ -66,7 +71,12 @@ run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
 echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
-echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4 verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
+echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+if [ "$b_proof" = relational ]; then
+    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1 exact_field_audit=false"
+else
+    echo "verifier_proof=exact verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
+fi
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
 bp=; wp=
@@ -95,7 +105,7 @@ stats_snapshot before > "$run/pg-before.json"
 query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
 start=$(date +%s)
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
-    "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
+    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
     -poll 100ms -max-wait-per-batch 15m "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
@@ -114,8 +124,11 @@ while :; do
         query "$clone" "SELECT coalesce(json_agg(row_to_json(s)),'[]'::json) FROM (SELECT application_name,state,wait_event_type,wait_event,count(*) AS sessions FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'pathfinder-c1-local-%' GROUP BY 1,2,3,4) s;" |
             awk -v t="$elapsed" '{print t "\t" $0}' >> "$run/pg-waits.tsv"
     fi
-    progress=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{s=$0} END{print s}' "$run/verifier.log")
-    printf 'T+%ss SQL=%s %s\n' "$elapsed" "$counts" "$progress" | tee -a "$run/progress.log"
+    verified=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^verified_records=/){split($i,a,"=");v=a[2]}} END{print v+0}' "$run/verifier.log")
+    committed=${counts#*|}
+    # SQL sample precedes log sample: B may advance between samples.
+    pending=$((committed-verified)); [ "$pending" -ge 0 ] || pending=0
+    printf 'T+%ss SQL=%s B_VERIFIED=%s B_PENDING=%s\n' "$elapsed" "$counts" "$verified" "$pending" | tee -a "$run/progress.log"
     if [ -n "$wp" ] && ! kill -0 "$wp" 2>/dev/null; then
         if wait "$wp"; then wp=; writer_done=$now; else wp=; tail -n 20 "$run/writer.log"; fail "writer exited nonzero"; fi
     fi
@@ -135,7 +148,10 @@ fi
 tail -n 5 "$run/verifier.log"
 [ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
 grep -E "^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=$files batches=$batches records=$records new_records=$records replayed_records=0 " "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
-grep -E "^PATHFINDER_C1_LOCAL_B_VERIFIED files=$files batches=$batches records=$records .*writes=0 canonical_accepted=false$" "$run/verifier.log" >/dev/null || fail "independent B proof missing"
+case "$b_proof" in
+    exact) grep -E "^PATHFINDER_C1_LOCAL_B_VERIFIED files=$files batches=$batches records=$records .*writes=0 canonical_accepted=false$" "$run/verifier.log" >/dev/null || fail "independent exact B proof missing";;
+    relational) grep -E "^PATHFINDER_C1_LOCAL_B_RELATIONAL_PASS files=$files batches=$batches records=$records .*writes=0 canonical_accepted=false exact_field_audit=false$" "$run/verifier.log" >/dev/null || fail "independent relational B proof missing";;
+esac
 [ "$(query "$clone" "$completion")" = "$expected_completion" ] || fail "final completion mismatch"
 family_counts=$(query "$clone" "$families")
 echo "FINAL_FAMILY_COUNTS=$family_counts"
@@ -143,7 +159,7 @@ case "$profile" in
     small) [ "$family_counts" = '569671|111842|2446|1259|6592|11860|48947' ] || fail "final family mismatch";;
     5m)
         printf '%s\n' "$family_counts" | awk -F '|' 'NF==7 && $1==4937740 && $2==70935 && $3==0 && $4==0 && $7==0 {ok=1} END{exit !ok}' || fail "final family mismatch"
-        # B independently checks each exact parent and child row; reconcile
+        # B checks parent and child coverage; reconcile
         # the overall row count too, without inventing DNS child totals.
         expected_rows=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^evidence_rows=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
         printf '%s\n' "$family_counts" | awk -F '|' -v want="$expected_rows" 'NF==7 {for(i=1;i<=NF;i++)s+=$i} END{exit !(want~/^[1-9][0-9]*$/ && s==want)}' || fail "projected evidence count mismatch"
@@ -158,4 +174,8 @@ echo "OBSERVED_B_LAG_SECONDS=$lag (1s polling plus SQL query overhead)"
 [ "$lag" -le 60 ] && echo "VERIFIER_LAG_TARGET_PASS" || echo "VERIFIER_LAG_TARGET_MISSED"
 rate=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^new_records_per_second=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
 awk -v r="$rate" 'BEGIN {if(r+0>=100000) print "WRITER_STRETCH_TARGET_PASS"; else if(r+0>=50000) print "WRITER_INITIAL_TARGET_PASS"; else print "WRITER_INITIAL_TARGET_MISSED"}'
-echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=$records batches=$batches canonical_accepted=false log_dir=$run"
+if [ "$b_proof" = exact ]; then
+    echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=$records batches=$batches canonical_accepted=false log_dir=$run"
+else
+    echo "PATHFINDER_C1_LOCAL_CONCURRENT_RELATIONAL_PASS records=$records batches=$batches canonical_accepted=false exact_field_audit=false log_dir=$run"
+fi
