@@ -23,6 +23,7 @@ type LocalPlanSource func(context.Context,func(sensorsor.BatchSQL)error)error
 type LocalPoolOptions struct {
     MinWorkers,MaxWorkers int
     QueuePerFamily int
+    PreparationWorkers int // zero retains legacy reader-derived ceiling
 }
 
 type LocalFamilyMetrics struct {
@@ -48,7 +49,7 @@ func localFamilyIndex(stream string)int{
 
 func(o LocalPoolOptions)validate()error{
     if o.MinWorkers<1||o.MaxWorkers<o.MinWorkers||o.MaxWorkers>32||
-       o.QueuePerFamily<1||o.QueuePerFamily>16 {
+       o.QueuePerFamily<1||o.QueuePerFamily>16||o.PreparationWorkers<0||o.PreparationWorkers>32 {
         return errors.New("C1 local pool: workers 1..32, queue slots per family 1..16")
     }
     return nil
@@ -202,14 +203,14 @@ func(p *localPool)runWorker(retire <-chan struct{},setBusy func(bool)){
 func RunLocalFrozenWriter(ctx context.Context,root string,roster LocalFrozenRoster,
     manifest,socket,role,authorization string,readerWorkers int,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
     var summary FrozenSummary
-    if authorization!=CloneWriteAuthorization||readerWorkers<1||readerWorkers>8{
+    if authorization!=CloneWriteAuthorization||readerWorkers<1||readerWorkers>32{
         return summary,LocalPoolMetrics{},errors.New("C1 local writer: explicit clone authorization required")
     }
     metrics,err:=RunLocalPool(ctx,o,func(c context.Context)(LocalCommitWorker,error){
         return OpenLocalPGWriter(c,socket,role,authorization)
     },func(c context.Context,emit func(sensorsor.BatchSQL)error)error{
         var e error
-        summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,true,emit)
+        summary,e=streamLocalFrozenParallel(c,root,roster,manifest,readerWorkers,o.PreparationWorkers,true,emit)
         return e
     })
     return summary,metrics,err
