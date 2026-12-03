@@ -11,6 +11,7 @@ import (
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
 )
 
 // Exercise the actual local source -> adaptive SQL pool -> independent native
@@ -22,13 +23,19 @@ func TestActualPostgres18LocalFrozenConcurrentAcceptance(t *testing.T){
     if os.Getenv("RUNNER_TEMP")==""{t.Fatal("native socket not configured")}
     socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
     ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
-    pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor (sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','udm-test','unifi','Local native test') ON CONFLICT (sensor_key) DO NOTHING;",sensorUUID))
+    // Isolate the synthetic native sensor registration from legacy frozen fixtures.
+    nativeUUID:=sensorsor.ID("ci-native-frozen-sensor",sensorUUID)
+    pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor (sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','udm-native-test','unifi','Local native test') ON CONFLICT (sensor_key) DO NOTHING;",nativeUUID))
     root:=t.TempDir()
-    roster:=LocalFrozenRoster{SensorID:sensorID,SensorUUID:sensorUUID}
+    roster:=LocalFrozenRoster{SensorID:sensorID,SensorUUID:nativeUUID}
     summary:=FrozenSummary{StoredSHA256:map[string]string{}}
     for _,stream:=range []sensoringest.Stream{sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health}{
         fixture,r:=localRosterFixture(t,stream,true)
         segment:=r.Segments[0]
+        for i:=range segment.Batches{
+            b:=&segment.Batches[i]
+            b.UUID=sensorsor.ID("frozen-import-batch-v1",nativeUUID,string(stream),b.WireID)
+        }
         raw,err:=os.ReadFile(filepath.Join(fixture,segment.RelativePath));if err!=nil{t.Fatal(err)}
         path:=filepath.Join(root,segment.RelativePath)
         if err=os.MkdirAll(filepath.Dir(path),0700);err!=nil{t.Fatal(err)}
