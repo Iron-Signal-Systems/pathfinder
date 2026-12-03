@@ -70,7 +70,7 @@ func(p *localBulkDispatcher)admit(b sensorsor.BatchSQL)error{
     if localFamilyIndex(b.Stream)<0||b.Bytes>FrozenChunkBytes||b.Evidence.Count>FrozenChunkRecords{
         return errors.New("C1 bulk: original outside frozen source contract")
     }
-    m,err:=measureLocalBulkPlan(b,p.limits.ProjectedBytes);if err!=nil{return err}
+    m,err:=measureLocalBulkPlanMode(b,p.limits.ProjectedBytes,true);if err!=nil{return err}
     if b.Evidence.Count>p.limits.Records||b.Bytes>p.limits.SourceBytes{
         return errors.New("C1 bulk: original outside group bounds")
     }
