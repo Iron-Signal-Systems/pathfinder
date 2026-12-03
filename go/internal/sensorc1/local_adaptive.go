@@ -15,7 +15,7 @@ type localAdaptiveGroup struct {
     min,max int
     pending func() int
     run func(<-chan struct{},func(bool))
-    sample func() (float64,bool)
+    sample func() localCPUSample
     mu sync.Mutex
     wg sync.WaitGroup
     active map[chan struct{}]*localAdaptiveWorker
@@ -27,7 +27,6 @@ type localAdaptiveGroup struct {
 type localAdaptiveWorker struct{busy,retiring bool}
 const (
     localAdaptiveIdleRetire = 30*time.Second
-    localAdaptiveSampleInterval = time.Second
     localAdaptiveRecoverySamples = 2
     localAdaptiveHighSamples = 2
 )
@@ -35,17 +34,19 @@ const (
 // repeatedly retire workers. Once pressure has caused retirement, wait
 // for sustained headroom before allowing growth again.
 type localAdaptiveCPUFeedback struct {
-    next time.Time
+    last uint64
+    seen bool
     high,low int
     recovering bool
 }
-func(f *localAdaptiveCPUFeedback)observe(now time.Time,cpu float64,known bool)(retire,grow bool){
+func(f *localAdaptiveCPUFeedback)observe(s localCPUSample)(retire,grow bool){
+    cpu,known:=s.busy,s.known
     if !known{
         f.high=0;f.low=0;f.recovering=true
         return false,false
     }
-    if !now.Before(f.next){
-        f.next=now.Add(localAdaptiveSampleInterval)
+    if !f.seen||s.sequence!=f.last{
+        f.seen=true;f.last=s.sequence
         switch {
         case cpu>=85:
             f.high++;f.low=0
@@ -67,7 +68,7 @@ func(f *localAdaptiveCPUFeedback)observe(now time.Time,cpu float64,known bool)(r
 func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)))*localAdaptiveGroup{
     return newLocalAdaptiveGroupWithCPU(ctx,min,max,pending,run,localHostCPU)
 }
-func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()(float64,bool))*localAdaptiveGroup{
+func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample)*localAdaptiveGroup{
     g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,
         active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
@@ -115,8 +116,7 @@ func(g *localAdaptiveGroup)control(){
         case <-closing:draining=true;closing=nil
         case <-tick.C:
             pending:=g.pending()
-            cpu,known:=g.sample()
-            retire,grow:=feedback.observe(time.Now(),cpu,known)
+            retire,grow:=feedback.observe(g.sample())
             g.mu.Lock()
             if draining&&len(g.active)==0{g.mu.Unlock();return}
             available,busy:=0,0
