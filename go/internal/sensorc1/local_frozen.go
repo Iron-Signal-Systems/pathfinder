@@ -260,7 +260,7 @@ func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment
 // Validate only the pinned roster, deterministic identities, source path and
 // stored lengths. No JSONL decompression or record projection. This is a
 // metadata trust check, not a cryptographic revalidation of source contents.
-func validateLocalFrozenInventory(ctx context.Context,root string,roster LocalFrozenRoster,expectedManifest string)(FrozenSummary,error){
+func validateLocalFrozenRoster(ctx context.Context,root string,roster LocalFrozenRoster,expectedManifest string)(FrozenSummary,error){
     summary:=FrozenSummary{ByStream:map[sensoringest.Stream]int64{},
         StoredSHA256:map[string]string{}}
     if ctx==nil || !filepath.IsAbs(root) ||
@@ -314,6 +314,13 @@ func validateLocalFrozenInventory(ctx context.Context,root string,roster LocalFr
     if err!=nil || digest!=expectedManifest {
         return summary,errors.New("C1 local frozen: accepted file manifest mismatch")
     }
+    return summary,nil
+}
+
+func validateLocalFrozenInventory(ctx context.Context,root string,roster LocalFrozenRoster,expectedManifest string)(FrozenSummary,error){
+    summary,err:=validateLocalFrozenRoster(ctx,root,roster,expectedManifest);if err!=nil{return summary,err}
+    files:=map[string]LocalFrozenSegment{}
+    for _,s:=range roster.Segments{files[s.RelativePath]=s}
     // Metadata-only inventory: no decompression, hashing or projection here.
     seen:=map[string]bool{}
     err=filepath.WalkDir(root,func(path string,d os.DirEntry,e error)error{
