@@ -274,6 +274,9 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     }
     began=time.Now()
     if err=completeBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
+    // PostgreSQL delivers NOTIFY only if this transaction commits.
+    // Payload is a wake-up hint, not a custody or acceptance proof.
+    if len(fresh)>0{if _,err=tx.Exec(ctx,`SELECT pg_notify('pathfinder_c1_commit_ready','')`);err!=nil{return result,err}}
     result.CompletionTime=time.Since(began)
     began=time.Now()
     if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},fmt.Errorf("C1 bulk SQL: commit uncertain; reconcile every original: %w",err)}
