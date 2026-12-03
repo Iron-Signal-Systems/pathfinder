@@ -19,13 +19,33 @@ runtime=/usr/local/libexec/pathfinder-c1-local-"$(printf %.12s "$sha")"
 bin=$runtime/pathfinder-c1-local-dev
 roster=$runtime/accepted-roster.json
 archive=/mnt/udm-pro-20261120-0500EST
+source=/work/pathfinder/udm-pro-20261120-0500EST
+profile=${PATHFINDER_C1_TEST_PROFILE:-small}
+files=9; batches=281; records=685218; deadline=900
 manifest=f3e796d8230215a28072d28d5a4afd329ea2dbc0b997e3cea11efd899c758c8d
 clone=pathfinder_c1_clone
+case "$profile" in
+    small) ;;
+    5m)
+        archive=/mnt/udm-pro-20261203-5m
+        source=/work/pathfinder/udm-pro-20261203-5m
+        files=8; records=5008675; deadline=1800
+        [ "$bulk" = 250000 ] || fail "5m requires 250K bulk mode"
+        IFS=" " read -r batches manifest extra < "$root$runtime/development-pin"
+        [ -z "$extra" ] || fail "unexpected development pin fields"
+        case "$batches" in ""|*[!0-9]*) fail "invalid batch count";; esac
+        [ "$batches" -gt 0 ] && [ "$batches" -le 100000 ] || fail "batch count out of range"
+        case "$manifest" in ""|*[!0-9a-f]*) fail "invalid manifest";; esac
+        [ "${#manifest}" = 64 ] || fail "invalid manifest length"
+        ;;
+    *) fail "unsupported test profile";;
+esac
+expected_completion="$batches|$records"
 sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
 grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
 [ "$(sha256 -q "$root$bin")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
 [ "$(sha256 -q "$root$roster")" = "$roster_sha" ] || fail "roster pin mismatch"
-mount -p | awk -v dst="$root$archive" '$2==dst && $1=="/work/pathfinder/udm-pro-20261120-0500EST" && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
 if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then fail "existing C1 workers"; fi
 query(){ jexec -U postgres "$jail" /usr/bin/env PGOPTIONS=-cjit=off /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1" -c "$2"; }
 [ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname IN ('pathfinder_c1_accepted_20261124','pathfinder_c1_partial_20261203') AND NOT datallowconn;")" = 2 ] || fail "preserved databases not locked"
@@ -45,6 +65,7 @@ done
 run=$(mktemp -d /var/tmp/pathfinder-c1-local-concurrent.XXXXXXXX)
 echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
+echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
 echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4 verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
@@ -61,7 +82,7 @@ trap 'exit 143' HUP TERM
 set -- -frozen-root "$archive" -roster "$roster" -roster-sha256 "$roster_sha" \
     -expect-manifest-sha256 "$manifest" -sensor-id Gateway \
     -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
-    -expect-files 9 -expect-batches 281 -expect-records 685218 -postgres-socket /tmp
+    -expect-files "$files" -expect-batches "$batches" -expect-records "$records" -postgres-socket /tmp
 start=$(date +%s)
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
     "$bin" -mode verifier -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
@@ -77,8 +98,8 @@ while :; do
     counts=$(query "$clone" "$completion")
     now=$(date +%s)
     elapsed=$((now-start))
-    [ "$elapsed" -le 900 ] || fail "900s acceptance deadline; evidence retained in $run"
-    if [ "$counts" = '281|685218' ] && [ -z "$sql_done" ]; then sql_done=$now; fi
+    [ "$elapsed" -le "$deadline" ] || fail "${deadline}s acceptance deadline; evidence retained in $run"
+    if [ "$counts" = "$expected_completion" ] && [ -z "$sql_done" ]; then sql_done=$now; fi
     progress=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{s=$0} END{print s}' "$run/verifier.log")
     printf 'T+%ss SQL=%s %s\n' "$elapsed" "$counts" "$progress" | tee -a "$run/progress.log"
     if [ -n "$wp" ] && ! kill -0 "$wp" 2>/dev/null; then
@@ -97,11 +118,22 @@ if [ "$bulk" = 250000 ]; then
 fi
 tail -n 5 "$run/verifier.log"
 [ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
-grep -E '^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=9 batches=281 records=685218 new_records=685218 replayed_records=0 ' "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
-grep -E '^PATHFINDER_C1_LOCAL_B_VERIFIED files=9 batches=281 records=685218 .*writes=0 canonical_accepted=false$' "$run/verifier.log" >/dev/null || fail "independent B proof missing"
-[ "$(query "$clone" "$completion")" = '281|685218' ] || fail "final completion mismatch"
-[ "$(query "$clone" "$families")" = '569671|111842|2446|1259|6592|11860|48947' ] || fail "final family mismatch"
-[ "$(query "$clone" "SELECT (SELECT count(*) FROM pathfinder.sensor_segment),(SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_connection),(SELECT count(*) FROM pathfinder.sensor_connection_observation_evidence),(SELECT count(*) FROM pathfinder.sensor_connection_conntrack_evidence);")" = '9|281|0|0|0' ] || fail "final ledger mismatch"
+grep -E "^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=$files batches=$batches records=$records new_records=$records replayed_records=0 " "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
+grep -E "^PATHFINDER_C1_LOCAL_B_VERIFIED files=$files batches=$batches records=$records .*writes=0 canonical_accepted=false$" "$run/verifier.log" >/dev/null || fail "independent B proof missing"
+[ "$(query "$clone" "$completion")" = "$expected_completion" ] || fail "final completion mismatch"
+family_counts=$(query "$clone" "$families")
+echo "FINAL_FAMILY_COUNTS=$family_counts"
+case "$profile" in
+    small) [ "$family_counts" = '569671|111842|2446|1259|6592|11860|48947' ] || fail "final family mismatch";;
+    5m)
+        printf '%s\n' "$family_counts" | awk -F '|' 'NF==7 && $1==4937740 && $2==70935 && $3==0 && $4==0 && $7==0 {ok=1} END{exit !ok}' || fail "final family mismatch"
+        # B independently checks each exact parent and child row; reconcile
+        # the overall row count too, without inventing DNS child totals.
+        expected_rows=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^evidence_rows=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
+        printf '%s\n' "$family_counts" | awk -F '|' -v want="$expected_rows" 'NF==7 {for(i=1;i<=NF;i++)s+=$i} END{exit !(want~/^[1-9][0-9]*$/ && s==want)}' || fail "projected evidence count mismatch"
+        ;;
+esac
+[ "$(query "$clone" "SELECT (SELECT count(*) FROM pathfinder.sensor_segment),(SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_connection),(SELECT count(*) FROM pathfinder.sensor_connection_observation_evidence),(SELECT count(*) FROM pathfinder.sensor_connection_conntrack_evidence);")" = "$files|$batches|0|0|0" ] || fail "final ledger mismatch"
 lag=$((b_done-sql_done))
 echo "SQL_COMPLETION_OBSERVED_SECONDS=$((sql_done-start))"
 echo "WRITER_EXIT_OBSERVED_SECONDS=$((writer_done-start))"
@@ -110,4 +142,4 @@ echo "OBSERVED_B_LAG_SECONDS=$lag (1s polling plus SQL query overhead)"
 [ "$lag" -le 60 ] && echo "VERIFIER_LAG_TARGET_PASS" || echo "VERIFIER_LAG_TARGET_MISSED"
 rate=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^new_records_per_second=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
 awk -v r="$rate" 'BEGIN {if(r+0>=100000) print "WRITER_STRETCH_TARGET_PASS"; else if(r+0>=50000) print "WRITER_INITIAL_TARGET_PASS"; else print "WRITER_INITIAL_TARGET_MISSED"}'
-echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=685218 batches=281 canonical_accepted=false log_dir=$run"
+echo "PATHFINDER_C1_LOCAL_CONCURRENT_INTEGRITY_PASS records=$records batches=$batches canonical_accepted=false log_dir=$run"
