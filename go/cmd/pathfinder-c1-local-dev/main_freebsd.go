@@ -20,6 +20,7 @@ import (
     "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorc1"
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
 )
 
 func main(){
@@ -31,8 +32,9 @@ func main(){
 
 func run()error{
     f:=flag.NewFlagSet("pathfinder-c1-local-dev",flag.ContinueOnError)
-    mode:=f.String("mode","","writer or verifier")
-    root:=f.String("frozen-root","","read-only nullfs frozen archive")
+    mode:=f.String("mode","","receiver-replay, writer or verifier")
+    root:=f.String("frozen-root","","read-only nullfs frozen archive (receiver-replay or legacy only)")
+    readyDir:=f.String("ready-dir","","receiver-owned READY directory; read-only nullfs for writer/B")
     rosterPath:=f.String("roster","","root-owned accepted original batch roster")
     rosterSHA:=f.String("roster-sha256","","independent roster SHA-256")
     manifest:=f.String("expect-manifest-sha256","","accepted original file manifest SHA-256")
@@ -54,11 +56,17 @@ func run()error{
     maxWait:=f.Duration("max-wait-per-batch",15*time.Minute,"B per-batch wait limit")
     if err:=f.Parse(os.Args[1:]);err!=nil{return err}
     if (*bProof!="exact"&&*bProof!="relational")||(*mode=="writer"&&*bProof!="exact"){return errors.New("invalid verifier proof mode")}
-    if f.NArg()!=0||(*mode!="writer"&&*mode!="verifier")||
+    if f.NArg()!=0||(*mode!="writer"&&*mode!="verifier"&&*mode!="receiver-replay")||
         *sensor==""||*uuid==""||*manifest==""||*files<1||*batches<1||*records<1||
-        !filepath.IsAbs(*root)||!filepath.IsAbs(*rosterPath)||*role==""||*socket==""{
+        !filepath.IsAbs(*rosterPath)||(*mode!="receiver-replay"&&(*role==""||*socket=="")){
         return errors.New("explicit mode, source identities/counts, immutable roster and local SQL role required")
     }
+    if *readyDir!=""&&!filepath.IsAbs(*readyDir){return errors.New("absolute READY path required")}
+    if *mode=="receiver-replay"{
+        if !filepath.IsAbs(*root)||*readyDir==""||*role!=""||*socket!=""||*bulkRecords!=0{return errors.New("receiver replay requires archive and READY paths, no SQL settings")}
+    }else if *readyDir!=""{
+        if *root!=""||(*mode=="verifier"&&*bProof!="relational"){return errors.New("READY mode forbids archive access and requires relational B")}
+    }else if !filepath.IsAbs(*root){return errors.New("legacy archive path required")}
     ceiling,floor:=32,1
     if *mode=="verifier"{ceiling,floor=8,2}
     if *readers==0{*readers=ceiling};if *preparers==0{*preparers=ceiling};if *workers==0{*workers=ceiling};if *minWorkers==0{*minWorkers=floor}
@@ -68,11 +76,17 @@ func run()error{
     if *bulkRecords<0||*bulkRecords>250000||(*mode=="verifier"&&*bulkRecords!=0){return errors.New("invalid writer-only bulk group target")}
     if os.Geteuid()==0{return errors.New("refuse root execution")}
     u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
-    if u.Username!=*role{return errors.New("OS and SQL role must match")}
+    if *mode!="receiver-replay"&&u.Username!=*role{return errors.New("OS and SQL role must match")}
     wantRole:="pf-c1-sor"
     if *mode=="verifier"{wantRole="pf-c1-verifier"}
-    if *role!=wantRole{return errors.New("incorrect development role for selected mode")}
-    if err:=requireRO(*root);err!=nil{return err}
+    if *mode=="receiver-replay"{
+        if u.Username!="pf-c1-receiver"||os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")!=""{return errors.New("receiver replay requires dedicated non-SQL receiver identity")}
+        if err:=requireRO(*root);err!=nil{return err}
+    }else{
+        if *role!=wantRole{return errors.New("incorrect development role for selected mode")}
+        source:=*root;if *readyDir!=""{source=*readyDir}
+        if err:=requireRO(source);err!=nil{return err}
+    }
     info,err:=os.Lstat(*rosterPath);if err!=nil{return err}
     st,ok:=info.Sys().(*syscall.Stat_t)
     if !ok||st.Uid!=0||!info.Mode().IsRegular()||info.Mode().Perm()&0222!=0{
@@ -85,6 +99,18 @@ func run()error{
     }
     ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGTERM,syscall.SIGINT)
     defer stop()
+    if *mode=="receiver-replay"{
+        store,err:=sensoringest.OpenReadyCustody(*readyDir);if err!=nil{return err}
+        began:=time.Now()
+        var n,b int64
+        summary,err:=sensorc1.ReplayFrozenToReceiver(ctx,*root,r,*manifest,store,*readers,func(receipt sensoringest.CustodyReceipt){
+            n+=int64(receipt.RecordCount);b++
+            fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PROGRESS batches=%d records=%d elapsed_seconds=%.6f\n",b,n,time.Since(began).Seconds())
+        })
+        if err!=nil{return err}
+        fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PASS files=%d batches=%d records=%d elapsed_seconds=%.6f readers=%d SQL_writes=0 canonical_accepted=false\n",summary.Files,summary.Batches,summary.Records,time.Since(began).Seconds(),summary.LocalReaderWorkers)
+        return nil
+    }
     if *mode=="writer"{
         approval:=os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")
         if approval!=sensorc1.CloneWriteAuthorization{return errors.New("explicit isolated clone approval missing")}
@@ -92,8 +118,15 @@ func run()error{
             r.Files,r.Batches,r.Records,*readers,*preparers,*minWorkers,*workers,*rosterSHA)
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=%d\n",*bulkRecords)
         resourceStart:=localProcessUsage()
-        summary,m,err:=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,
-            sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots,PreparationWorkers:*preparers,BulkGroupRecords:*bulkRecords})
+        opts:=sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots,PreparationWorkers:*preparers,BulkGroupRecords:*bulkRecords}
+        var summary sensorc1.FrozenSummary
+        var m sensorc1.LocalPoolMetrics
+        if *readyDir!=""{
+            fmt.Println("PATHFINDER_C1_LOCAL_WRITER_SOURCE mode=receiver_ready decompression=0")
+            summary,m,err=sensorc1.RunLocalReceiverWriter(ctx,*readyDir,r,*manifest,*socket,*role,approval,*maxWait,opts)
+        }else{
+            summary,m,err=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,opts)
+        }
         var committed,replayed,committedBatches,replayedBatches,evidence,copyCalls int64
         for _,name:=range []string{"observations","conntrack","identity","health"}{
             x:=m.Families[name]
@@ -143,7 +176,7 @@ func run()error{
     var result sensorc1.LocalBResult
     if *bProof=="relational"{
         fmt.Println("PATHFINDER_C1_LOCAL_B_PROOF mode=relational source=operator_pinned_roster decompression=0 projection=0 exact_field_audit=false")
-        opts:=sensorc1.LocalReadyBOptions{MinSQLWorkers:*minWorkers,MaxSQLWorkers:*workers,MaxWait:*maxWait}
+        opts:=sensorc1.LocalReadyBOptions{MinSQLWorkers:*minWorkers,MaxSQLWorkers:*workers,MaxWait:*maxWait,ReceiverReadyDir:*readyDir}
         if os.Getenv("PATHFINDER_C1_B_EXPLAIN")=="1"{
             opts.Explain=func(table string,n int,plan string){
                 var compact bytes.Buffer
