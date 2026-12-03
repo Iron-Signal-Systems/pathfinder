@@ -12,10 +12,10 @@ import (
 
 const (
     localBulkTargetRecords = 250000
-    localBulkMaxSourceBytes = 64 << 20
-    localBulkMaxProjectedBytes = 128 << 20
+    localBulkMaxSourceBytes = 1 << 30
+    localBulkMaxProjectedBytes = 1 << 30
     localBulkMaxOriginals = 1000
-    localBulkMaxAge = time.Second
+    localBulkMaxAge = 5 * time.Second
     localBulkCopyMaxRows = 32768
 )
 
