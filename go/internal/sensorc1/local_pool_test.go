@@ -101,3 +101,38 @@ func TestLocalPoolReplayNotCountedAsNewThroughput(t *testing.T){
         t.Fatalf("replay inflated new throughput: %+v",f)
     }
 }
+
+func TestLocalPoolReportsBlockedAdmissionAndReleasesDemand(t *testing.T){
+    for _,cancelAdmission:=range []bool{false,true}{
+        t.Run(fmt.Sprint(cancelAdmission),func(t *testing.T){
+            ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+            defer cancel()
+            p:=&localPool{ctx:ctx,cancel:cancel,metrics:LocalPoolMetrics{Families:map[string]LocalFamilyMetrics{}}}
+            i:=localFamilyIndex("health")
+            p.queues[i]=make(chan sensorsor.BatchSQL,1)
+            a:=localPoolPlan(t,sensoringest.Health,1)
+            b:=localPoolPlan(t,sensoringest.Health,2)
+            if err:=p.admit(a);err!=nil{t.Fatal(err)}
+            done:=make(chan error,1)
+            go func(){done<-p.admit(b)}()
+            deadline:=time.Now().Add(time.Second)
+            for p.blocked.Load()!=1&&time.Now().Before(deadline){time.Sleep(time.Millisecond)}
+            if p.blocked.Load()!=1||p.peakBlocked.Load()!=1{
+                cancel();<-done;t.Fatal("full queue did not publish blocked demand")
+            }
+            if cancelAdmission{
+                cancel()
+                if err:=<-done;!errors.Is(err,context.Canceled){t.Fatalf("expected cancellation: %v",err)}
+                if p.metrics.Families["health"].AdmittedBatches!=1{t.Fatal("cancelled admission counted")}
+            }else{
+                <-p.queues[i]
+                if err:=<-done;err!=nil{t.Fatal(err)}
+                m:=p.metrics.Families["health"]
+                if m.AdmittedBatches!=2||m.BlockedAdmissions!=1||m.BlockedAdmissionTime<=0||len(p.queues[i])!=1{
+                    t.Fatalf("incorrect blocked admission metrics: %+v",m)
+                }
+            }
+            if p.blocked.Load()!=0{t.Fatal("blocked demand leaked")}
+        })
+    }
+}
