@@ -10,7 +10,7 @@ esac
 [ -d "$stage" ] || { echo "PATHFINDER_C1_STAGE_FAIL package directory missing" >&2; exit 1; }
 [ ! -L "$stage" ] || { echo "PATHFINDER_C1_STAGE_FAIL package directory symlink" >&2; exit 1; }
 
-for path in bin/pathfinder-c1-ingest-dev bin/pathfinder-c1-sor-dev \
+for path in bin/pathfinder-c1-local-dev bin/pathfinder-c1-ingest-dev bin/pathfinder-c1-sor-dev \
     bin/pathfinder-c1-verifier-dev bin/pathfinder-c1-ram-probe-dev \
     bin/pathfinder-c1-frozen-check \
     tools/pathfinder_c1_c220_preflight.sh \
@@ -23,18 +23,18 @@ for path in bin/pathfinder-c1-ingest-dev bin/pathfinder-c1-sor-dev \
     [ -f "$stage/$path" ] && [ ! -L "$stage/$path" ] ||
         { echo "PATHFINDER_C1_STAGE_FAIL missing or symlink $path" >&2; exit 1; }
 done
-[ -x "$stage/bin/pathfinder-c1-ingest-dev" ] ||
+[ -x "$stage/bin/pathfinder-c1-local-dev" ] && [ -x "$stage/bin/pathfinder-c1-ingest-dev" ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL binary permissions" >&2; exit 1; }
-[ "$(wc -l < "$stage/SHA256SUMS" | tr -d ' ')" -eq 11 ] ||
+[ "$(wc -l < "$stage/SHA256SUMS" | tr -d ' ')" -eq 12 ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL checksum manifest item count" >&2; exit 1; }
 
-# Exactly eleven named files. No dynamic paths, traversal, or shell evaluation.
+# Exactly twelve named files. No dynamic paths, traversal, or shell evaluation.
 count=0
 while IFS= read -r line || [ -n "$line" ]; do
     expected=$(printf '%s\n' "$line" | awk '{print $1}')
     relative=$(printf '%s\n' "$line" | awk '{print $2}')
     case "$relative" in
-        bin/pathfinder-c1-ingest-dev|bin/pathfinder-c1-sor-dev|\
+        bin/pathfinder-c1-local-dev|bin/pathfinder-c1-ingest-dev|bin/pathfinder-c1-sor-dev|\
 bin/pathfinder-c1-verifier-dev|bin/pathfinder-c1-ram-probe-dev|\
 bin/pathfinder-c1-frozen-check|\
 tools/pathfinder_c1_c220_preflight.sh|tools/pathfinder_c1_c220_discover.sh|\
@@ -61,11 +61,11 @@ docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md) ;;
         { echo "PATHFINDER_C1_STAGE_FAIL checksum mismatch: $relative" >&2; exit 1; }
     count=$((count+1))
 done < "$stage/SHA256SUMS"
-[ "$count" -eq 11 ] ||
+[ "$count" -eq 12 ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL incomplete checksums" >&2; exit 1; }
 # Ensure each required file is included once (no duplicate manifest entries).
 expected_names=$(printf '%s\n' \
-    bin/pathfinder-c1-ingest-dev bin/pathfinder-c1-sor-dev \
+    bin/pathfinder-c1-local-dev bin/pathfinder-c1-ingest-dev bin/pathfinder-c1-sor-dev \
     bin/pathfinder-c1-verifier-dev bin/pathfinder-c1-ram-probe-dev \
     bin/pathfinder-c1-frozen-check \
     tools/pathfinder_c1_c220_preflight.sh \
@@ -80,4 +80,4 @@ actual_names=$(awk '{print $2}' "$stage/SHA256SUMS" | LC_ALL=C sort)
 
 grep -q '^target=freebsd/amd64$' "$stage/BUILD-INFO" ||
     { echo "PATHFINDER_C1_STAGE_FAIL build target mismatch" >&2; exit 1; }
-printf 'PATHFINDER_C1_STAGE_VERIFY_PASS target=freebsd/amd64 files=11 services_started=0 SQL_writes=0\n'
+printf 'PATHFINDER_C1_STAGE_VERIFY_PASS target=freebsd/amd64 files=12 services_started=0 SQL_writes=0\n'
