@@ -38,7 +38,7 @@ func(w *LocalPGWriter)validateBulkOriginal(b sensorsor.BatchSQL)error{
     return nil
 }
 
-func registerBulkOriginal(ctx context.Context,tx pgx.Tx,b sensorsor.BatchSQL)(err error){
+func registerBulkSegment(ctx context.Context,tx pgx.Tx,b sensorsor.BatchSQL)(err error){
     // Concurrent original batches may register the same immutable segment.
     // PostgreSQL has BOTH a primary UUID and a natural source/hash key.
     // Targetless DO NOTHING handles either unique-index race; the following
@@ -57,13 +57,48 @@ func registerBulkOriginal(ctx context.Context,tx pgx.Tx,b sensorsor.BatchSQL)(er
        AND record_count=$7 AND custody_reference=$8)`,
        b.SegmentUUID,b.SensorUUID,b.Stream,b.SegmentFilename,b.SegmentSHA,b.SegmentBytes,b.SegmentRecords,b.SegmentReference).Scan(&segmentOK);err!=nil{return err}
     if !segmentOK{return errors.New("C1 local SQL: source segment conflict")}
-    if _,err=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch
-       (batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,
+    return nil
+}
+
+// Insert the exact original-batch metadata as one parameterized set, not
+// one request per batch. The input is already validated and lock-fenced.
+func registerBulkBatches(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)error{
+    if len(plans)==0{return nil}
+    ids,wire,schemas,hashes,refs:=make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans))
+    sizes,counts:=make([]int64,0,len(plans)),make([]int64,0,len(plans))
+    preserved,first,last:=make([]time.Time,0,len(plans)),make([]time.Time,0,len(plans)),make([]time.Time,0,len(plans))
+    for _,b:=range plans{
+        ids=append(ids,b.BatchUUID);wire=append(wire,b.WireBatchID);schemas=append(schemas,b.SchemaVersion)
+        hashes=append(hashes,b.SHA);refs=append(refs,b.Reference)
+        sizes=append(sizes,int64(b.Bytes));counts=append(counts,int64(b.Evidence.Count))
+        preserved=append(preserved,localPGTime(b.PreservedAt));first=append(first,localPGTime(b.Evidence.First));last=append(last,localPGTime(b.Evidence.Last))
+    }
+    tag,err:=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch
+        (batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,
         record_count,preserved_at,custody_reference,segment_id,first_observed_at,last_observed_at)
-       VALUES ($1::text::uuid,$2::text::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::uuid,$12,$13)`,
-       b.BatchUUID,b.SensorUUID,b.Stream,b.WireBatchID,b.SchemaVersion,b.SHA,
-       int64(b.Bytes),int64(b.Evidence.Count),localPGTime(b.PreservedAt),b.Reference,b.SegmentUUID,
-       localPGTime(b.Evidence.First),localPGTime(b.Evidence.Last));err!=nil{return err}
+        SELECT x.batch_id::uuid,$1::text::uuid,$2,x.wire_id,x.schema_version,x.payload_hash,x.payload_size,
+        x.record_count,x.preserved_at,x.custody_ref,$3::text::uuid,x.first_seen,x.last_seen
+        FROM unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::bigint[],$9::bigint[],
+          $10::timestamptz[],$11::text[],$12::timestamptz[],$13::timestamptz[])
+        AS x(batch_id,wire_id,schema_version,payload_hash,payload_size,record_count,preserved_at,custody_ref,first_seen,last_seen)`,
+        plans[0].SensorUUID,plans[0].Stream,plans[0].SegmentUUID,
+        ids,wire,schemas,hashes,sizes,counts,preserved,refs,first,last)
+    if err!=nil{return err}
+    if tag.RowsAffected()!=int64(len(plans)){return errors.New("C1 bulk SQL: incomplete metadata insert")}
+    return nil
+}
+
+func completeBulkBatches(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)error{
+    if len(plans)==0{return nil}
+    ids:=make([]string,0,len(plans))
+    counts:=make([]int64,0,len(plans))
+    for _,b:=range plans{ids=append(ids,b.BatchUUID);counts=append(counts,int64(b.Evidence.Count))}
+    tag,err:=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch_index_completion
+        (batch_id,indexed_record_count,indexer_version)
+        SELECT batch_id::uuid,record_count,'sensorsor-copy-v1'
+        FROM unnest($1::text[],$2::bigint[]) AS x(batch_id,record_count)`,ids,counts)
+    if err!=nil{return err}
+    if tag.RowsAffected()!=int64(len(plans)){return errors.New("C1 bulk SQL: incomplete completion insert")}
     return nil
 }
 
@@ -111,7 +146,10 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
         }
     }
     result.InspectTime=time.Since(began)
-    for _,b:=range fresh{if err=registerBulkOriginal(ctx,tx,b);err!=nil{return result,err}}
+    if len(fresh)>0{
+        if err=registerBulkSegment(ctx,tx,fresh[0]);err!=nil{return result,err}
+        if err=registerBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
+    }
     cache:=make(localValueCache)
     for _,name:=range localCopyOrder{
         oids:=w.types[name]
@@ -145,11 +183,7 @@ func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)
         })
         if err!=nil{return result,err}
     }
-    for _,b:=range fresh{
-        if _,err=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch_index_completion
-            (batch_id,indexed_record_count,indexer_version) VALUES ($1::text::uuid,$2,$3)`,
-            b.BatchUUID,int64(b.Evidence.Count),"sensorsor-copy-v1");err!=nil{return result,err}
-    }
+    if err=completeBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
     began=time.Now()
     if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},fmt.Errorf("C1 bulk SQL: commit uncertain; reconcile every original: %w",err)}
     result.CommitTime=time.Since(began)
