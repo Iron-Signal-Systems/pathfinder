@@ -114,7 +114,13 @@ func(p *localBulkDispatcher)dispatch()error{
     var budget localBulkBudget
     nextFamily:=0
     executing:=0
-    targetRecords:=10000 // startup estimate, not a transaction ceiling
+    targetRecords:=[4]int{10000,10000,10000,10000} // startup estimates, not ceilings
+    for i:=range targetRecords{targetRecords[i]=min(targetRecords[i],p.limits.Records)}
+    // First registration is transactional. Until its first successful
+    // commit, do not occupy several SQL connections waiting on the same
+    // segment's unique-index conflict. Other segments remain eligible.
+    registering:=map[string]bool{}
+    registered:=map[string]bool{}
     const targetServiceTime=time.Second
     const idleReleaseAge=250*time.Millisecond
     input:=p.input
@@ -143,7 +149,7 @@ func(p *localBulkDispatcher)dispatch()error{
         active:=max(1,int(p.activeWorkers.Load()))
         readyCount:=int(p.runnable.Load())
         for key,g:=range open{
-            if g.records>=targetRecords && readyCount<active {
+            if g.records>=targetRecords[localFamilyIndex(g.plans[0].Stream)] {
                 flush(key,g);readyCount++
             }
         }
@@ -191,10 +197,15 @@ func(p *localBulkDispatcher)dispatch()error{
         }
         var out chan *localBulkGroup
         var unit *localBulkGroup
-        family:=-1
+        family,position:=-1,-1
         for n:=0;n<len(queues);n++{
             i:=(nextFamily+n)%len(queues)
-            if len(queues[i])>0{out=p.ready;unit=queues[i][0];family=i;break}
+            for j,g:=range queues[i]{
+                key:=g.plans[0].SegmentUUID
+                if !registered[key]&&registering[key]{continue}
+                out=p.ready;unit=g;family=i;position=j;break
+            }
+            if unit!=nil{break}
         }
         if input==nil&&pending==nil&&len(open)==0&&unit==nil&&budget.records==0{
             if budget.source!=0||budget.projected!=0{return errors.New("C1 bulk: outstanding credit mismatch")}
@@ -208,19 +219,25 @@ func(p *localBulkDispatcher)dispatch()error{
         case m,ok:=<-receive:
             if !ok{input=nil}else{pending=&m}
         case out<-unit:
-            queues[family][0]=nil;queues[family]=queues[family][1:]
+            key:=unit.plans[0].SegmentUUID
+            if !registered[key]{registering[key]=true}
+            q:=queues[family]
+            copy(q[position:],q[position+1:]);q[len(q)-1]=nil;queues[family]=q[:len(q)-1]
             nextFamily=(family+1)%len(queues)
             p.runnable.Add(-1);executing++
         case done:=<-p.completed:
             executing--
+            key:=done.plans[0].SegmentUUID
+            delete(registering,key);registered[key]=true
             if executing<0{return errors.New("C1 bulk: negative executing count")}
             if done.serviceTime>0 {
                 // EWMA of records sustainable in one second of actual
                 // worker service. Clamp to original and configured limits.
                 estimate:=float64(done.records)*float64(targetServiceTime)/float64(done.serviceTime)
                 estimate=max(float64(min(FrozenChunkRecords,p.limits.Records)),min(float64(p.limits.Records),estimate))
-                targetRecords=int(0.75*float64(targetRecords)+0.25*estimate)
-                targetRecords=max(min(FrozenChunkRecords,p.limits.Records),min(p.limits.Records,targetRecords))
+                familyIndex:=localFamilyIndex(done.plans[0].Stream)
+                next:=int(0.75*float64(targetRecords[familyIndex])+0.25*estimate)
+                targetRecords[familyIndex]=max(min(FrozenChunkRecords,p.limits.Records),min(p.limits.Records,next))
             }
             budget.release(done)
             if budget.records<0||budget.source<0||budget.projected<0{return errors.New("C1 bulk: negative credit ledger")}
