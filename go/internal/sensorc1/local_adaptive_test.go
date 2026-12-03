@@ -23,7 +23,7 @@ func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
             busy.Add(1)
             defer busy.Add(-1)
             select{case <-ctx.Done():case <-retire:}
-        },func()(float64,bool){return float64(cpu.Load()),known.Load()})
+        },func()localCPUSample{return localCPUSample{busy:float64(cpu.Load()),known:known.Load(),sequence:uint64(time.Now().Unix())}})
     await:=func(want int64){
         t.Helper()
         deadline:=time.Now().Add(5*time.Second)
@@ -68,7 +68,7 @@ func TestLocalAdaptiveDoesNotGrowWhenIdleCapacityCanServeQueue(t *testing.T){
                 case <-ticker.C:setBusy(working.Load())
                 }
             }
-        },func()(float64,bool){return 20,true})
+        },func()localCPUSample{return localCPUSample{busy:20,known:true,sequence:uint64(time.Now().Unix())}})
     time.Sleep(500*time.Millisecond)
     if active.Load()!=1{t.Fatalf("idle capacity did not prevent growth: %d",active.Load())}
     working.Store(true)
@@ -82,10 +82,9 @@ func TestLocalAdaptiveDoesNotGrowWhenIdleCapacityCanServeQueue(t *testing.T){
 
 func TestLocalAdaptiveCPUFeedbackSuppressesCachedSampleChurn(t *testing.T){
     var feedback localAdaptiveCPUFeedback
-    start:=time.Unix(100,0)
     check:=func(at time.Duration,cpu float64,known,wantRetire,wantGrow bool){
         t.Helper()
-        retire,grow:=feedback.observe(start.Add(at),cpu,known)
+        retire,grow:=feedback.observe(localCPUSample{busy:cpu,known:known,sequence:uint64(at/time.Second)})
         if retire!=wantRetire||grow!=wantGrow{
             t.Fatalf("at %s cpu=%v known=%v retire/grow=%v/%v want=%v/%v",at,cpu,known,retire,grow,wantRetire,wantGrow)
         }
@@ -102,4 +101,24 @@ func TestLocalAdaptiveCPUFeedbackSuppressesCachedSampleChurn(t *testing.T){
     check(5100*time.Millisecond,0,false,false,false)
     check(6*time.Second,40,true,false,false)
     check(7*time.Second,40,true,false,true)
+}
+
+func TestLocalAdaptiveFeedbackDelayedSampleCannotRetireTwice(t *testing.T){
+    var f localAdaptiveCPUFeedback
+    high:=localCPUSample{busy:95,known:true,sequence:42}
+    if retire,grow:=f.observe(high);retire||grow{t.Fatal("first high observation acted")}
+    for i:=0;i<100;i++{
+        if retire,grow:=f.observe(high);retire||grow{t.Fatal("repeated high observation acted")}
+    }
+    high.sequence++
+    if retire,grow:=f.observe(high);!retire||grow{t.Fatal("second distinct high observation did not retire")}
+    for i:=0;i<100;i++{
+        if retire,grow:=f.observe(high);retire||grow{t.Fatal("same observation retired more than once")}
+    }
+    low:=localCPUSample{busy:35,known:true,sequence:44}
+    for i:=0;i<100;i++{
+        if retire,grow:=f.observe(low);retire||grow{t.Fatal("single recovery observation permitted growth")}
+    }
+    low.sequence++
+    if retire,grow:=f.observe(low);retire||!grow{t.Fatal("sustained recovery did not allow growth")}
 }
