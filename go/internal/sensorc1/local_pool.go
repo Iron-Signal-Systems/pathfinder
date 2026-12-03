@@ -38,6 +38,9 @@ type LocalFamilyMetrics struct {
     BlockedAdmissions int64
     BlockedAdmissionTime time.Duration
     InspectTime,CopyTime,CommitTime time.Duration
+    MetadataTime,CompletionTime,TransactionTime time.Duration
+    CopyBytes int64
+    CopyTables map[string]localBulkTableMetrics
 }
 type LocalPoolMetrics struct {
     WorkersOpened,PeakWorkers,WorkersRetired int
