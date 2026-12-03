@@ -73,7 +73,7 @@ echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
 echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
 if [ "$b_proof" = relational ]; then
-    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1 exact_field_audit=false"
+    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=2..8 verifier_coordinator=1 exact_field_audit=false"
 else
     echo "verifier_proof=exact verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
 fi
@@ -104,7 +104,7 @@ stats_snapshot before > "$run/pg-before.json"
 # no index is dropped merely because this finite test does not query it.
 query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
 start=$(date +%s)
-jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
+jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED PATHFINDER_C1_B_EXPLAIN=1 \
     "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
     -poll 100ms -max-wait-per-batch 15m "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
@@ -146,6 +146,11 @@ if [ "$bulk" = 250000 ]; then
     grep -E "^PATHFINDER_C1_LOCAL_BULK_CREDITS peak_records=[1-9][0-9]* " "$run/writer.log" >/dev/null || fail "bulk credit proof missing"
 fi
 tail -n 5 "$run/verifier.log"
+if [ "$b_proof" = relational ]; then
+    awk '/^PATHFINDER_C1_LOCAL_B_PLAN /{print}' "$run/verifier.log" > "$run/b-coverage-plans.jsonl"
+    echo "B_COVERAGE_PLANS=$run/b-coverage-plans.jsonl (EXPLAIN without ANALYZE)"
+    [ -s "$run/b-coverage-plans.jsonl" ] || fail "missing relational B plan evidence"
+fi
 [ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
 grep -E "^PATHFINDER_C1_LOCAL_WRITER_COMMITTED files=$files batches=$batches records=$records new_records=$records replayed_records=0 " "$run/writer.log" >/dev/null || fail "writer fresh replay proof missing"
 case "$b_proof" in
