@@ -36,7 +36,7 @@ func(f *localBFake)Close(context.Context)error{f.closes.Add(1);return nil}
 
 func TestLocalBStreamingReconcilesAndFailsClosed(t *testing.T){
     root,r:=localRosterFixture(t,sensoringest.Observations,true)
-    options:=LocalBOptions{ReaderWorkers:2,SQLWorkers:3,Poll:time.Millisecond,MaxWait:time.Second}
+    options:=LocalBOptions{ReaderWorkers:2,MinSQLWorkers:3,SQLWorkers:3,Poll:time.Millisecond,MaxWait:time.Second}
     var checks,closes atomic.Int64
     result,err:=runLocalFrozenB(context.Background(),root,r,r.ManifestSHA256,options,nil,
         func(context.Context)(localBWorker,error){return &localBFake{checks:&checks,closes:&closes},nil})
