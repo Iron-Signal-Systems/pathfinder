@@ -16,6 +16,7 @@ for path in bin/pathfinder-c1-local-dev bin/pathfinder-c1-ingest-dev bin/pathfin
     tools/pathfinder_c1_c220_preflight.sh \
     tools/pathfinder_c1_c220_discover.sh \
     tools/pathfinder_c1_verify_stage.sh \
+    tools/pathfinder_c1_export_accepted_roster.sql \
     docs/PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md \
     docs/PATHFINDER-C1-C220-MOUNT-AND-RAM-ACCEPTANCE.md \
     docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md \
@@ -25,10 +26,10 @@ for path in bin/pathfinder-c1-local-dev bin/pathfinder-c1-ingest-dev bin/pathfin
 done
 [ -x "$stage/bin/pathfinder-c1-local-dev" ] && [ -x "$stage/bin/pathfinder-c1-ingest-dev" ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL binary permissions" >&2; exit 1; }
-[ "$(wc -l < "$stage/SHA256SUMS" | tr -d ' ')" -eq 12 ] ||
+[ "$(wc -l < "$stage/SHA256SUMS" | tr -d ' ')" -eq 13 ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL checksum manifest item count" >&2; exit 1; }
 
-# Exactly twelve named files. No dynamic paths, traversal, or shell evaluation.
+# Exactly thirteen named files. No dynamic paths, traversal, or shell evaluation.
 count=0
 while IFS= read -r line || [ -n "$line" ]; do
     expected=$(printf '%s\n' "$line" | awk '{print $1}')
@@ -38,7 +39,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 bin/pathfinder-c1-verifier-dev|bin/pathfinder-c1-ram-probe-dev|\
 bin/pathfinder-c1-frozen-check|\
 tools/pathfinder_c1_c220_preflight.sh|tools/pathfinder_c1_c220_discover.sh|\
-tools/pathfinder_c1_verify_stage.sh|\
+tools/pathfinder_c1_verify_stage.sh|tools/pathfinder_c1_export_accepted_roster.sql|\
 docs/PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md|\
 docs/PATHFINDER-C1-C220-MOUNT-AND-RAM-ACCEPTANCE.md|\
 docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md) ;;
@@ -61,7 +62,7 @@ docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md) ;;
         { echo "PATHFINDER_C1_STAGE_FAIL checksum mismatch: $relative" >&2; exit 1; }
     count=$((count+1))
 done < "$stage/SHA256SUMS"
-[ "$count" -eq 12 ] ||
+[ "$count" -eq 13 ] ||
     { echo "PATHFINDER_C1_STAGE_FAIL incomplete checksums" >&2; exit 1; }
 # Ensure each required file is included once (no duplicate manifest entries).
 expected_names=$(printf '%s\n' \
@@ -71,6 +72,7 @@ expected_names=$(printf '%s\n' \
     tools/pathfinder_c1_c220_preflight.sh \
     tools/pathfinder_c1_c220_discover.sh \
     tools/pathfinder_c1_verify_stage.sh \
+    tools/pathfinder_c1_export_accepted_roster.sql \
     docs/PATHFINDER-C1-TCP-FREE-TMPFS-DESIGN-20261122.md \
     docs/PATHFINDER-C1-C220-MOUNT-AND-RAM-ACCEPTANCE.md \
     docs/PATHFINDER-C1-C220-STAGING-HANDOFF.md | LC_ALL=C sort)
@@ -80,4 +82,4 @@ actual_names=$(awk '{print $2}' "$stage/SHA256SUMS" | LC_ALL=C sort)
 
 grep -q '^target=freebsd/amd64$' "$stage/BUILD-INFO" ||
     { echo "PATHFINDER_C1_STAGE_FAIL build target mismatch" >&2; exit 1; }
-printf 'PATHFINDER_C1_STAGE_VERIFY_PASS target=freebsd/amd64 files=12 services_started=0 SQL_writes=0\n'
+printf 'PATHFINDER_C1_STAGE_VERIFY_PASS target=freebsd/amd64 files=13 services_started=0 SQL_writes=0\n'
