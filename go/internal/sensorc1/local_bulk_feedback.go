@@ -2,10 +2,9 @@ package sensorc1
 
 import "time"
 
-// Only the SQL controller owns this state. Compare sustained saturated
-// windows, never startup, idle intervals, or a window without enough
-// completed transactions. A large transaction is not a stalled worker.
-// A growth probe is at most one extra worker per observation interval.
+// The existing CPU/queue controller handles startup. Only constrain growth
+// after a stable saturated window supplies a usable completion baseline.
+// Never infer degradation merely from absence of completions.
 type localBulkSQLFeedback struct{
     at time.Time
     workers int
@@ -22,24 +21,17 @@ func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,reco
         return false,false
     }
     if f.at.IsZero()||workers!=f.workers{
-        f.at=now;f.workers=workers;f.records=records;f.units=units
-        return f.baselineRate==0&&!now.Before(f.cooldown),false
+        f.at=now;f.workers=workers;f.records=records;f.units=units;f.degraded=0
     }
-    duration:=now.Sub(f.at)
     if now.Before(f.cooldown){return false,false}
-    if duration<localBulkSQLProbeInterval{return f.baselineRate==0,false}
-    completed:=units-f.units
-    // During initial ramp-up permit a gradual probe even before the first
-    // large unit completes. Once there is a baseline, require evidence
-    // of completed work before drawing conclusions about throughput.
-    if completed<2{
-        if f.baselineRate==0{
-            f.at=now;f.records=records;f.units=units
-            return true,false
-        }
-        // A saturated queue and no completed units is not proof of
-        // degradation. Permit the existing CPU-gated controller to probe.
-        return true,false
+    duration:=now.Sub(f.at)
+    if f.baselineRate==0 && duration<localBulkSQLProbeInterval{return true,false}
+    if duration<localBulkSQLProbeInterval{return false,false}
+    if units-f.units<2{
+        // No reliable throughput sample. Keep the existing queue/CPU
+        // gate available during startup; with a baseline, do not retire
+        // or launch repeated probes on a long in-flight transaction.
+        return f.baselineRate==0,false
     }
     rate:=float64(records-f.records)/duration.Seconds()
     f.at=now;f.records=records;f.units=units
@@ -48,9 +40,6 @@ func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,reco
         if rate<f.baselineRate*0.90{
             f.degraded++
             if f.degraded<2{return false,false}
-            // No claim of causal certainty from an observational sample.
-            // Retire cooperatively and allow the next stable window to
-            // establish its own baseline before another growth probe.
             f.baselineRate=0;f.baselineWorkers=0;f.degraded=0
             f.cooldown=now.Add(2*localBulkSQLProbeInterval)
             return false,true
