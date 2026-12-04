@@ -10,6 +10,7 @@ import (
     "fmt"
     "os"
     "path/filepath"
+    "sort"
     "strings"
     "sync"
     "sync/atomic"
@@ -66,18 +67,45 @@ const localReadyMaxBytes int64=4<<30 // aggregate outstanding original custody b
 
 // Keep original batches intact. Split only for available parallel work or
 // the 4 GiB custody-byte ceiling; no record-count transaction limit.
-func localReadyTake(s *localReadySegment,ready map[string]bool,capacity,share int64)localReadyJob{
+func localReadyTake(s *localReadySegment,ready []localReadyBatch,capacity,share int64)localReadyJob{
     j:=localReadyJob{segment:s}
     if capacity<=0{return j}
     limit:=min(capacity,localReadyMaxBytes)
-    for _,b:=range s.Batches{
-        p,ok:=s.pending[b.UUID];if !ok||!ready[b.UUID]{continue}
+    for _,p:=range ready{
         n:=int64(p.Bytes)
         if n>limit-j.bytes{break}
         if len(j.batches)>0&&j.bytes>=share{break}
         j.batches=append(j.batches,p);j.records+=p.Records;j.bytes+=n
     }
     return j
+}
+
+// Build a ready-only queue once per ledger discovery. Ordinal ordering is
+// independent of the order PostgreSQL returns IDs or Go iterates maps.
+type localReadyQueue struct{
+    segment *localReadySegment
+    batches []localReadyBatch
+}
+func localReadyQueues(segments []*localReadySegment,ready map[string]bool,pendingByID map[string]*localReadySegment)([]localReadyQueue,int64,error){
+    bySegment:=make(map[*localReadySegment][]localReadyBatch)
+    var bytes int64
+    for id:=range ready{
+        s:=pendingByID[id]
+        if s==nil{return nil,0,errors.New("C1 ready B: unmatched durable identity")}
+        b,ok:=s.pending[id]
+        n:=int64(b.Bytes)
+        if !ok||n<=0||n>localReadyMaxBytes||n>int64(1<<63-1)-bytes{return nil,0,errors.New("C1 ready B: invalid original custody byte count")}
+        bytes+=n
+        bySegment[s]=append(bySegment[s],b)
+    }
+    queues:=make([]localReadyQueue,0,len(bySegment))
+    for _,s:=range segments{
+        batch:=bySegment[s]
+        if len(batch)==0{continue}
+        sort.Slice(batch,func(i,j int)bool{return batch[i].start<batch[j].start})
+        queues=append(queues,localReadyQueue{s,batch})
+    }
+    return queues,bytes,nil
 }
 
 func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,maxWait time.Duration,onProgress func(BVerificationProgress))(LocalBResult,error){
@@ -177,36 +205,47 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
             for rows.Next(){var id string;if e=rows.Scan(&id);e!=nil{rows.Close();return e};ready[id]=true}
             e=rows.Err();rows.Close();if e!=nil{return e}
             }
-            // Distribute currently ready custody among potential workers,
-            // but never wait for a target size. Credits cover queued and
-            // executing jobs until independent proof succeeds.
-            for len(ready)>0{
+            // Construct ready-only queues once rather than repeatedly scanning
+            // all segment originals (including ones already assigned).
+            queues,readyBytes,e:=localReadyQueues(segments,ready,pendingByID)
+            if e!=nil{return e}
+            for len(queues)>0{
+                if e:=ctx.Err();e!=nil{return e}
                 before:=assigned
-                var readyBytes int64
-                for id:=range ready{if s:=pendingByID[id];s!=nil{readyBytes+=int64(s.pending[id].Bytes)}}
-                if readyBytes<=0{return errors.New("C1 ready B: unmatched durable identities")}
-                // A dynamic fair share, not a configured batch size.
-                // Leave enough independent work for the adaptive pool,
-                // including when only one segment has a ready backlog.
-                share:=max(int64(1),(readyBytes+int64(o.MaxSQLWorkers)-1)/int64(o.MaxSQLWorkers))
-                for _,s:=range segments{
-                    j:=localReadyTake(s,ready,localReadyMaxBytes-outstanding.Load(),share)
-                    if len(j.batches)==0{continue}
-                    outstanding.Add(j.bytes)
-                    select{
-                    case <-ctx.Done():outstanding.Add(-j.bytes);return ctx.Err()
-                    case jobs<-j:
+                // Same dynamic byte share, recalculated once per round.
+                workers:=int64(o.MaxSQLWorkers)
+                share:=max(int64(1),readyBytes/workers)
+                if readyBytes%workers!=0{share++}
+                remaining:=queues[:0]
+                for _,q:=range queues{
+                    s:=q.segment
+                    j:=localReadyTake(s,q.batches,localReadyMaxBytes-outstanding.Load(),share)
+                    if len(j.batches)>0{
+                        outstanding.Add(j.bytes)
+                        select{
+                        case <-ctx.Done():outstanding.Add(-j.bytes);return ctx.Err()
+                        case jobs<-j:
+                        }
+                        for _,b:=range j.batches{delete(s.pending,b.UUID);delete(pendingByID,b.UUID)}
+                        assigned+=len(j.batches)
+                        readyBytes-=j.bytes
+                        q.batches=q.batches[len(j.batches):]
                     }
-                    for _,b:=range j.batches{delete(s.pending,b.UUID);delete(ready,b.UUID);delete(pendingByID,b.UUID)}
-                    assigned+=len(j.batches)
+                    if len(q.batches)>0{remaining=append(remaining,q)}
                 }
+                // Release consumed queue references; the job owns its
+                // copied batch descriptors until independent proof succeeds.
+                clear(queues[len(remaining):])
+                queues=remaining
                 if assigned==before{
                     // A proof may have returned its credits between the
-                    // capacity check and this branch; retry with full capacity.
+                    // capacity check and this branch. Every original was
+                    // validated to fit the full ceiling, so retry.
                     if outstanding.Load()==0{continue}
                     select{case <-ctx.Done():return ctx.Err();case <-returned:}
                 }
             }
+            if readyBytes!=0{return errors.New("C1 ready B: ready custody accounting mismatch")}
             if assigned==r.Batches{break}
             mu.Lock();stalled:=time.Since(lastProgress)>o.MaxWait;mu.Unlock()
             if stalled{return errors.New("C1 ready B: no durable proof progress within deadline")}
