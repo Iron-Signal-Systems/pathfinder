@@ -48,7 +48,7 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
   l:=c.Lanes[stream]
   spool,err:=sender.OpenReleaseSpoolWithBudget(filepath.Join(c.Root,"release",stream),c.SensorID,stream,version,l.ReleaseBytes,budget)
   if err!=nil{return fail(err)}
-  w,err:=sender.OpenActiveWriter(sender.ActiveConfig{Root:filepath.Join(c.Root,"active",stream),MaxBytes:l.BatchBytes,MaxRecords:l.BatchRecords,RolloverInterval:seconds(l.RolloverSeconds),SyncInterval:seconds(l.SyncSeconds),Budget:budget,ManagedReceipts:true},spool)
+  w,err:=sender.OpenActiveWriter(sender.ActiveConfig{Root:filepath.Join(c.Root,"active",stream),MaxBytes:l.BatchBytes,MaxRecords:l.BatchRecords,RolloverInterval:seconds(l.RolloverSeconds),SyncInterval:seconds(l.SyncSeconds),Budget:budget,ManagedReceipts:true,LinkReleases:l.PipelineReleases,PipelineReleases:l.PipelineReleases},spool)
   if err!=nil{return fail(err)}
   store,err:=sender.NewProducerStore(w);if err!=nil{w.Close();return fail(err)}
   lanes[stream]=managedLane{w,store}

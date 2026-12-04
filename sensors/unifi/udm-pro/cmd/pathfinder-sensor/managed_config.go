@@ -19,6 +19,7 @@ type managedLaneConfig struct{
  SyncSeconds int64 `json:"sync_seconds"`
  AdmissionWaitMS int64 `json:"admission_wait_ms,omitempty"`
  AdmissionRetryMS int64 `json:"admission_retry_ms,omitempty"`
+ PipelineReleases bool `json:"pipeline_releases,omitempty"`
 }
 type managedConfig struct{
  SensorID string `json:"sensor_id"`
@@ -58,7 +59,7 @@ func(c managedConfig) validate()error{
  return nil
 }
 func validAdmissionPolicy(l managedLaneConfig)bool{
- if l.AdmissionWaitMS==0{return l.AdmissionRetryMS==0}
+ if l.AdmissionWaitMS==0{return l.AdmissionRetryMS==0&&!l.PipelineReleases}
  return l.AdmissionWaitMS>=1&&l.AdmissionWaitMS<=30000&&l.AdmissionRetryMS>=1&&l.AdmissionRetryMS<=l.AdmissionWaitMS
 }
 func loadManagedConfig(path string)(managedConfig,error){
