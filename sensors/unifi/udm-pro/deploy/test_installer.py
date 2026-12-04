@@ -83,7 +83,7 @@ class InstallerTest(unittest.TestCase):
         self.stub("systemd-analyze", '#!/bin/sh\nexit 0\n')
         self.stub("findmnt", '#!/bin/sh\n[ "$MOCK_FAIL" != mount ] || exit 1\nprintf "/data\\n"\n')
         self.stub("ln", """#!/bin/sh
-case "$*" in *pathfinder-managed-sender.service) [ "$MOCK_FAIL" != link ] || exit 1;; esac
+case "$*" in *pathfinder-managed-sender.service) [ "$MOCK_FAIL" != link ] || exit 1;; */release/published) [ "$MOCK_FAIL" != probe_link ] || exit 1;; esac
 exec /usr/bin/ln "$@"
 """)
         self.stub("systemctl", """#!/bin/sh
@@ -144,6 +144,18 @@ esac
         self.assert_absent()
         self.invoke("register","WRONG",ok=False)
         self.assert_absent()
+
+    def test_storage_probe_isolated(self):
+        self.invoke("probe","WRONG",ok=False)
+        self.assert_absent()
+        self.assertEqual(list(self.root.glob(".storage-probe.*")),[])
+        out=self.invoke("probe","PROBE_PATHFINDER_STORAGE")
+        self.assertIn("PATHFINDER_STORAGE_PROBE_PASS",out)
+        self.assertEqual(list(self.root.glob(".storage-probe.*")),[])
+        self.invoke("probe","PROBE_PATHFINDER_STORAGE",failure="probe_link",ok=False)
+        self.assertEqual(list(self.root.glob(".storage-probe.*")),[])
+        self.assert_absent()
+        self.assertEqual(list(self.state.iterdir()),[])
 
     def test_register_activate_rollback(self):
         self.register()

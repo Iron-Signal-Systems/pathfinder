@@ -4,16 +4,16 @@
 set -eu
 umask 077
 fail(){ printf '%s\n' "PATHFINDER_INSTALL_FAILED: $*" >&2; exit 1; }
-[ "$#" -eq 3 ] || fail "usage: sh install-services.sh plan|register|activate|rollback PACKAGE EXPECTED_SHA256SUMS_DIGEST"
+[ "$#" -eq 3 ] || fail "usage: sh install-services.sh plan|probe|register|activate|rollback PACKAGE EXPECTED_SHA256SUMS_DIGEST"
 action=$1
 package=$2
 expected=$3
-case "$action" in plan|register|activate|rollback) ;; *) fail "invalid action";; esac
+case "$action" in plan|probe|register|activate|rollback) ;; *) fail "invalid action";; esac
 case "$expected" in *[!0-9a-f]*) fail "invalid digest";; esac
 [ "${#expected}" -eq 64 ] || fail "invalid digest length"
 [ "$(id -u)" -eq 0 ] || fail "root required"
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] || fail "Linux ARM64 target required"
-for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt ln awk wc tr grep; do
+for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt ln awk wc tr grep sync; do
  command -v "$cmd" >/dev/null || fail "missing $cmd"
 done
 [ "$(cat /proc/1/comm)" = systemd ] || fail "systemd is not PID 1"
@@ -92,7 +92,46 @@ approve(){
  IFS= read -r answer </dev/tty || fail "interactive approval required"
  [ "$answer" = "$1" ] || fail "approval declined"
 }
+# Use only a private temporary sibling of custody on the same mount.
+# Never create a producer identity, write evidence or alter existing files.
+probe_storage(){
+ probe=$(mktemp -d "$root/.storage-probe.XXXXXXXX") || fail "cannot create isolated storage probe"
+ cleanup_probe(){
+  rc=$?
+  trap - EXIT HUP INT TERM
+  # Remove only the known probe-owned files, never recursively delete.
+  rm -f -- "$probe/active/source" "$probe/release/published" || rc=1
+  rmdir -- "$probe/active" "$probe/release" "$probe" || rc=1
+  exit "$rc"
+ }
+ trap cleanup_probe EXIT
+ trap 'exit 1' HUP INT TERM
+ mkdir "$probe/active" "$probe/release"
+ printf '%s\n' 'PATHFINDER_ISOLATED_STORAGE_PROBE' > "$probe/active/source"
+ sync "$probe/active/source" || fail "file synchronization failed"
+ sync "$probe/active" || fail "active directory synchronization failed"
+ ln -T "$probe/active/source" "$probe/release/published" || fail "hard-link publication failed"
+ sync "$probe/release" || fail "release directory synchronization failed"
+ [ "$(stat -c '%d:%i' "$probe/active/source")" = "$(stat -c '%d:%i' "$probe/release/published")" ] || fail "publication does not share an inode"
+ [ "$(stat -c '%h' "$probe/release/published")" = 2 ] || fail "unexpected link count"
+ cmp -s "$probe/active/source" "$probe/release/published" || fail "published bytes differ"
+ rm -- "$probe/active/source"
+ sync "$probe/active" || fail "source unlink synchronization failed"
+ [ "$(stat -c '%h' "$probe/release/published")" = 1 ] || fail "published reference not retained"
+ [ "$(cat "$probe/release/published")" = PATHFINDER_ISOLATED_STORAGE_PROBE ] || fail "published content changed"
+ rm -- "$probe/release/published"
+ rmdir -- "$probe/active" "$probe/release" "$probe"
+ sync "$root" || fail "probe cleanup synchronization failed"
+ trap - EXIT HUP INT TERM
+ printf '%s\n' "PATHFINDER_STORAGE_PROBE_PASS same_inode=true source_unlink=true sync=true acceptance=false activation=false"
+}
 case "$action" in
+ probe)
+  absent "$sensor"; absent "$sender"; preflight
+  approve PROBE_PATHFINDER_STORAGE
+  absent "$sensor"; absent "$sender"
+  probe_storage
+  ;;
  plan)
   absent "$sensor"; absent "$sender"; preflight
   printf '%s\n' "PATHFINDER_INSTALL_PLAN_PASS registration=false activation=false"
