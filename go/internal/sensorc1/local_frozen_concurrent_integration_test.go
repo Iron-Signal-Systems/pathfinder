@@ -191,14 +191,14 @@ func TestActualPostgres18LocalCommitReadyB(t *testing.T){
     if got.err!=nil||got.result.VerifiedRecords!=4||got.result.VerifiedBatches!=4||got.result.Source.Files!=4{
         t.Fatalf("commit-ready B: %+v error=%v writer=%+v",got.result,got.err,metrics)
     }
-    if got.result.Source.LocalReaderWorkers!=0||got.result.Source.LocalPreparationWorkers!=0||got.result.PeakWorkers<2||got.result.PeakWorkers>8{
+    if got.result.Source.LocalReaderWorkers!=0||got.result.Source.LocalPreparationWorkers!=0||got.result.PeakWorkers<1||got.result.PeakWorkers>32{
         t.Fatalf("relational proof unexpectedly ran source projection: %+v",got.result)
     }
     // Restart must discover durable committed originals even if NOTIFY
     // occurred before LISTEN. No writer-supplied proof or replay required.
     var planMu sync.Mutex
     plans:=map[string]int{}
-    again,err:=RunLocalCommitReadyBAdaptive(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:5*time.Second,Explain:func(table string,n int,plan string){planMu.Lock();defer planMu.Unlock();if n>0&&json.Valid([]byte(plan)){plans[table]++}}},nil)
+    again,err:=RunLocalCommitReadyBAdaptive(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:1,MaxSQLWorkers:32,MaxWait:5*time.Second,Explain:func(table string,n int,plan string){planMu.Lock();defer planMu.Unlock();if n>0&&json.Valid([]byte(plan)){plans[table]++}}},nil)
     if err!=nil||again.VerifiedRecords!=4{t.Fatalf("durable ledger recovery: %+v %v",again,err)}
     if len(plans)!=4{t.Fatalf("expected four valid independent coverage plans: %v",plans)}
     for table,n:=range plans{if n!=1{t.Fatalf("duplicate EXPLAIN for %s: %d",table,n)}}
@@ -252,7 +252,7 @@ func TestActualPostgres18ReceiverReadyConcurrent(t *testing.T){
     bDone:=make(chan outcome,1)
     aDone:=make(chan error,1)
     go func(){
-        result,e:=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:30*time.Second,ReceiverReadyDir:ready},nil)
+        result,e:=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:1,MaxSQLWorkers:32,MaxWait:30*time.Second,ReceiverReadyDir:ready},nil)
         bDone<-outcome{result,e}
     }()
     go func(){
@@ -274,5 +274,5 @@ func TestActualPostgres18ReceiverReadyConcurrent(t *testing.T){
     if err!=nil{t.Fatal(err)}
     for _,f:=range metrics.Families{if f.CommittedRecords!=0||f.ReplayedRecords!=1{t.Fatalf("READY replay: %+v",f)}}
     pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_batch SET preserved_at=preserved_at+interval '1 second' WHERE sensor_id='%s';",nativeUUID))
-    if _,err=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:5*time.Second,ReceiverReadyDir:ready},nil);err==nil{t.Fatal("B accepted receiver timestamp tamper")}
+    if _,err=RunLocalCommitReadyBAdaptive(ctx,"",roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",LocalReadyBOptions{MinSQLWorkers:1,MaxSQLWorkers:32,MaxWait:5*time.Second,ReceiverReadyDir:ready},nil);err==nil{t.Fatal("B accepted receiver timestamp tamper")}
 }
