@@ -126,7 +126,7 @@ func lockBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)
 
 // Preserve pgInspectQuery's primary and natural identity conflict checks.
 // The common segment is checked once; every original has its own result.
-func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)([]SQLBatchState,error){
+func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQL)([]SQLBatchState,bool,error){
     b:=plans[0]
     ids,wires,schemas,hashes,refs:=make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans)),make([]string,0,len(plans))
     sizes,counts:=make([]int64,0,len(plans)),make([]int64,0,len(plans))
@@ -141,7 +141,7 @@ func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchS
         $13::bigint[],$14::bigint[],$15::text[],$16::timestamptz[],$17::timestamptz[])
       WITH ORDINALITY AS x(id,wire,schema_version,payload_hash,payload_size,record_count,ref,first_seen,last_seen,ord)
     ), segment_check AS MATERIALIZED (
-      SELECT count(*)>1 OR COALESCE(bool_or(
+      SELECT count(*)=1 AS present, count(*)>1 OR COALESCE(bool_or(
         s.segment_id IS DISTINCT FROM $3::text::uuid OR s.sensor_id IS DISTINCT FROM $1::text::uuid
         OR s.stream IS DISTINCT FROM $2 OR s.source_filename IS DISTINCT FROM $4
         OR s.stored_sha256 IS DISTINCT FROM $5 OR s.stored_bytes IS DISTINCT FROM $6::bigint
@@ -150,7 +150,7 @@ func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchS
         OR (s.sensor_id=$1::text::uuid AND s.stream=$2 AND s.stored_sha256=$5)
     )
     SELECT e.ord,CASE WHEN s.conflict OR c.n>1 OR c.conflict THEN 'conflict'
-      WHEN c.partial THEN 'partial' WHEN c.complete THEN 'complete' ELSE 'new' END
+      WHEN c.partial THEN 'partial' WHEN c.complete THEN 'complete' ELSE 'new' END, s.present
     FROM expected e CROSS JOIN segment_check s
     CROSS JOIN LATERAL (
       SELECT count(*) AS n,COALESCE(bool_or(
@@ -167,19 +167,20 @@ func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchS
       WHERE b.batch_id=e.id::uuid OR (b.sensor_id=$1::text::uuid AND b.stream=$2 AND b.wire_batch_id=e.wire)
     ) c ORDER BY e.ord`,b.SensorUUID,b.Stream,b.SegmentUUID,b.SegmentFilename,b.SegmentSHA,b.SegmentBytes,b.SegmentRecords,b.SegmentReference,
         ids,wires,schemas,hashes,sizes,counts,refs,first,last)
-    if err!=nil{return nil,err}
+    if err!=nil{return nil,false,err}
     defer rows.Close()
     states:=make([]SQLBatchState,0,len(plans))
+    var segmentPresent bool
     for rows.Next(){
         var ord int64
         var state string
-        if err=rows.Scan(&ord,&state);err!=nil{return nil,err}
-        if ord!=int64(len(states)+1)||ord>int64(len(plans)){return nil,errors.New("C1 bulk SQL: invalid inspection membership")}
+        if err=rows.Scan(&ord,&state,&segmentPresent);err!=nil{return nil,err}
+        if ord!=int64(len(states)+1)||ord>int64(len(plans)){return nil,false,errors.New("C1 bulk SQL: invalid inspection membership")}
         states=append(states,SQLBatchState(state))
     }
     if err=rows.Err();err!=nil{return nil,err}
     if len(states)!=len(plans){return nil,errors.New("C1 bulk SQL: missing inspection results")}
-    return states,nil
+    return states,segmentPresent,nil
 }
 
 func(w *LocalPGWriter)commitBulk(ctx context.Context,plans []sensorsor.BatchSQL)(result localBulkCommitResult,err error){
@@ -218,7 +219,7 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     defer tx.Rollback(context.Background())
     began:=time.Now()
     if err=lockBulkOriginals(ctx,tx,plans);err!=nil{return result,err}
-    states,err:=inspectBulkOriginals(ctx,tx,plans);if err!=nil{return result,err}
+    states,segmentPresent,err:=inspectBulkOriginals(ctx,tx,plans);if err!=nil{return result,err}
     fresh:=make([]sensorsor.BatchSQL,0,len(plans))
     measured:=make([]localBulkMeasured,0,len(plans))
     for i,b:=range plans{
@@ -231,7 +232,9 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     result.InspectTime=time.Since(began)
     began=time.Now()
     if len(fresh)>0{
-        if err=registerBulkSegment(ctx,tx,fresh[0]);err!=nil{return result,err}
+        // Inspection already proved exact immutable segment identity in
+        // this transaction. Only a missing segment needs registration.
+        if !segmentPresent{if err=registerBulkSegment(ctx,tx,fresh[0]);err!=nil{return result,err}}
         if err=registerBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
     }
     result.MetadataTime=time.Since(began)
