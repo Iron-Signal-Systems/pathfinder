@@ -156,6 +156,7 @@ func(p *Pool) CompactReceipts(s *ReleaseSpool,max int)(int,error){
  if p.lock==nil{return 0,errors.New("sender: closed pool")}
  entries,err:=os.ReadDir(p.root);if err!=nil{return 0,err}
  removed:=0
+ if err=p.syncDir();err!=nil{return 0,err}
  for _,e:=range entries{
   if removed>=max{break}
   if !strings.HasSuffix(e.Name(),".ack"){continue}
@@ -166,10 +167,8 @@ func(p *Pool) CompactReceipts(s *ReleaseSpool,max int)(int,error){
   seq,ok:=o.sequence(d.BatchID);if !ok||seq>o.Closed{continue}
   if _,err=os.Lstat(s.path(key));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
   if _,err=os.Lstat(p.path(key,".batch"));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
-  if err=p.syncDir();err!=nil{return removed,err}
-  if err=os.Remove(p.path(key,".ack"));err!=nil{return removed,err}
-  if err=p.syncDir();err!=nil{return removed,err}
+  if err=os.Remove(p.path(key,".ack"));err!=nil{return removed,errors.Join(err,p.syncDir())}
   removed++
  }
- return removed,nil
+ return removed,p.syncDir()
 }
