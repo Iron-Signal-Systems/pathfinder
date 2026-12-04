@@ -55,3 +55,14 @@ func TestLocalBulkSQLFeedbackIntertransactionGapsCannotStarveGrowth(t *testing.T
     }
     if workers<8{t.Fatalf("persistent queued work starved at %d workers",workers)}
 }
+
+func TestLocalBulkSQLFeedbackSparseCompletionsAndQueueGaps(t *testing.T){
+    var f localBulkSQLFeedback
+    start:=time.Unix(1000,0)
+    if grow,_:=f.observe(start,1,1,8,0,0);grow{t.Fatal("unmeasured startup")}
+    for i:=1;i<6;i++{
+        f.observe(start.Add(time.Duration(i)*time.Second),1,1,0,0,0)
+        if grow,_:=f.observe(start.Add(time.Duration(i)*time.Second+100*time.Millisecond),1,1,8,0,0);grow{t.Fatal("premature probe")}
+    }
+    if grow,retire:=f.observe(start.Add(7*time.Second),1,1,8,0,0);!grow||retire{t.Fatal("sustained demand starved by missing completions")}
+}
