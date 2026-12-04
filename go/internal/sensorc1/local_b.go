@@ -16,7 +16,7 @@ import (
 type LocalBOptions struct {
     ReaderWorkers, SQLWorkers int
     PreparationWorkers int // zero retains legacy reader-derived ceiling
-    MinSQLWorkers int // zero selects two; SQLWorkers is the ceiling
+    MinSQLWorkers int // zero selects one; SQLWorkers is the ceiling
     Poll, MaxWait time.Duration
 }
 
@@ -42,9 +42,9 @@ func RunLocalFrozenB(ctx context.Context,root string,roster LocalFrozenRoster,ma
 
 func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster,manifest string,
     o LocalBOptions,onProgress func(BVerificationProgress),factory func(context.Context)(localBWorker,error))(result LocalBResult,err error){
-    if o.MinSQLWorkers==0{o.MinSQLWorkers=2}
+    if o.MinSQLWorkers==0{o.MinSQLWorkers=1}
     if o.PreparationWorkers==0{o.PreparationWorkers=min(o.ReaderWorkers*2,8)}
-    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>8||o.PreparationWorkers<0||o.PreparationWorkers>8||o.MinSQLWorkers<2||o.SQLWorkers<o.MinSQLWorkers||o.SQLWorkers>8||
+    if parent==nil||factory==nil||o.ReaderWorkers<1||o.ReaderWorkers>32||o.PreparationWorkers<0||o.PreparationWorkers>32||o.MinSQLWorkers<1||o.SQLWorkers<o.MinSQLWorkers||o.SQLWorkers>32||
         o.Poll<=0||o.MaxWait<o.Poll{return result,errors.New("C1 local B: invalid bounded reader/SQL worker options")}
     ctx,cancel:=context.WithCancel(parent)
     defer cancel()
