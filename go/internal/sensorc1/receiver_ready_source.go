@@ -5,6 +5,9 @@ package sensorc1
 // development run; it is not the authority for receiver timestamps.
 import (
     "context"
+    "bytes"
+    "encoding/hex"
+    "io"
     "errors"
     "fmt"
     "os"
@@ -96,19 +99,37 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
         }
     })
     dispatch:=func()error{
-        pending:=originals
+        pending:=make(map[string]receiverReadyOriginal,len(originals))
+        for _,j:=range originals{pending[j.key]=j}
         last:=time.Now()
+        var lastReconcile time.Time
+        var offset int64
+        send:=func(j receiverReadyOriginal)error{
+            _,e:=os.Lstat(filepath.Join(dir,j.key+".ready.json"))
+            if errors.Is(e,os.ErrNotExist){return nil}
+            if e!=nil{return e}
+            select{case <-ctx.Done():return ctx.Err();case jobs<-j:}
+            delete(pending,j.key)
+            last=time.Now()
+            mu.Lock();summary.LocalPeakRawQueue=max(summary.LocalPeakRawQueue,len(jobs));mu.Unlock()
+            return nil
+        }
         for len(pending)>0{
-            next:=make([]receiverReadyOriginal,0,len(pending))
-            for _,j:=range pending{
-                _,e:=os.Lstat(filepath.Join(dir,j.key+".ready.json"))
-                if errors.Is(e,os.ErrNotExist){next=append(next,j);continue}
-                if e!=nil{return e}
-                select{case <-ctx.Done():return ctx.Err();case jobs<-j:}
-                last=time.Now()
-                mu.Lock();summary.LocalPeakRawQueue=max(summary.LocalPeakRawQueue,len(jobs));mu.Unlock()
+            keys,next,available:=receiverHintKeys(dir,offset)
+            offset=next
+            for _,key:=range keys{
+                if j,ok:=pending[key];ok{if e:=send(j);e!=nil{return e}}
             }
-            pending=next
+            interval:=5*time.Second
+            if !available{interval=time.Second}
+            // READY files remain authoritative. Reconcile initially
+            // and periodically, including after a missing/truncated hint.
+            if time.Since(lastReconcile)>=interval{
+                for _,j:=range originals{
+                    if _,ok:=pending[j.key];ok{if e:=send(j);e!=nil{return e}}
+                }
+                lastReconcile=time.Now()
+            }
             if len(pending)==0{break}
             if time.Since(last)>maxWait{return errors.New("C1 receiver READY: no published custody progress within deadline")}
             timer:=time.NewTimer(100*time.Millisecond)
@@ -138,4 +159,32 @@ func RunLocalReceiverWriter(ctx context.Context,dir string,r LocalFrozenRoster,m
     limits:=defaultLocalBulkLimits();limits.Records=o.BulkGroupRecords
     metrics,err:=runLocalBulkPool(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)},source)
     return summary,metrics,err
+}
+
+
+// Consume only complete, bounded hint lines from the receiver-owned
+// append-only advisory file. Missing or malformed hints never suppress
+// durable reconciliation. No payload bytes are read here.
+func receiverHintKeys(dir string,offset int64)(keys []string,next int64,available bool){
+    path:=filepath.Join(dir,sensoringest.ReadyHintFilename)
+    info,err:=os.Lstat(path)
+    if err!=nil||!info.Mode().IsRegular()||info.Mode().Perm()!=0640{return nil,0,false}
+    if offset<0||offset>info.Size(){offset=0}
+    if offset==info.Size(){return nil,offset,true}
+    f,err:=os.Open(path);if err!=nil{return nil,0,false}
+    defer f.Close()
+    opened,err:=f.Stat();if err!=nil||!os.SameFile(info,opened){return nil,0,false}
+    if _,err=f.Seek(offset,io.SeekStart);err!=nil{return nil,0,false}
+    raw,err:=io.ReadAll(io.LimitReader(f,128<<10));if err!=nil{return nil,offset,false}
+    end:=bytes.LastIndexByte(raw,'\n')
+    if end<0{
+        if len(raw)==128<<10{return nil,offset+int64(len(raw)),false}
+        return nil,offset,true
+    }
+    for _,line:=range bytes.Split(raw[:end],[]byte{'\n'}){
+        if len(line)!=64{continue}
+        var decoded [32]byte
+        if _,err=hex.Decode(decoded[:],line);err==nil&&hex.EncodeToString(decoded[:])==string(line){keys=append(keys,string(line))}
+    }
+    return keys,offset+int64(end+1),true
 }
