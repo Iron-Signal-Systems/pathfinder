@@ -292,8 +292,19 @@ jexec -U pf-c1-sor "$jail" /usr/bin/env \
     -sql-workers "$writer_sql" -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
 wp=$!
 if [ "$source_mode" = receiver ]; then
+    feedback_path="$runtime/admission-feedback"
+    # Advisory only: reuse existing progress samples. Root writes in its
+    # own runtime directory, never in receiver custody or SQL evidence.
+    publish_feedback(){
+        if (printf "%s %s %s\n" "$(date +%s)" "$1" "$2" > "$ingest_root$feedback_path.tmp" &&
+            chmod 0444 "$ingest_root$feedback_path.tmp" &&
+            mv -f "$ingest_root$feedback_path.tmp" "$ingest_root$feedback_path"); then :; else
+            echo "RECEIVER_ADMISSION_FEEDBACK_UNAVAILABLE" >&2
+        fi
+    }
+    publish_feedback 0 0
     jexec -U "$receiver_user" "$ingest" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
-        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers "$receiver_workers" "$@" > "$run/receiver.log" 2>&1 &
+        "$bin" -mode receiver-replay -receiver-feedback "$feedback_path" -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers "$receiver_workers" "$@" > "$run/receiver.log" 2>&1 &
     rp=$!
 fi
 sql_done=; writer_done=; b_done=; receiver_done=
@@ -326,6 +337,7 @@ while :; do
         sample=$(tail -n 128 "$run/receiver.log" | awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2]}} END{if(v!="")print v}')
         [ -z "$sample" ] || ready_count=$sample
         echo "T+${elapsed}s RECEIVER_READY=$ready_count SQL_COMMITTED=$committed B_VERIFIED=$verified" | tee -a "$run/progress.log"
+        if [ -n "$rp" ]; then publish_feedback "$ready_count" "$committed"; fi
         if [ -n "$rp" ] && ! kill -0 "$rp" 2>/dev/null; then
             if wait "$rp"; then rp=; receiver_done=$now; else rp=; tail -n 20 "$run/receiver.log"; fail "receiver exited nonzero"; fi
         fi

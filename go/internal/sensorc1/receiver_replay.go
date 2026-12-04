@@ -10,11 +10,12 @@ import (
     "path/filepath"
     "strings"
     "sync"
+    "time"
 
     "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
 )
 
-func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRoster,manifest string,store *sensoringest.ReadyCustody,maxReaders int,onReady func(sensoringest.CustodyReceipt))(FrozenSummary,error){
+func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRoster,manifest string,store *sensoringest.ReadyCustody,maxReaders int,onReady func(sensoringest.CustodyReceipt),feedbackPath ...string)(FrozenSummary,error){
     if parent==nil||store==nil||maxReaders<1||maxReaders>32{return FrozenSummary{},errors.New("receiver replay: invalid source or reader configuration")}
     summary,err:=validateLocalFrozenInventory(parent,root,r,manifest);if err!=nil{return summary,err}
     for _,s:=range r.Segments{if !strings.HasSuffix(s.RelativePath,".jsonl.gz"){return summary,errors.New("receiver replay: only sealed gzip custody permitted")}}
@@ -24,6 +25,9 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
     var firstErr error
     fail:=func(e error){mu.Lock();if firstErr==nil{firstErr=e;cancel()};mu.Unlock()}
     admission:=newReceiverReplayAdmission(maxReaders,localHostCPU)
+    if len(feedbackPath)>0&&feedbackPath[0]!="" {
+        admission.backlog=func()(int64,bool){return readReplayBacklog(feedbackPath[0],time.Now(),r.Records)}
+    }
     readers:=newLocalAdaptiveGroup(ctx,1,min(maxReaders,len(r.Segments)),func()int{return len(jobs)},func(retire <-chan struct{},busy func(bool)){
         for{
             if localRetired(retire){return}

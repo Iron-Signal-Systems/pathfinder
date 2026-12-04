@@ -35,6 +35,7 @@ func run()error{
     mode:=f.String("mode","","receiver-replay, writer or verifier")
     root:=f.String("frozen-root","","read-only nullfs frozen archive (receiver-replay or legacy only)")
     readyDir:=f.String("ready-dir","","receiver-owned READY directory; read-only nullfs for writer/B")
+    feedbackPath:=f.String("receiver-feedback","","optional root-published advisory receiver backlog file")
     rosterPath:=f.String("roster","","root-owned accepted original batch roster")
     rosterSHA:=f.String("roster-sha256","","independent roster SHA-256")
     manifest:=f.String("expect-manifest-sha256","","accepted original file manifest SHA-256")
@@ -61,6 +62,7 @@ func run()error{
         !filepath.IsAbs(*rosterPath)||(*mode!="receiver-replay"&&(*role==""||*socket=="")){
         return errors.New("explicit mode, source identities/counts, immutable roster and local SQL role required")
     }
+    if *feedbackPath!=""&&(*mode!="receiver-replay"||!filepath.IsAbs(*feedbackPath)){return errors.New("receiver feedback requires receiver-replay and absolute path")}
     if *readyDir!=""&&!filepath.IsAbs(*readyDir){return errors.New("absolute READY path required")}
     if *mode=="receiver-replay"{
         if !filepath.IsAbs(*root)||*readyDir==""||*role!=""||*socket!=""||*bulkRecords!=0{return errors.New("receiver replay requires archive and READY paths, no SQL settings")}
@@ -116,7 +118,7 @@ func run()error{
                 fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PROGRESS batches=%d records=%d elapsed_seconds=%.6f\n",b,n,now.Sub(began).Seconds())
                 lastProgress=now
             }
-        })
+        },*feedbackPath)
         if err!=nil{return err}
         printSourceMetrics("receiver",summary)
         printProcessUsage("receiver",resourceStart,summary.Records)

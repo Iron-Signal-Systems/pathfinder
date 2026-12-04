@@ -91,3 +91,42 @@ func TestReceiverReplayAdmissionWaitsForDurableBoundary(t *testing.T){
     if _,err=g.acquire(short);!errors.Is(err,context.DeadlineExceeded){t.Fatalf("blocked acquisition cancellation: %v",err)}
     release()
 }
+
+func TestReplayBacklogSteersOnlyAdmission(t *testing.T){
+    g:=newReceiverReplayAdmission(8,nil)
+    var backlog int64=400000
+    known:=true
+    g.backlog=func()(int64,bool){return backlog,known}
+    var seq uint64
+    feed:=func(n int,cpu float64){
+        for i:=0;i<n;i++{seq++;g.active=g.limit;g.observeLocked(localCPUSample{known:true,busy:cpu,sequence:seq})}
+    }
+    feed(40,80)
+    if g.limit!=8{t.Fatalf("starved downstream did not permit growth: %d",g.limit)}
+    backlog=3000000
+    feed(40,80)
+    if g.limit!=1{t.Fatalf("high backlog did not reserve downstream CPU: %d",g.limit)}
+    backlog=1000000
+    feed(20,40)
+    if g.limit!=1{t.Fatal("backlog hysteresis released early")}
+    backlog=400000
+    feed(40,80)
+    if g.limit!=8{t.Fatal("downstream drain did not recover capacity")}
+    known=false
+    g.limit=1
+    feed(30,80)
+    if g.limit!=1{t.Fatal("stale feedback allowed special growth")}
+}
+func TestParseReplayBacklog(t *testing.T){
+    now:=time.Unix(100,0)
+    cases:=[]struct{raw string; want int64; ok bool}{
+        {"100 900 300",600,true},{"98 300 400",0,true},
+        {"94 900 300",0,false},{"102 900 300",0,false},
+        {"100 -1 300",0,false},{"100 1001 300",0,false},
+        {"100 900 1001",0,false},{"100 900",0,false},{"100 900 x",0,false},
+    }
+    for _,c:=range cases{
+        got,ok:=parseReplayBacklog(c.raw,now,1000)
+        if got!=c.want||ok!=c.ok{t.Fatalf("%q: %d %t",c.raw,got,ok)}
+    }
+}

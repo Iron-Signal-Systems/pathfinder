@@ -29,6 +29,8 @@ type receiverReplayAdmission struct {
     sample func() localCPUSample
     preparation bool
     downstream func() int
+    backlog func() (int64,bool)
+    backedUp bool
     cpuWindow [replayCPUWindow]float64
     cpuCount, cpuNext int
     cpuSum float64
@@ -65,6 +67,19 @@ func (g *receiverReplayAdmission) observeLocked(s localCPUSample) {
     g.sequence = s.sequence
     old := g.limit
     pressure := g.preparation && g.downstream != nil && g.downstream() > 0
+    backlog, backlogKnown := int64(0),false
+    if g.backlog != nil {
+        backlog,backlogKnown = g.backlog()
+        switch {
+        case !backlogKnown: g.backedUp = false
+        case backlog >= 2000000: g.backedUp = true
+        case backlog <= 500000: g.backedUp = false
+        }
+    }
+    growCPU,reduceCPU := replayGrowCPU,replayReduceCPU
+    if backlogKnown && !g.backedUp && backlog <= 500000 { growCPU = 82 }
+    if g.backedUp { reduceCPU = 75 }
+    pressure = pressure || g.backedUp
     mean := s.busy
     reason := "hold"
     if !s.known {
@@ -87,10 +102,10 @@ func (g *receiverReplayAdmission) observeLocked(s localCPUSample) {
                 g.cooldown--
             }
             switch {
-            case mean >= replayReduceCPU:
+            case mean >= reduceCPU:
                 g.high++
                 g.low = 0
-            case mean < replayGrowCPU && !pressure:
+            case mean < growCPU && !pressure:
                 g.low++
                 g.high = 0
             default:
@@ -116,7 +131,7 @@ func (g *receiverReplayAdmission) observeLocked(s localCPUSample) {
         g.signalLocked()
         stage := "RECEIVER"
         if g.preparation { stage = "PREPARATION" }
-        fmt.Printf("PATHFINDER_C1_%s_ADMISSION limit=%d active=%d cpu_percent=%.1f cpu_known=%t cpu_mean=%.1f cpu_samples=%d downstream_blocked=%t reason=%s\n",stage,g.limit,g.active,s.busy,s.known,mean,g.cpuCount,pressure,reason)
+        fmt.Printf("PATHFINDER_C1_%s_ADMISSION limit=%d active=%d cpu_percent=%.1f cpu_known=%t cpu_mean=%.1f cpu_samples=%d downstream_blocked=%t backlog_known=%t backlog_records=%d reason=%s\n",stage,g.limit,g.active,s.busy,s.known,mean,g.cpuCount,pressure,backlogKnown,backlog,reason)
     }
 }
 
