@@ -122,7 +122,7 @@ func(p *Pool) RunService(ctx context.Context,c ServiceConfig,transport DeliveryT
  // Prevent accidental delivery of stale data from another sensor using
  // the configured certificate, even if its receiver would reject it.
  headers,err:=p.pendingHeaders();if err!=nil{return err}
- for _,h:=range headers{if h.d.SensorID!=sensor||managed&&h.d.Stream=="observations"&&h.d.SchemaVersion!=ManagedObservationVersion{return ErrConflict}}
+ for _,h:=range headers{if h.d.SensorID!=sensor{return ErrConflict}}
  c.Delivery.Report=counters.delivery;c.Rollover.Report=counters.rollover
  child,cancel:=context.WithCancel(ctx);defer cancel()
  started:=time.Now().UTC()
