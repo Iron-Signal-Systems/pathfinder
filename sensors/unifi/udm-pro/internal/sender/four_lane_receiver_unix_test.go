@@ -63,6 +63,7 @@ func TestActualReceiverFourLanes(t *testing.T){
  }
  var memBefore,memAfter runtime.MemStats
  runtime.ReadMemStats(&memBefore)
+ ioBefore,ioBeforeOK:=integrationProcIO()
  started:=time.Now()
  serviceCtx,stopService:=context.WithCancel(ctx);defer stopService()
  statuses:=make(chan ServiceStatus,1)
@@ -127,6 +128,11 @@ func TestActualReceiverFourLanes(t *testing.T){
  for _,l:=range final.Lanes{if l.DeliveryRecords!=want[l.Stream]||l.PendingBatches!=0||l.ReleaseBatches!=0{t.Fatal(l)}}
  elapsed:=time.Since(started)
  runtime.ReadMemStats(&memAfter)
+ ioAfter,ioAfterOK:=integrationProcIO()
+ if ioBeforeOK&&ioAfterOK&&ioAfter.read>=ioBefore.read&&ioAfter.write>=ioBefore.write&&ioAfter.cancelled>=ioBefore.cancelled&&ioAfter.wchar>=ioBefore.wchar{
+  t.Logf("FOUR_LANE_IO mode=%s available=true read_bytes=%d write_bytes=%d cancelled_write_bytes=%d wchar=%d",mode,ioAfter.read-ioBefore.read,ioAfter.write-ioBefore.write,ioAfter.cancelled-ioBefore.cancelled,ioAfter.wchar-ioBefore.wchar)
+ }else{t.Logf("FOUR_LANE_IO mode=%s available=false",mode)}
+ if rss,ok:=integrationPeakRSS();ok{t.Logf("FOUR_LANE_RSS mode=%s available=true peak_rss_kib=%d",mode,rss)}else{t.Logf("FOUR_LANE_RSS mode=%s available=false",mode)}
  var retries,expired uint64
  for _,l:=range specs{p:=l.store.PressureStats();retries+=p.Retries;expired+=p.Expired}
  if expired!=0{t.Fatal("unexpected admission expiry",expired)}
