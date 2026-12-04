@@ -53,6 +53,7 @@ type Report struct {
 	RecordType              string                 `json:"record_type"`
 	SchemaVersion           string                 `json:"schema_version"`
 	Storage                 Storage                `json:"storage"`
+ ProducerLifecycle []ProducerLifecycle `json:"producer_lifecycle,omitempty"`
 }
 
 // RecorderOptions configures persisted health history.
@@ -342,6 +343,7 @@ func (index *Index) Qualify(
 	if hasBefore {
 		coverageStart = before.ObservedAt
 	}
+ if !lifecycleCovers(after,"observations",coverageStart)||hasBefore&&!lifecycleCovers(before,"observations",before.ObservedAt){return Qualification{CoverageStart:coverageStart,CoverageEnd:after.ObservedAt,Status:QualificationInsufficient}}
 
 	wanAfter, wanOK := interfaceStats(after.Capture, wanInterface)
 	lanAfter, lanOK := interfaceStats(after.Capture, lanInterface)
@@ -461,7 +463,8 @@ func (index *Index) QualifyConntrack(at time.Time) ConntrackQualification {
 	if after.ObservedAt.Sub(at) > grace {
 		return ConntrackQualification{Status: ConntrackQualificationInsufficient}
 	}
-	if !after.Conntrack.Enabled {
+	if !lifecycleCovers(after,"conntrack",at){return ConntrackQualification{CoverageEnd:after.ObservedAt,Status:ConntrackQualificationInsufficient}}
+ if !after.Conntrack.Enabled {
 		return ConntrackQualification{
 			CoverageEnd: after.ObservedAt,
 			Status:      ConntrackQualificationDisabled,
@@ -482,11 +485,13 @@ func (index *Index) QualifyConntrack(at time.Time) ConntrackQualification {
 			candidate.Conntrack.StartedAt.Equal(after.Conntrack.StartedAt) &&
 			!candidate.ObservedAt.After(at) &&
 			at.Sub(candidate.ObservedAt) <= grace {
-			before = candidate.Conntrack
+			if !lifecycleCovers(candidate,"conntrack",candidate.ObservedAt){return ConntrackQualification{Status:ConntrackQualificationInsufficient}}
+ before = candidate.Conntrack
 			coverageStart = candidate.ObservedAt
 		}
 	}
 
+ if !lifecycleCovers(after,"conntrack",coverageStart){return ConntrackQualification{CoverageStart:coverageStart,CoverageEnd:after.ObservedAt,Status:ConntrackQualificationInsufficient}}
 	overruns, ok := delta(before.ReceiveOverruns, after.Conntrack.ReceiveOverruns)
 	if !ok {
 		return ConntrackQualification{Status: ConntrackQualificationInsufficient}

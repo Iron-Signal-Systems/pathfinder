@@ -20,6 +20,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/healthhistory"
  "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/identityhistory"
  "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/sender"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/storage"
 )
 
 type managedLane struct{
@@ -75,6 +76,7 @@ func managedObserve(args []string)error{
 // producer's failure stops only that producer; peers and health remain
 // active until operator shutdown. No sender or network delivery here.
 func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]managedLane,diagnostics io.Writer)error{
+ lifecycle:=newManagedLifecycle(time.Now().UTC())
  var allErr error
  var errMu sync.Mutex
  report:=func(stream string,err error){
@@ -117,13 +119,22 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   go func(){
    defer maintenance.Done()
    err:=lanes[name].writer.RunMaintenance(laneCtx,func(err error){warning(name,err)})
-   if err!=nil{report(name,err);cancel()}
+   if err!=nil{lifecycle.set(name,healthhistory.ProducerFailed);report(name,err);cancel()}
   }()
  }
  var producers sync.WaitGroup
  launch:=func(name string,fn func(context.Context)error){
   producers.Add(1)
-  go func(){defer producers.Done();if err:=fn(contexts[name]);err!=nil{report(name,err);stops[name]()}}()
+  go func(){
+   defer producers.Done()
+   lifecycle.set(name,healthhistory.ProducerRunning)
+   err:=fn(contexts[name])
+   if err!=nil||contexts[name].Err()==nil{
+    if err==nil{err=errors.New("producer exited unexpectedly")}
+    lifecycle.set(name,healthhistory.ProducerFailed);report(name,err)
+   }else{lifecycle.set(name,healthhistory.ProducerStopped)}
+   stops[name]()
+  }()
  }
  launch("observations",func(cctx context.Context)error{
   return capture.Observe(cctx,capture.Options{ObservationSchema:"5",Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
@@ -134,18 +145,36 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  // statistics for the sender pool, and it records the final snapshot
  // after the other producers have stopped.
  writeHealth:=func(final bool)error{
-  return health.Write(healthhistory.Report{Capture:metrics.Snapshot(),Conntrack:conn.Stats(),Identity:ident.Stats(),
+  captureStats,connStats,identityStats:=metrics.Snapshot(),conn.Stats(),ident.Stats()
+  states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
+  // Older readers ignore lifecycle metadata. Conservatively withhold
+  // capture coverage and conntrack enabled status after a lane stops.
+  for _,state:=range states{
+   if state.State==healthhistory.ProducerRunning{continue}
+   if state.Stream=="observations"{for i:=range captureStats.Interfaces{captureStats.Interfaces[i].KernelStatisticsStatus=capture.KernelStatsUnavailable}}
+   if state.Stream=="conntrack"{connStats.Enabled=false}
+  }
+  return health.Write(healthhistory.Report{Capture:captureStats,Conntrack:connStats,Identity:identityStats,ProducerLifecycle:states,
    ExpectedIntervalSeconds:c.HealthIntervalSeconds,Final:final,ObservedAt:time.Now().UTC(),RecordType:healthhistory.RecordType,SchemaVersion:healthhistory.SchemaVersion,
    Storage:healthhistory.Storage{Enabled:true,Stats:lanes["observations"].store.Stats()}})
  }
  healthDone:=make(chan struct{})
  go func(){
   defer close(healthDone)
+  lifecycle.set("health",healthhistory.ProducerRunning)
+  defer lifecycle.set("health",healthhistory.ProducerStopped)
+  emit:=func()bool{
+   if err:=writeHealth(false);err!=nil{
+    if errors.Is(err,storage.ErrAdmissionTimeout)||errors.Is(err,sender.ErrSpoolCapacity)||errors.Is(err,sender.ErrVolumeCapacity){warning("health",err);return true}
+    lifecycle.set("health",healthhistory.ProducerFailed);report("health",err);stops["health"]();return false
+   }
+   return true
+  }
   tick:=time.NewTicker(seconds(c.HealthIntervalSeconds));defer tick.Stop()
-  if err:=writeHealth(false);err!=nil{warning("health",err)}
+  if !emit(){return}
   for{select{
   case <-contexts["health"].Done():return
-  case <-tick.C:if err:=writeHealth(false);err!=nil{warning("health",err)}
+  case <-tick.C:if !emit(){return}
   }}
  }()
  <-ctx.Done()
