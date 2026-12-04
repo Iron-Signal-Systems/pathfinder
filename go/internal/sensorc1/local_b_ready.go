@@ -80,7 +80,7 @@ func localReadyTake(s *localReadySegment,ready map[string]bool,capacity,share in
 }
 
 func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,maxWait time.Duration,onProgress func(BVerificationProgress))(LocalBResult,error){
-    return RunLocalCommitReadyBAdaptive(parent,root,r,manifest,socket,role,LocalReadyBOptions{MinSQLWorkers:2,MaxSQLWorkers:8,MaxWait:maxWait},onProgress)
+    return RunLocalCommitReadyBAdaptive(parent,root,r,manifest,socket,role,LocalReadyBOptions{MinSQLWorkers:1,MaxSQLWorkers:32,MaxWait:maxWait},onProgress)
 }
 
 // A NOTIFY is a wakeup only. The coordinator discovers committed batch
@@ -88,7 +88,7 @@ func RunLocalCommitReadyB(parent context.Context,root string,r LocalFrozenRoster
 // once; workers independently prove assigned groups in their own snapshots.
 // No source payloads, writer plans or SQL writes cross this boundary.
 func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFrozenRoster,manifest,socket,role string,o LocalReadyBOptions,onProgress func(BVerificationProgress))(result LocalBResult,err error){
-    if parent==nil||o.MaxWait<=0||o.MinSQLWorkers<2||o.MaxSQLWorkers<o.MinSQLWorkers||o.MaxSQLWorkers>8{return result,errors.New("C1 ready B: invalid worker bounds or deadline")}
+    if parent==nil||o.MaxWait<=0||o.MinSQLWorkers<1||o.MaxSQLWorkers<o.MinSQLWorkers||o.MaxSQLWorkers>32{return result,errors.New("C1 ready B: invalid worker bounds or deadline")}
     began:=time.Now()
     validate:=validateLocalFrozenInventory
     if o.ReceiverReadyDir!=""{root=o.ReceiverReadyDir;validate=validateLocalFrozenRoster}
