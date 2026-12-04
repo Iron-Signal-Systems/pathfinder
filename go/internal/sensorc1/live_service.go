@@ -11,6 +11,7 @@ import (
  "path/filepath"
  "strings"
  "sync"
+ "sync/atomic"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
@@ -25,7 +26,8 @@ import (
 type LiveOptions struct {
  Directory, StateDir, Socket, Role, Side, Authorization string
  Sensor LiveSensor
- Workers int
+ Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
+ MinWorkers, MaxWorkers int
  PollInterval time.Duration
  Report func(LiveProgress)
 }
@@ -109,73 +111,71 @@ func liveRegister(ctx context.Context,o LiveOptions,query func(context.Context,s
 // originals plus a bounded queue are admitted. One scan drains before
 // another starts, so a key cannot be scheduled twice within one process.
 func RunLive(ctx context.Context,o LiveOptions)(err error){
- if ctx==nil||o.Workers<1||o.Workers>16||o.PollInterval<time.Second||o.PollInterval>time.Minute||o.Authorization!=CloneWriteAuthorization||
+ minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
+ if ctx==nil||!valid||o.PollInterval<time.Second||o.PollInterval>time.Minute||o.Authorization!=CloneWriteAuthorization||
  (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
  if o.Directory==o.StateDir||strings.HasPrefix(o.StateDir,o.Directory+"/")||strings.HasPrefix(o.Directory,o.StateDir+"/"){return errors.New("C1 live: state and custody must be separate")}
  unlock,err:=lockLiveState(o.StateDir);if err!=nil{return err};defer unlock()
- workers:=make([]liveWorker,0,o.Workers)
- defer func(){for _,w:=range workers{w.close()}}()
- var dbOID string
- for i:=0;i<o.Workers;i++{
-  var oid string
-  if o.Side=="a"{
-   w,e:=OpenLocalPGWriter(ctx,o.Socket,o.Role,o.Authorization);if e!=nil{return e}
-   workers=append(workers,&liveA{w,o})
-   oid,err=liveRegister(ctx,o,w.conn.QueryRow)
-  }else{
-   v,e:=OpenLocalPGVerifier(ctx,o.Socket,o.Role);if e!=nil{return e}
-   workers=append(workers,&liveB{v,o})
-   oid,err=liveRegister(ctx,o,v.conn.QueryRow)
-  }
-  if err!=nil{return err}
-  if dbOID!=""&&dbOID!=oid{return errors.New("C1 live: database identity differs across workers")};dbOID=oid
- }
+ first,dbOID,err:=openLiveWorker(ctx,o)
+ if err!=nil{return err}
+ // Transfer ownership only after the state binding has been validated.
+ defer func(){if first!=nil{first.close()}}()
  // Side, target DB and registered sensor must stay constant across restarts.
  binding,err:=json.Marshal([]string{"pathfinder-live-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
  path:=filepath.Join(o.StateDir,".binding")
  ok,err:=liveDone(path,binding);if err!=nil{return err}
  if !ok{if err=livePublish(path,binding);err!=nil{return err}}
+ pool:=newLivePool(ctx,minWorkers,maxWorkers,first,func(c context.Context)(liveWorker,error){
+  w,oid,e:=openLiveWorker(c,o)
+  if e!=nil{return nil,e}
+  if oid!=dbOID{w.close();return nil,errors.New("C1 live: database identity differs across workers")}
+  return w,nil
+ },o.Side)
+ first=nil
+ defer pool.close()
  discovery:=liveDiscovery{}
  for{
   if ctx.Err()!=nil{return nil}
+  if pool.ctx.Err()!=nil{return context.Cause(pool.ctx)}
   keys,full:=discovery.next(o.Directory,time.Now())
-  progress,err:=liveScanKeys(ctx,o,workers,keys,full)
+  progress,err:=liveScanKeys(o,pool,keys,full)
   discovery.deferred=progress.Deferred>0
   if o.Report!=nil{o.Report(progress)}
   if err!=nil{if ctx.Err()!=nil{return nil};return err}
   timer:=time.NewTimer(o.PollInterval)
-  select{case <-ctx.Done():timer.Stop();return nil;case <-timer.C:}
+  select{case <-pool.ctx.Done():timer.Stop();if ctx.Err()!=nil{return nil};return context.Cause(pool.ctx);case <-timer.C:}
  }
 }
-func liveScan(parent context.Context,o LiveOptions,workers []liveWorker)(LiveProgress,error){return liveScanKeys(parent,o,workers,nil,true)}
-func liveScanKeys(parent context.Context,o LiveOptions,workers []liveWorker,keys []string,full bool)(LiveProgress,error){
+func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProgress,error){
  progress:=LiveProgress{Side:o.Side}
  if !full&&len(keys)==0{return progress,nil}
- ctx,cancel:=context.WithCancel(parent);defer cancel()
- jobs:=make(chan string,len(workers))
- var wg sync.WaitGroup
+ ctx:=pool.ctx
  var mu sync.Mutex
- var first error
- fail:=func(e error){mu.Lock();if first==nil{first=e;cancel()};mu.Unlock()}
- for _,worker:=range workers{
-  wg.Add(1)
-  go func(w liveWorker){defer wg.Done()
-   for key:=range jobs{
-    if ctx.Err()!=nil{return}
-    r,e:=sensoringest.ReadReadyReceipt(o.Directory,key)
-    if e!=nil{fail(e);return}
-    if r.SensorID!=o.Sensor.SensorID{fail(errors.New("C1 live: unregistered READY sensor"));return}
-    marker,e:=liveMarker(o,r);if e!=nil{fail(e);return}
-    path:=filepath.Join(o.StateDir,key+".done")
-    done,e:=liveDone(path,marker);if e!=nil{fail(e);return}
-    if done{continue}
-    done,e=w.process(ctx,key,r);if e!=nil{fail(e);return}
-    if done{if e=livePublish(path,marker);e!=nil{fail(e);return}}
-    mu.Lock();if done{progress.Completed++;progress.Records+=int64(r.RecordCount)}else{progress.Deferred++};mu.Unlock()
-   }
-  }(worker)
+ var outstanding atomic.Int64
+ outstanding.Store(1) // submission sentinel; workers may finish while discovery runs
+ drained:=make(chan struct{})
+ finished:=func(){if outstanding.Add(-1)==0{close(drained)}}
+ submit:=func(key string)error{
+  outstanding.Add(1)
+  job:=func(w liveWorker){
+   defer finished()
+   if ctx.Err()!=nil{return}
+   r,e:=sensoringest.ReadReadyReceipt(o.Directory,key)
+   if e!=nil{pool.cancel(e);return}
+   if r.SensorID!=o.Sensor.SensorID{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
+   marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
+   path:=filepath.Join(o.StateDir,key+".done")
+   done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
+   if done{return}
+   done,e=w.process(ctx,key,r);if e!=nil{pool.cancel(e);return}
+   if done{if e=livePublish(path,marker);e!=nil{pool.cancel(e);return}}
+   mu.Lock()
+   if done{progress.Completed++;progress.Records+=int64(r.RecordCount);pool.records.Add(int64(r.RecordCount));pool.units.Add(1)}else{progress.Deferred++}
+   mu.Unlock()
+  }
+  select{case <-ctx.Done():finished();return context.Cause(ctx);case pool.jobs<-job:return nil}
  }
  scan:=func()error{
   if !full{
@@ -187,7 +187,7 @@ func liveScanKeys(parent context.Context,o LiveOptions,workers []liveWorker,keys
     i,e:=os.Lstat(filepath.Join(o.Directory,key+".ready.json"))
     if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
     if !i.Mode().IsRegular(){return errors.New("C1 live: invalid hinted READY object")}
-    select{case <-ctx.Done():return ctx.Err();case jobs<-key:}
+    if e:=submit(key);e!=nil{return e}
    }
    return nil
   }
@@ -198,12 +198,16 @@ func liveScanKeys(parent context.Context,o LiveOptions,workers []liveWorker,keys
     if !strings.HasSuffix(entry.Name(),".ready.json"){continue}
     key:=strings.TrimSuffix(entry.Name(),".ready.json")
     if !localDigest(key)||!entry.Type().IsRegular(){return errors.New("C1 live: invalid READY namespace")}
-    select{case <-ctx.Done():return ctx.Err();case jobs<-key:}
+    if e:=submit(key);e!=nil{return e}
    }
    if e==io.EOF{return nil};if e!=nil{return e}
   }
  }
- if e:=scan();e!=nil{fail(e)}
- close(jobs);wg.Wait()
- return progress,first
+ if e:=scan();e!=nil{pool.cancel(e)}
+ finished()
+ // Cancellation can abandon queued work. There is no waiter goroutine or
+ // success checkpoint for those jobs; restart reconciliation retries them.
+ select{case <-drained:case <-ctx.Done():}
+ mu.Lock();defer mu.Unlock()
+ return progress,context.Cause(ctx)
 }

@@ -41,7 +41,7 @@ func TestActualPostgres18ContinuousV6(t *testing.T){
   return key
  }
  first:=publish("first",1)
- a:=LiveOptions{Directory:ready,StateDir:aState,Socket:socket,Role:"pathfinder_app",Side:"a",Authorization:CloneWriteAuthorization,Sensor:sensor,Workers:2,PollInterval:time.Second}
+ a:=LiveOptions{Directory:ready,StateDir:aState,Socket:socket,Role:"pathfinder_app",Side:"a",Authorization:CloneWriteAuthorization,Sensor:sensor,MinWorkers:1,MaxWorkers:16,PollInterval:time.Second}
  b:=a;b.StateDir=bState;b.Role="pathfinder_c1_verifier";b.Side="b"
  type running struct{stop context.CancelFunc;done chan error;progress chan LiveProgress}
  start:=func(o LiveOptions)*running{
