@@ -1,6 +1,9 @@
 package sensoringest
 
 import (
+    "crypto/sha256"
+    "encoding/hex"
+    "strings"
     "bytes"
     "errors"
     "os"
@@ -34,4 +37,21 @@ func TestReadyRawCustodyAndRecovery(t *testing.T){
     if err=os.WriteFile(payload,tampered,0440);err!=nil{t.Fatal(err)}
     if err=os.Chmod(payload,0440);err!=nil{t.Fatal(err)}
     if _,_,err=ReadReady(dir,key);!errors.Is(err,ErrCustodyCorrupt){t.Fatalf("tamper accepted: %v",err)}
+}
+
+func TestPinnedCustodyRejectsMismatchBeforePublication(t *testing.T){
+    dir:=filepath.Join(t.TempDir(),"ready")
+    if err:=os.Mkdir(dir,0750);err!=nil{t.Fatal(err)}
+    if err:=os.Chmod(dir,0750);err!=nil{t.Fatal(err)}
+    s,err:=OpenReadyCustody(dir);if err!=nil{t.Fatal(err)}
+    raw:=[]byte("{"+stamp+`,"schema_version":"5","sensor_id":"sensor-a","observed":{},"context":{},"enrichment":{}}`+"\n")
+    b:=Batch{SensorID:"sensor-a",Stream:Observations,SchemaVersion:"5",BatchID:"pinned",Payload:raw}
+    sum:=sha256.Sum256(raw)
+    digest:=hex.EncodeToString(sum[:])
+    for _,test:=range []struct{hash string;count int}{{strings.Repeat("0",64),1},{digest,2}}{
+        if _,err=s.PreservePinned(b,test.hash,test.count);!errors.Is(err,ErrInvalidBatch){t.Fatalf("invalid pin accepted: %v",err)}
+        entries,e:=os.ReadDir(dir);if e!=nil||len(entries)!=0{t.Fatalf("mismatched pin created custody: %v %v",entries,e)}
+    }
+    r,err:=s.PreservePinned(b,digest,1)
+    if err!=nil||r.SHA256!=digest||r.RecordCount!=1{t.Fatalf("valid pin: %+v %v",r,err)}
 }
