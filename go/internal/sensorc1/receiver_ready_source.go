@@ -62,8 +62,10 @@ func prepareReceiverReady(r LocalFrozenRoster,j receiverReadyOriginal)(sensorsor
 // Dispatch only published originals. No workers block waiting for receiver
 // custody. The same downstream admission credits and adaptive SQL pool
 // used in benchmark 12 bound projection and SQL work.
-func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,manifest string,prepareMax int,maxWait time.Duration,emit func(sensorsor.BatchSQL)error,blocked func()int)(FrozenSummary,error){
+func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,manifest string,prepareMax int,maxWait time.Duration,emit func(sensorsor.BatchSQL)error,blocked func()int,creditOptions ...*localSourceCredits)(FrozenSummary,error){
     if parent==nil||prepareMax<1||prepareMax>32||maxWait<=0||emit==nil{return FrozenSummary{},errors.New("invalid receiver READY source configuration")}
+    var credits *localSourceCredits
+    if len(creditOptions)>0{credits=creditOptions[0]}
     summary,err:=validateLocalFrozenRoster(parent,dir,r,manifest);if err!=nil{return summary,err}
     originals,err:=receiverReadyOriginals(dir,r);if err!=nil{return summary,err}
     ctx,cancel:=context.WithCancel(parent);defer cancel()
@@ -81,8 +83,9 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
             case j,ok:=<-jobs:
                 if !ok{return}
                 busy(true)
+                if credits!=nil{if e:=credits.reserve(ctx,j.batch.Records,j.batch.Bytes);e!=nil{busy(false);fail(e);return}}
                 release,e:=admission.acquire(ctx)
-                if e!=nil{busy(false);fail(e);return}
+                if e!=nil{if credits!=nil{_ = credits.release(j.batch.Records,j.batch.Bytes)};busy(false);fail(e);return}
                 began:=time.Now()
                 plan,e:=prepareReceiverReady(r,j)
                 prep:=time.Since(began)
@@ -90,7 +93,7 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
                 began=time.Now()
                 if e==nil{e=emit(plan)}
                 busy(false)
-                if e!=nil{fail(fmt.Errorf("C1 READY %s: %w",j.key,e));return}
+                if e!=nil{if credits!=nil{_ = credits.release(j.batch.Records,j.batch.Bytes)};fail(fmt.Errorf("C1 READY %s: %w",j.key,e));return}
                 mu.Lock()
                 summary.Batches++;summary.Records+=int64(j.batch.Records);summary.ByStream[j.segment.stream]+=int64(j.batch.Records)
                 summary.LocalPrepareTime+=prep;summary.LocalAdmissionTime+=time.Since(began)
@@ -151,13 +154,14 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
 func RunLocalReceiverWriter(ctx context.Context,dir string,r LocalFrozenRoster,manifest,socket,role,authorization string,maxWait time.Duration,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
     var summary FrozenSummary
     if authorization!=CloneWriteAuthorization||o.PreparationWorkers<1||o.PreparationWorkers>32||o.BulkGroupRecords<=0{return summary,LocalPoolMetrics{},errors.New("receiver READY writer requires explicit clone authorization and bulk pool")}
+    credits:=newLocalSourceCredits(localBulkBudgetRecords,localBulkBudgetSourceBytes)
     source:=func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
         var e error
-        summary,e=streamReceiverReady(c,dir,r,manifest,o.PreparationWorkers,maxWait,emit,blocked)
+        summary,e=streamReceiverReady(c,dir,r,manifest,o.PreparationWorkers,maxWait,emit,blocked,credits)
         return e
     }
     limits:=defaultLocalBulkLimits();limits.Records=o.BulkGroupRecords
-    metrics,err:=runLocalBulkPool(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)},source)
+    metrics,err:=runLocalBulkPoolWithCredits(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)},source,credits)
     return summary,metrics,err
 }
 
