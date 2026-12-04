@@ -29,7 +29,7 @@ func TestSealAndArtifactProof(t *testing.T){
     for _,raw:=range [][]byte{nil,[]byte("{}"),[]byte("{}\n\n")}{
         if _,_,e=Seal("Gateway","observations","5","batch",raw);e==nil{t.Fatal("invalid input accepted")}
     }
-    if _,_,e=Seal("Gateway","observations","6","batch",[]byte("{}\n"));e==nil{t.Fatal("unapproved schema accepted")}
+    if _,_,e=Seal("Gateway","observations","7","batch",[]byte("{}\n"));e==nil{t.Fatal("unapproved schema accepted")}
 }
 func TestDeliveryExactReceiptAndReplay(t *testing.T){
     d,encoded,e:=Seal("Gateway","observations","5","batch-002",bytes.Repeat([]byte("{\"x\":1}\n"),100))

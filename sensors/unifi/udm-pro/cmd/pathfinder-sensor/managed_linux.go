@@ -44,7 +44,7 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
   for _,l:=range lanes{err=errors.Join(err,l.writer.Close())};return nil,err
  }
  for _,stream:=range managedStreams{
-  version:="1";if stream=="observations"{version="5"}else if stream=="health"{version="2"}
+  version:="1";if stream=="observations"{version=sender.ManagedObservationVersion}else if stream=="health"{version="2"}
   l:=c.Lanes[stream]
   spool,err:=sender.OpenReleaseSpoolWithBudget(filepath.Join(c.Root,"release",stream),c.SensorID,stream,version,l.ReleaseBytes,budget)
   if err!=nil{return fail(err)}
@@ -137,7 +137,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }()
  }
  launch("observations",func(cctx context.Context)error{
-  return capture.Observe(cctx,capture.Options{ObservationSchema:"5",Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+  return capture.Observe(cctx,capture.Options{ObservationSchema:sender.ManagedObservationVersion,Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
  })
  launch("conntrack",conn.Run)
  launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})

@@ -68,9 +68,13 @@ func validDigest(s string) bool {
     b,e:=hex.DecodeString(s)
     return e==nil&&len(b)==sha256.Size&&s==strings.ToLower(s)
 }
+// ManagedObservationVersion is the first managed deployment profile.
+// Historical V5 remains supported by the transport for offline replay.
+const ManagedObservationVersion = "6"
+
 func supported(stream,version string) bool {
     switch stream {
-    case "observations": return version=="5"
+    case "observations": return version=="5"||version==ManagedObservationVersion
     case "conntrack","identity": return version=="1"
     case "health": return version=="2"
     default:return false

@@ -122,7 +122,7 @@ func(p *Pool) RunService(ctx context.Context,c ServiceConfig,transport DeliveryT
  // Prevent accidental delivery of stale data from another sensor using
  // the configured certificate, even if its receiver would reject it.
  headers,err:=p.pendingHeaders();if err!=nil{return err}
- for _,h:=range headers{if h.d.SensorID!=sensor{return ErrConflict}}
+ for _,h:=range headers{if h.d.SensorID!=sensor||managed&&h.d.Stream=="observations"&&h.d.SchemaVersion!=ManagedObservationVersion{return ErrConflict}}
  c.Delivery.Report=counters.delivery;c.Rollover.Report=counters.rollover
  child,cancel:=context.WithCancel(ctx);defer cancel()
  started:=time.Now().UTC()
@@ -148,7 +148,11 @@ func(p *Pool) RunService(ctx context.Context,c ServiceConfig,transport DeliveryT
 
 // VerifyPoolSensor performs an offline namespace check including receipts.
 // It does not send data or mutate ownership.
-func(p *Pool) VerifyPoolSensor(sensor string)error{
+func(p *Pool) VerifyPoolSensor(sensor string)error{return p.verifyPoolSensor(sensor,false)}
+
+// Managed deployments must not silently adopt historical V5 batches or receipts.
+func(p *Pool) VerifyManagedPoolSensor(sensor string)error{return p.verifyPoolSensor(sensor,true)}
+func(p *Pool) verifyPoolSensor(sensor string,managed bool)error{
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil||!identity.MatchString(sensor){return errors.New("sender: invalid pool identity check")}
  entries,err:=os.ReadDir(p.root);if err!=nil{return err}
@@ -160,7 +164,7 @@ func(p *Pool) VerifyPoolSensor(sensor string)error{
    if h.d.SensorID!=sensor{return fmt.Errorf("%w: pool sensor differs",ErrConflict)}
   case strings.HasSuffix(name,".ack"):
    a,err:=p.receipt(strings.TrimSuffix(name,".ack"));if err!=nil{return err}
-   if a.Descriptor.SensorID!=sensor{return fmt.Errorf("%w: receipt sensor differs",ErrConflict)}
+   if a.Descriptor.SensorID!=sensor||managed&&a.Descriptor.Stream=="observations"&&a.Descriptor.SchemaVersion!=ManagedObservationVersion{return fmt.Errorf("%w: receipt sensor differs",ErrConflict)}
   }
  }
  return nil

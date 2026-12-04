@@ -81,13 +81,13 @@ func run(args []string)error{
   release:=filepath.Join(c.Root,"release",stream);active:=filepath.Join(c.Root,"active",stream)
   if err=privateDirectory(release);err!=nil{return err}
   if err=privateDirectory(active);err!=nil{return err}
-  v:="1";if stream=="observations"{v="5"}else if stream=="health"{v="2"}
+  v:="1";if stream=="observations"{v=sender.ManagedObservationVersion}else if stream=="health"{v="2"}
   s,err:=sender.OpenReleaseSpoolWithBudget(release,c.SensorID,stream,v,c.ReleaseBytes[stream],budget);if err!=nil{return err}
   if err=s.VerifyManagedOrigin(active);err!=nil{return err}
   lanes=append(lanes,s)
  }
  p,err:=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget);if err!=nil{return err}
- if err=p.VerifyPoolSensor(c.SensorID);err!=nil{return errors.Join(err,p.Close())}
+ if err=p.VerifyManagedPoolSensor(c.SensorID);err!=nil{return errors.Join(err,p.Close())}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  pkiCtx,pkiStop:=context.WithCancel(ctx)
  pkiDone:=make(chan struct{})
