@@ -99,11 +99,9 @@ func(g *localAdaptiveGroup)retireLocked(){
     live:=0
     for _,state:=range g.active{if !state.retiring{live++}}
     if live<=g.min{return}
-    // Prefer idle workers; active workers finish the batch they own.
-    for _,busy:=range []bool{false,true}{
-        for ch,state:=range g.active{
-            if !state.retiring&&state.busy==busy{state.retiring=true;close(ch);g.stats.Retired++;return}
-        }
+    // Never signal retirement to a busy worker. Retirement is idle-only.
+    for ch,state:=range g.active{
+        if !state.retiring&&!state.busy{state.retiring=true;close(ch);g.stats.Retired++;return}
     }
 }
 func(g *localAdaptiveGroup)control(){
@@ -134,10 +132,13 @@ func(g *localAdaptiveGroup)control(){
             // telemetry suppresses growth, but existing work still drains.
             sqlGrow,sqlRetire:=true,false
             if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(time.Now(),len(g.active),busy,pending)}
-            if retire||sqlRetire||time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
+            // CPU and throughput pressure suppress growth, never remove
+            // productive capacity during an active queue drain. Retire only
+            // after the entire pool has remained idle for its idle interval.
+            if time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
-            }else if grow&&sqlGrow&&pressure>=2{
+            }else if grow&&sqlGrow&&!retire&&!sqlRetire&&pressure>=2{
                 g.startLocked()
                 pressure=0
             }
