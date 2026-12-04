@@ -142,11 +142,21 @@ func ValidateArtifact(d Descriptor,encoded []byte)error{
 type Client struct{
     endpoint string
     http *http.Client
+    expires time.Time
 }
 // NewClient has no system trust fallback, no proxy and no redirect. The
 // receiver's certificate must match the explicitly configured server name.
 // A dedicated client certificate is required; authorization is server-side.
 func NewClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration)(*Client,error){
+    return newClient(endpoint,serverName,roots,certificate,timeout,nil)
+}
+// NewClientWithRevocation requires a current CRL for every non-anchor
+// certificate on at least one normally verified server chain.
+func NewClientWithRevocation(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy)(*Client,error){
+    if policy==nil{return nil,ErrRevocation}
+    return newClient(endpoint,serverName,roots,certificate,timeout,policy)
+}
+func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy)(*Client,error){
     u,e:=url.Parse(endpoint)
     if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=BatchPath||u.RawPath!=""||
         u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil||serverName==""||
@@ -156,7 +166,18 @@ func NewClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.C
     tr:=&http.Transport{TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
         ServerName:serverName,RootCAs:roots.Clone(),Certificates:[]tls.Certificate{certificate}},
         MaxIdleConns:8,MaxIdleConnsPerHost:8,IdleConnTimeout:60*time.Second}
-    return &Client{endpoint:u.String(),http:&http.Client{Transport:tr,Timeout:timeout,
+    var expires time.Time
+    if policy!=nil{
+        leaf,e:=x509.ParseCertificate(certificate.Certificate[0]);if e!=nil{return nil,e}
+        expires=policy.ExpiresAt();if leaf.NotAfter.Before(expires){expires=leaf.NotAfter}
+        if !time.Now().Before(expires){return nil,ErrRevocation}
+        tr.TLSClientConfig.VerifyConnection=func(state tls.ConnectionState)error{return policy.VerifyConnection(state,time.Now())}
+        // Fresh verification before every request in strict mode. Until a
+        // verified connection lifetime cache exists, do not reuse a TLS
+        // channel across certificate or revocation validity boundaries.
+        tr.DisableKeepAlives=true
+    }
+    return &Client{endpoint:u.String(),expires:expires,http:&http.Client{Transport:tr,Timeout:timeout,
         CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}},nil
 }
 func(c *Client) CloseIdleConnections(){if c!=nil&&c.http!=nil{c.http.CloseIdleConnections()}}
@@ -167,6 +188,11 @@ func(c *Client) CloseIdleConnections(){if c!=nil&&c.http!=nil{c.http.CloseIdleCo
 func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt,error){
     var zero Receipt
     if c==nil||c.http==nil||ctx==nil{return zero,errors.New("sender: delivery requires client and context")}
+    if !c.expires.IsZero(){
+        if !time.Now().Before(c.expires){return zero,ErrRevocation}
+        var cancel context.CancelFunc
+        ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
+    }
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}
     req,e:=http.NewRequestWithContext(ctx,http.MethodPost,c.endpoint,bytes.NewReader(encoded))
