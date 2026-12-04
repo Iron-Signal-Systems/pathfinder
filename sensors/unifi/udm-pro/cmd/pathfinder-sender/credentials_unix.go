@@ -18,7 +18,8 @@ type credentialGeneration struct{
  client *sender.Client
  policy *sender.RevocationPolicy
  certHash,caHash,crlHash [32]byte
- caPEM,crlPEM []byte
+ caPEM,crlPEM,intermediatePEM []byte
+ intermediateHash [32]byte
  expiry time.Time
  ctx context.Context
  cancel context.CancelFunc
@@ -39,7 +40,7 @@ type credentialManager struct{
  mu sync.RWMutex
  current *credentialGeneration
  previousPolicy *sender.RevocationPolicy
- trustHash [32]byte
+ trustHash,intermediateHash [32]byte
  initialized bool
  generation uint64
  checked time.Time
@@ -59,10 +60,12 @@ func loadGeneration(c Config)(*credentialGeneration,error){
  if !roots.AppendCertsFromPEM(ca){return nil,errors.New("invalid explicit receiver CA trust")}
  crl,err:=readCredential(c.ReceiverCRL,false);if err!=nil{return nil,err}
  policy,err:=sender.ParseRevocationPolicy(crl,now);if err!=nil{return nil,err}
- if err=policy.VerifyIssuerSignatures(ca);err!=nil{return nil,err}
+ var intermediate []byte
+ if c.ReceiverIntermediates!=""{intermediate,err=readCredential(c.ReceiverIntermediates,false);if err!=nil{return nil,err}}
+ if err=policy.VerifyIssuerChains(ca,intermediate);err!=nil{return nil,err}
  client,err:=sender.NewClientWithRevocation(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds),policy);if err!=nil{return nil,err}
  ctx,cancel:=context.WithCancel(context.Background())
- return &credentialGeneration{client:client,policy:policy,certHash:sha256.Sum256(certPEM),caHash:sha256.Sum256(ca),crlHash:sha256.Sum256(crl),expiry:leaf.NotAfter,ctx:ctx,cancel:cancel,caPEM:ca,crlPEM:crl},nil
+ return &credentialGeneration{client:client,policy:policy,certHash:sha256.Sum256(certPEM),caHash:sha256.Sum256(ca),crlHash:sha256.Sum256(crl),expiry:leaf.NotAfter,ctx:ctx,cancel:cancel,caPEM:ca,crlPEM:crl,intermediatePEM:intermediate,intermediateHash:sha256.Sum256(intermediate)},nil
 }
 func(g *credentialGeneration) close(){
  if g!=nil{g.cancel();g.client.CloseIdleConnections()}
@@ -71,7 +74,7 @@ func(m *credentialManager) refresh()error{
  next,err:=loadGeneration(m.config)
  m.mu.Lock();defer m.mu.Unlock()
  m.checked=time.Now().UTC()
- if err==nil&&m.initialized&&next.caHash!=m.trustHash{err=errors.New("sender trust anchor changes require controlled restart")}
+ if err==nil&&m.initialized&&(next.caHash!=m.trustHash||next.intermediateHash!=m.intermediateHash){err=errors.New("sender trust anchor changes require controlled restart")}
  if err==nil{err=next.policy.AdvancesFrom(m.previousPolicy)}
  if err==nil{err=checkpointCRL(m.config.CRLCheckpoint,next,m.checkOnly)}
  if err!=nil{
@@ -82,7 +85,7 @@ func(m *credentialManager) refresh()error{
   next.close();return nil
  }
  m.current.close()
- m.current=next;m.previousPolicy=next.policy;m.trustHash=next.caHash;m.initialized=true;m.generation++
+ m.current=next;m.previousPolicy=next.policy;m.trustHash=next.caHash;m.intermediateHash=next.intermediateHash;m.initialized=true;m.generation++
  return nil
 }
 func(m *credentialManager) Deliver(ctx context.Context,d sender.Descriptor,b []byte)(sender.Receipt,error){

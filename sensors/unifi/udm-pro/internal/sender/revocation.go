@@ -102,26 +102,46 @@ func(p *RevocationPolicy) VerifyConnection(state tls.ConnectionState,now time.Ti
  return ErrRevocation
 }
 
-// VerifyIssuerSignatures authenticates checkpoint material independently
-// of a live server connection. Only explicit trusted direct CA issuers
-// are accepted in this initial persisted checkpoint contract.
-func(p *RevocationPolicy) VerifyIssuerSignatures(caPEM []byte)error{
- var issuers []*x509.Certificate
- for len(bytes.TrimSpace(caPEM))>0{
-  caPEM=bytes.TrimSpace(caPEM)
-  if !bytes.HasPrefix(caPEM,[]byte("-----BEGIN CERTIFICATE-----")){return ErrRevocation}
-  block,rest:=pem.Decode(caPEM)
-  if block==nil||block.Type!="CERTIFICATE"||len(block.Headers)!=0{return ErrRevocation}
+// ParseCABundle accepts only explicit CA certificates; intermediate material
+// is never inserted into the TLS trust-anchor pool.
+func ParseCABundle(raw []byte)([]*x509.Certificate,error){
+ var certs []*x509.Certificate
+ for len(bytes.TrimSpace(raw))>0{
+  raw=bytes.TrimSpace(raw)
+  if !bytes.HasPrefix(raw,[]byte("-----BEGIN CERTIFICATE-----")){return nil,ErrRevocation}
+  block,rest:=pem.Decode(raw)
+  if block==nil||block.Type!="CERTIFICATE"||len(block.Headers)!=0{return nil,ErrRevocation}
   cert,err:=x509.ParseCertificate(block.Bytes)
-  if err!=nil||!cert.IsCA{return ErrRevocation}
-  issuers=append(issuers,cert);caPEM=rest
+  if err!=nil||!cert.IsCA||!cert.BasicConstraintsValid{return nil,ErrRevocation}
+  certs=append(certs,cert);raw=rest
+  if len(certs)>32{return nil,ErrRevocation}
  }
- if len(issuers)==0{return ErrRevocation}
+ if len(certs)==0{return nil,ErrRevocation}
+ return certs,nil
+}
+func(p *RevocationPolicy) VerifyIssuerSignatures(caPEM []byte)error{
+ return p.VerifyIssuerChains(caPEM,nil)
+}
+// VerifyIssuerChains authenticates each CRL against a configured root or
+// an explicitly supplied intermediate that chains to a root at issuance.
+// Historical signed CRLs remain comparable after their expiry. TLS still
+// independently validates the live server chain and all non-anchor serials.
+func(p *RevocationPolicy) VerifyIssuerChains(rootPEM,intermediatePEM []byte)error{
+ roots,err:=ParseCABundle(rootPEM);if err!=nil{return err}
+ rootPool,interPool:=x509.NewCertPool(),x509.NewCertPool()
+ for _,cert:=range roots{rootPool.AddCert(cert)}
+ issuers:=append([]*x509.Certificate(nil),roots...)
+ if len(intermediatePEM)>0{
+  inter,err:=ParseCABundle(intermediatePEM);if err!=nil{return err}
+  for _,cert:=range inter{interPool.AddCert(cert)}
+  issuers=append(issuers,inter...)
+ }
  for _,list:=range p.lists{
   valid:=false
   for _,issuer:=range issuers{
-   if bytes.Equal(list.RawIssuer,issuer.RawSubject)&&bytes.Equal(list.AuthorityKeyId,issuer.SubjectKeyId)&&
-    issuer.KeyUsage&x509.KeyUsageCRLSign!=0&&list.CheckSignatureFrom(issuer)==nil{valid=true;break}
+   if !bytes.Equal(list.RawIssuer,issuer.RawSubject)||!bytes.Equal(list.AuthorityKeyId,issuer.SubjectKeyId)||
+    issuer.KeyUsage&x509.KeyUsageCRLSign==0||list.CheckSignatureFrom(issuer)!=nil{continue}
+   if _,err=issuer.Verify(x509.VerifyOptions{Roots:rootPool,Intermediates:interPool,CurrentTime:list.ThisUpdate,KeyUsages:[]x509.ExtKeyUsage{x509.ExtKeyUsageAny}});err==nil{valid=true;break}
   }
   if !valid{return ErrRevocation}
  }

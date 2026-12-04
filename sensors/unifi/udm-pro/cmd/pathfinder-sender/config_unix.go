@@ -38,6 +38,10 @@ type Config struct{
  TrustCA string `json:"trust_ca"`
  ReceiverCRL string `json:"receiver_crl"`
  CRLCheckpoint string `json:"crl_checkpoint"`
+ ReceiverIntermediates string `json:"receiver_intermediates,omitempty"`
+ CRLSourceURL string `json:"crl_source_url,omitempty"`
+ CRLSourceCA string `json:"crl_source_ca,omitempty"`
+ CRLRefreshSeconds int64 `json:"crl_refresh_seconds,omitempty"`
 }
 var streams=[]string{"observations","conntrack","identity","health"}
 var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -53,6 +57,11 @@ func(c Config) validate()error{
  !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||!validPath(c.CRLCheckpoint)||c.CRLCheckpoint==c.ReceiverCRL||c.CRLCheckpoint==c.Certificate||c.CRLCheckpoint==c.PrivateKey||c.CRLCheckpoint==c.TrustCA||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
   return errors.New("invalid sender configuration")
  }
+ if c.ReceiverIntermediates!=""&&!validPath(c.ReceiverIntermediates){return errors.New("invalid receiver intermediate path")}
+ if c.CRLSourceURL!=""{
+  u,err:=url.Parse(c.CRLSourceURL)
+  if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path==""||u.User!=nil||u.Fragment!=""||u.RawQuery!=""||u.ForceQuery||!validPath(c.CRLSourceCA)||!validInterval(c.CRLRefreshSeconds){return errors.New("invalid CRL acquisition policy")}
+ }else if c.CRLSourceCA!=""||c.CRLRefreshSeconds!=0{return errors.New("CRL source configuration is incomplete")}
  for _,s:=range streams{if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
  u,err:=url.Parse(c.Endpoint)
  if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=sender.BatchPath||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender receiver endpoint")}

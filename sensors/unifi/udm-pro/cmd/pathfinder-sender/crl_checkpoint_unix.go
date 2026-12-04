@@ -39,7 +39,7 @@ func checkpointCRL(path string,g *credentialGeneration,checkOnly bool)error{
   if _,e:=os.Lstat(path);!errors.Is(e,os.ErrNotExist){return err}
  }else{
   old,err:=sender.ParseHistoricalRevocationPolicy(prior);if err!=nil{return err}
-  if err=old.VerifyIssuerSignatures(g.caPEM);err!=nil{return err}
+  if err=old.VerifyIssuerChains(g.caPEM,g.intermediatePEM);err!=nil{return err}
   if err=g.policy.AdvancesFrom(old);err!=nil{return err}
   if bytes.Equal(prior,g.crlPEM){
    if checkOnly{return nil}
