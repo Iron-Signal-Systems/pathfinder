@@ -5,6 +5,7 @@ package sensorc1
 // workers finish their owned batch before closing a connection or returning.
 import (
     "context"
+    "fmt"
     "sync"
     "time"
 )
@@ -110,6 +111,7 @@ func(g *localAdaptiveGroup)control(){
     defer tick.Stop()
     pressure,idle:=0,0
     var feedback localAdaptiveCPUFeedback
+    var lastReport time.Time
     closing:=g.stop
     draining:=false
     for{
@@ -118,7 +120,9 @@ func(g *localAdaptiveGroup)control(){
         case <-closing:draining=true;closing=nil
         case <-tick.C:
             pending:=g.pending()
-            retire,grow:=feedback.observe(g.sample())
+            sample:=g.sample()
+            retire,grow:=feedback.observe(sample)
+            now:=time.Now()
             g.mu.Lock()
             if draining&&len(g.active)==0{g.mu.Unlock();return}
             available,busy:=0,0
@@ -131,10 +135,11 @@ func(g *localAdaptiveGroup)control(){
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
             sqlGrow,sqlRetire:=true,false
-            if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(time.Now(),len(g.active),busy,pending,grow&&!retire)}
+            if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(now,len(g.active),busy,pending,grow&&!retire)}
             // CPU and throughput pressure suppress growth, never remove
             // productive capacity during an active queue drain. Retire only
             // after the entire pool has remained idle for its idle interval.
+            before:=len(g.active)
             if time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
@@ -142,7 +147,13 @@ func(g *localAdaptiveGroup)control(){
                 g.startLocked()
                 pressure=0
             }
+            after:=len(g.active)
+            report:=g.feedback!=nil&&(after!=before||now.Sub(lastReport)>=5*time.Second)
             g.mu.Unlock()
+            if report{
+                lastReport=now
+                fmt.Printf("PATHFINDER_C1_SQL_ADAPTIVE workers=%d busy=%d eligible=%d available=%d cpu_percent=%.1f cpu_known=%t cpu_growth=%t throughput_growth=%t added=%t\n",after,busy,pending,available,sample.busy,sample.known,grow&&!retire,sqlGrow&&!sqlRetire,after>before)
+            }
         }
     }
 }
