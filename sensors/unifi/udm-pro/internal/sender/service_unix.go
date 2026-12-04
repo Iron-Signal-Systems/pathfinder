@@ -161,7 +161,7 @@ func(p *Pool) verifyPoolSensor(sensor string,managed bool)error{
   switch{
   case strings.HasSuffix(name,".batch"):
    h,err:=p.readHeader(strings.TrimSuffix(name,".batch"));if err!=nil{return err}
-   if h.d.SensorID!=sensor{return fmt.Errorf("%w: pool sensor differs",ErrConflict)}
+   if h.d.SensorID!=sensor||managed&&h.d.Stream=="observations"&&h.d.SchemaVersion!=ManagedObservationVersion{return fmt.Errorf("%w: pool sensor or schema differs",ErrConflict)}
   case strings.HasSuffix(name,".ack"):
    a,err:=p.receipt(strings.TrimSuffix(name,".ack"));if err!=nil{return err}
    if a.Descriptor.SensorID!=sensor||managed&&a.Descriptor.Stream=="observations"&&a.Descriptor.SchemaVersion!=ManagedObservationVersion{return fmt.Errorf("%w: receipt sensor differs",ErrConflict)}
