@@ -1,0 +1,45 @@
+# Pathfinder V6 C220 isolated deployment
+
+This is a new development runtime, not RP1, and not an authorized production release. It uses the existing pathfinder-ingest and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
+
+## Build and stage
+
+CI publishes a same-source FreeBSD amd64 package and UDM-Pro Linux arm64 package. Obtain the exact full source SHA and each SHA256SUMS digest from the trusted CI run independently of the archive. Extract to new canonical absolute directories as root; verify that the package is root-owned and not writable by untrusted users. On C220 execute the trusted install script:
+
+    sh /absolute/package/install-files.sh /absolute/package EXACT_SHA TRUSTED_MANIFEST_SHA256
+
+The stage installs binaries in /usr/local/libexec/pathfinder-v6-EXACT_SHA and three new rc.d scripts. Existing runtime and service paths block installation. Partial failure requires inspection; no automatic deletion or overwrite. This does not enable or start any service.
+
+## Operator preflight (no automatic database changes)
+
+1. Confirm existing jail roots, literal receiver address and TLS port, registered Gateway identity and URI SAN, free space, PostgreSQL socket /tmp, available connections for up to 32 workers, and that no old C1 writer is active.
+2. Confirm pf-c1-receiver exists in the ingest jail, with primary group pf-c1-ready; matching numeric GID and read membership for pf-c1-sor and pf-c1-verifier in SoR. Reuse only verified existing identities. Receiver must be non-root.
+3. Provision a **new** receiver-owned /var/db/pathfinder-v6-ready (0750) in ingest and a fresh /mnt/pathfinder-v6-ready target in SoR. Mount host ingest custody read-only into SoR via nullfs. Prove both roles can read the receiver's 0440 files and neither can write the mount. Establish a persistent mount arrangement before boot enablement. No root-path or archive mounts.
+4. Provision separate fresh 0700 private state directories /var/db/pathfinder-v6-a and /var/db/pathfinder-v6-b owned by their respective roles. Never reuse them for a reset or different clone.
+5. As postgres, inspect clone identity, existing records, registered sensor UUID, writer and verifier privileges, canonical database denial and exact schema constraints. If and only if migration 0010 is absent and the original constraint matches, apply the packaged 0010 SQL in a transaction to pathfinder_c1_clone with psql -X -1 -v ON_ERROR_STOP=1. Verify validated sensor_batch_wire_schema_v6_check. Do not run on canonical pathfinder or the accepted baseline. Existing evidence remains unchanged. No database reset is included.
+6. Provision dedicated receiver server certificate/private key, sensor-client CA trust, and root-controlled allowed URI SAN to sensor ID JSON. Allow only the registered sensor. Verify server hostname/SAN, key permissions and sensor credentials. Receiver currently validates mTLS and identity mapping but lacks receiver-side client CRL enforcement; restrict this test endpoint to the authorized lab sensor. Revocation is a production blocker. Confirm firewall policy separately; package does not change it.
+
+## Disabled service configuration examples
+
+Set values in each jail's root-controlled rc.conf or rc.conf.d. Replace EXACT_SHA, RECEIVER_IP, certificate paths and REGISTERED_UUID with verified values. Do not copy placeholders verbatim. Flags must be simple whitespace-separated arguments without shell metacharacters or spaces in paths.
+
+In pathfinder-ingest:
+
+    pathfinder_v6_receiver_enable="NO"
+    pathfinder_v6_receiver_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
+    pathfinder_v6_receiver_flags="-listen RECEIVER_IP:9443 -server-cert /path/to/server.pem -server-key /path/to/server.key -client-ca /path/to/client-ca.pem -identities /path/to/identities.json -ready-dir /var/db/pathfinder-v6-ready"
+
+In pathfinder-sor:
+
+    pathfinder_v6_a_enable="NO"
+    pathfinder_v6_b_enable="NO"
+    pathfinder_v6_a_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
+    pathfinder_v6_b_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
+    pathfinder_v6_a_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-a -socket /tmp -role pf-c1-sor -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s"
+    pathfinder_v6_b_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-b -socket /tmp -role pf-c1-verifier -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s"
+
+Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. The rc scripts are untested on the actual C220; native daemon lifecycle and logging require hardware acceptance. No boot enable until accepted. Only then use UDM-Pro deployment plan/probe/register/activate with legacy collection stopped. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
+
+## Acceptance
+
+50k records/s target, 100k stretch, final B lag <=60s (preferred <=30s) measured on the C220, with RP1 unchanged. CI proves component/integration behavior, not actual FreeBSD service operation, PKI revocation, UDM firmware compatibility or hardware throughput.

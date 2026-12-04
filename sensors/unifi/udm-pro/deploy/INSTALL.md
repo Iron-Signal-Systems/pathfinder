@@ -1,6 +1,6 @@
 # Managed Pathfinder UDM-Pro deployment — development package
 
-This package is **not authorized for live deployment yet**. The managed runtime transports V5 observation records; V6 remains experimental. It does not replace the legacy ring automatically. RP1 is unchanged.
+This package is **not authorized for live deployment yet**. The managed runtime transports V6 observation records only; the V6 backend has passed disposable PostgreSQL integration, but device acceptance remains outstanding. It does not replace the legacy ring automatically. RP1 is unchanged.
 
 ## Package and target checks
 
@@ -33,7 +33,7 @@ Expected PASS markers explicitly indicate no capture/network/custody activation.
 
 After explicit approval and verified legacy collector shutdown, install the new units with no replacement of existing service files; daemon-reload; start the managed sensor first, then the sender. Confirm four producer origins, live collection, sender mTLS, durable READY receipts, exact replay, queue/coverage metrics, storage pressure and service restart. Do not enable at boot until acceptance. Rollback stops the new collection and sender, retains all managed custody and PKI checkpoint artifacts, and restores the prior approved service without deleting either evidence history. Do not silently change origin roots or checkpoint directory. No backend SQL or schema changes are included.
 
-The package is a development staging artifact. Receiver-side client revocation, automatic enrollment, target install/rollback scripts, complete V6 backend support and full device acceptance are still required.
+The package is a development staging artifact. Receiver-side client revocation, automatic enrollment, full device acceptance and receiver-side revocation enforcement are still required. Controlled install/rollback scripts and isolated continuous V6 backend support are present.
 
 ## Controlled registration and isolated activation
 
