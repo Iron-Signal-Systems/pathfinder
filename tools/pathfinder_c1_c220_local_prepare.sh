@@ -27,13 +27,13 @@ case "$profile" in
         source=$(mount -p | awk -v root="$root" '$3=="nullfs" && index($1,"/work/pathfinder/udm-pro-20261203-5m.")==1 {n=split($1,p,"/");if ($2==root "/mnt/" p[n] && index("," $4 ",", ",ro,")>0){print $1;found++}} END {exit found!=1}') || fail "missing unique 5m source mount"
         archive="/mnt/$(basename "$source")"
         partial=${PATHFINDER_C1_PRESERVE_AS:-pathfinder_c1_bench8_20261203}
-        printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_20261203$' || fail "invalid preservation name"
+        printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_202612(03|04)$' || fail "invalid preservation name"
         ;;
     full)
         source=/work/pathfinder/udm-pro-20261203-full/sealed
         archive=/mnt/udm-pro-20261203-full-sealed
         partial=${PATHFINDER_C1_PRESERVE_AS:-pathfinder_c1_bench14_20261203}
-        printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_20261203$' || fail "invalid preservation name"
+        printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_202612(03|04)$' || fail "invalid preservation name"
         [ -d "$source" ] && [ ! -L "$source" ] || fail "full sealed source missing"
         [ "${PATHFINDER_C1_SOURCE_MODE:-}" = receiver ] || fail "full archive requires receiver mode"
         ;;
@@ -60,7 +60,12 @@ sql(){ db=$1; shift; printf '%s\n' "$*" | admin "$db"; }
 [ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname IN ('$candidate','$partial');")" = 0 ] || fail "candidate or preservation name exists"
 [ "$(sql postgres "SELECT NOT datallowconn FROM pg_database WHERE datname='$accepted';")" = t ] || fail "accepted database must remain locked"
 [ "$(sql postgres "SELECT datallowconn FROM pg_database WHERE datname='$clone';")" = t ] || fail "current clone not connectable"
-[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('$accepted','$clone');")" = 0 ] || fail "active database sessions"
+clone_oid=$(sql postgres "SELECT oid FROM pg_database WHERE datname='$clone';")
+case "$clone_oid" in ''|*[!0-9]*) fail "invalid clone OID";; esac
+[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='$accepted' OR (datid=$clone_oid AND backend_type IS DISTINCT FROM 'autovacuum worker');")" = 0 ] || fail "unexpected active database sessions"
+# Autovacuum may legitimately be working on a large interrupted clone.
+# Do not terminate it before approval or repeatedly race its launcher.
+echo "PRESERVATION_CLONE_OID=$clone_oid"
 [ "$(sql postgres "SELECT count(*) FROM pg_roles WHERE rolname IN ('pf-c1-sor','pf-c1-verifier') AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls);")" = 2 ] || fail "unsafe roles"
 [ "$(sql postgres "SELECT count(*) FROM pg_database WHERE datname='pathfinder' AND NOT has_database_privilege('pf-c1-sor',oid,'CONNECT') AND NOT has_database_privilege('pf-c1-verifier',oid,'CONNECT');")" = 1 ] || fail "canonical isolation not proven"
 for role in pf-c1-sor pf-c1-verifier; do
@@ -171,10 +176,25 @@ if [ "$profile" = 5m ] || [ "$profile" = full ]; then
 fi
 [ "$(sha256 -q "$root$runtime/pathfinder-c1-local-dev")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
 [ "$(sha256 -q "$root$runtime/accepted-roster.json")" = "$roster_sha" ] || fail "installed roster mismatch"
+# Fence both databases before renaming; autovacuum cannot reconnect after
+# ALLOW_CONNECTIONS false. No client connections are forcibly terminated.
+candidate_oid=$(sql postgres "SELECT oid FROM pg_database WHERE datname='$candidate';")
+case "$candidate_oid" in ''|*[!0-9]*) fail "invalid candidate OID";; esac
+fence_database(){
+    name=$1; oid=$2
+    [ "$(sql postgres "SELECT oid FROM pg_database WHERE datname='$name';")" = "$oid" ] || fail "database identity drift: $name"
+    [ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datid=$oid AND backend_type IS DISTINCT FROM 'autovacuum worker';")" = 0 ] || fail "unexpected client sessions: $name"
+    sql postgres "ALTER DATABASE $name ALLOW_CONNECTIONS false;"
+    sql postgres "SELECT pid,pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE datid=$oid AND backend_type='autovacuum worker';"
+    [ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datid=$oid;")" = 0 ] || fail "database fence incomplete: $name (left locked for reconciliation)"
+    echo "DATABASE_FENCE_PASS name=$name oid=$oid"
+}
+fence_database "$clone" "$clone_oid"
+fence_database "$candidate" "$candidate_oid"
 [ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('$accepted','$clone','$candidate');")" = 0 ] || fail "active session before cutover"
-sql postgres "ALTER DATABASE $clone ALLOW_CONNECTIONS false;"
 sql postgres "ALTER DATABASE $clone RENAME TO $partial;"
 sql postgres "ALTER DATABASE $candidate RENAME TO $clone;"
+sql postgres "ALTER DATABASE $clone ALLOW_CONNECTIONS true;"
 sql postgres "GRANT CONNECT ON DATABASE $clone TO \"pf-c1-sor\",\"pf-c1-verifier\";"
 for role in pf-c1-sor pf-c1-verifier; do
     expected=off; [ "$role" = pf-c1-sor ] || expected=on
