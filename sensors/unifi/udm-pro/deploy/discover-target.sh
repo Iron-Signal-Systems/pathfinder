@@ -13,7 +13,7 @@ printf 'kernel=%s architecture=%s hostname=%s uid=%s\n' "$(uname -s)" "$(uname -
 pid1=$(cat /proc/1/comm 2>/dev/null || :)
 printf 'pid1=%s\n' "$pid1"
 [ "$pid1" = systemd ] || block 'systemd PID 1 required'
-for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt ln awk wc tr grep; do
+for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt ln awk wc tr grep sync; do
  command -v "$cmd" >/dev/null 2>&1 || block "required utility absent: $cmd"
 done
 if command -v systemctl >/dev/null 2>&1; then systemctl --version | head -n 1 || :; fi
