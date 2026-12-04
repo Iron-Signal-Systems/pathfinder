@@ -1,0 +1,223 @@
+//go:build linux || freebsd || darwin
+
+package sender
+
+import (
+ "bytes"
+ "context"
+ "crypto/rand"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "os"
+ "path/filepath"
+ "strings"
+ "sync"
+ "syscall"
+ "time"
+)
+
+// ActiveConfig bounds a single producer's open batch. ReleaseSpool has its
+// own independent limit. No retention deletion is allowed in either area.
+type ActiveConfig struct{
+ Root string
+ MaxBytes int
+ MaxRecords int
+ RolloverInterval time.Duration
+ SyncInterval time.Duration
+}
+type ActiveStats struct{
+ Bytes int
+ Records int
+ BatchID string
+ Sealed bool
+ Written uint64
+ Released uint64
+ Syncs uint64
+}
+// ActiveWriter is an io.Writer for exactly one newline-terminated JSON
+// object per Write. Successful writes are OS-accepted, not fsync receipts;
+// periodic Sync and every seal establish the durable boundary. An incomplete
+// crash tail is retained and reported, never silently truncated.
+type ActiveWriter struct{
+ mu sync.Mutex
+ cfg ActiveConfig
+ spool *ReleaseSpool
+ lock,file *os.File
+ id,path string
+ started,lastSync time.Time
+ size,count int
+ sealed,poisoned,running bool
+ written,released,syncs uint64
+}
+
+func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
+ if s==nil||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||
+ c.MaxBytes<1||c.MaxBytes>MaxBatchBytes||c.MaxRecords<1||c.MaxRecords>MaxBatchRecords||
+ c.RolloverInterval<=0||c.SyncInterval<=0||c.SyncInterval>c.RolloverInterval||
+ overlaps(c.Root,s.root){return nil,errors.New("sender: invalid active writer configuration")}
+ if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
+ real,err:=filepath.EvalSymlinks(c.Root);if err!=nil||real!=c.Root{return nil,errors.New("sender: unsafe active root")}
+ real,err=filepath.EvalSymlinks(s.root);if err!=nil||real!=s.root{return nil,errors.New("sender: unsafe release root")}
+ info,err:=os.Lstat(c.Root);if err!=nil{return nil,err}
+ if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("sender: active root must be private real directory")}
+ f,err:=os.OpenFile(filepath.Join(c.Root,".writer-lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600)
+ if err!=nil{return nil,err}
+ info,err=f.Stat();if err!=nil||!info.Mode().IsRegular(){f.Close();return nil,errors.New("sender: invalid writer lock")}
+ if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
+ w:=&ActiveWriter{cfg:c,spool:s,lock:f}
+ if err=w.recover();err!=nil{if w.file!=nil{w.file.Close()};f.Close();return nil,err}
+ return w,nil
+}
+func(w *ActiveWriter) dirSync()error{return (&Pool{root:w.cfg.Root}).syncDir()}
+func(w *ActiveWriter) recover()error{
+ binding:=[]byte(w.spool.sensor+"\n"+w.spool.stream+"\n"+w.spool.version+"\n")
+ path:=filepath.Join(w.cfg.Root,".lane")
+ prior,err:=readBounded(path,1024)
+ if errors.Is(err,os.ErrNotExist){
+  if err=(&Pool{root:w.cfg.Root}).publish(path,binding);err!=nil{return err}
+ }else if err!=nil{return err}else if !bytes.Equal(prior,binding){return ErrConflict}
+ entries,err:=os.ReadDir(w.cfg.Root);if err!=nil{return err}
+ for _,e:=range entries{
+  name:=e.Name()
+  if name==".lane"||name==".writer-lock"{continue}
+  info,err:=e.Info();if err!=nil{return err}
+  if !info.Mode().IsRegular(){return errors.New("sender: unsafe active entry")}
+  if strings.HasPrefix(name,".pending-"){if err=os.Remove(filepath.Join(w.cfg.Root,name));err!=nil{return err};continue}
+  ext:=filepath.Ext(name);id:=strings.TrimSuffix(name,ext)
+  if (ext!=".active"&&ext!=".sealed")||len(id)!=32||!isHexID(id)||w.id!=""{
+   return fmt.Errorf("sender: unexpected active artifact %q",name)
+  }
+  w.id=id;w.path=filepath.Join(w.cfg.Root,name);w.sealed=ext==".sealed"
+  if info.Size()==0&&!w.sealed{
+   if err=os.Remove(w.path);err!=nil{return err}
+   w.id="";w.path="";continue
+  }
+  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
+  facts,err:=releaseFacts(w.spool.sensor,w.spool.stream,w.spool.version,id,raw)
+  if err!=nil{return fmt.Errorf("sender: retained incomplete or corrupt active batch %s: %w",id,err)}
+  w.size=facts.PayloadBytes;w.count=facts.RecordCount
+  // Never append to a recovered artifact: the prior process might have
+  // attempted release. Seal and reuse the exact original identity.
+  if !w.sealed{
+   w.file,err=os.OpenFile(w.path,os.O_WRONLY|syscall.O_NOFOLLOW,0);if err!=nil{return err}
+   if err=w.sealLocked();err!=nil{return err}
+  }
+ }
+ // Recovering a sealed release does not require available release capacity
+ // at startup. First maintenance/write retries the exact publication.
+ return w.dirSync()
+}
+func isHexID(s string)bool{
+ _,err:=hex.DecodeString(s);return err==nil&&s==strings.ToLower(s)
+}
+func(w *ActiveWriter) createLocked(now time.Time)error{
+ var id [16]byte
+ if _,err:=rand.Read(id[:]);err!=nil{return err}
+ key:=hex.EncodeToString(id[:])
+ path:=filepath.Join(w.cfg.Root,key+".active")
+ f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{return err}
+ w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now
+ if err=w.dirSync();err!=nil{w.poisoned=true;return err}
+ return nil
+}
+func(w *ActiveWriter) syncLocked(now time.Time)error{
+ if w.file==nil{return nil}
+ if err:=w.file.Sync();err!=nil{w.poisoned=true;return err}
+ w.lastSync=now;w.syncs++
+ return nil
+}
+func(w *ActiveWriter) sealLocked()error{
+ if w.sealed||w.id==""{return nil}
+ if w.poisoned||w.file==nil||w.count==0{return errors.New("sender: unsafe active seal")}
+ if err:=w.syncLocked(time.Now());err!=nil{return err}
+ if err:=w.file.Close();err!=nil{w.file=nil;w.poisoned=true;return err}
+ w.file=nil
+ destination:=filepath.Join(w.cfg.Root,w.id+".sealed")
+ // Only the exclusive writer owns this namespace. Reject a conflicting
+ // destination instead of replacing a prior identity.
+ if _,err:=os.Lstat(destination);!errors.Is(err,os.ErrNotExist){w.poisoned=true;return errors.New("sender: sealed destination exists or cannot be inspected")}
+ if err:=os.Rename(w.path,destination);err!=nil{w.poisoned=true;return err}
+ w.path=destination;w.sealed=true
+ if err:=w.dirSync();err!=nil{w.poisoned=true;return err}
+ return nil
+}
+func(w *ActiveWriter) flushLocked()error{
+ if w.poisoned{return errors.New("sender: active writer fault; preserve and recover source")}
+ if w.id==""{return nil}
+ if err:=w.sealLocked();err!=nil{return err}
+ // Re-sync namespace before publication on every retry.
+ if err:=w.dirSync();err!=nil{return err}
+ raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
+ if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
+ if _,err=w.spool.Publish(w.id,raw);err!=nil{return err}
+ if err=os.Remove(w.path);err!=nil{return err}
+ // Clear only after unlink; failure to sync is terminal so an uncertain
+ // directory transaction cannot permit a new active batch.
+ if err=w.dirSync();err!=nil{w.poisoned=true;return err}
+ w.released+=uint64(w.count)
+ w.id="";w.path="";w.size=0;w.count=0;w.sealed=false
+ return nil
+}
+func(w *ActiveWriter) Write(record []byte)(int,error){
+ w.mu.Lock();defer w.mu.Unlock()
+ if w.lock==nil||w.poisoned{return 0,errors.New("sender: active writer not available")}
+ if len(record)<2||len(record)>w.cfg.MaxBytes||record[len(record)-1]!='\n'||
+ bytes.Count(record,[]byte{'\n'})!=1{return 0,errors.New("sender: invalid record boundary")}
+ line:=bytes.TrimSpace(record)
+ if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,errors.New("sender: invalid record JSON")}
+ now:=time.Now()
+ if w.sealed||(w.count>0&&(w.size+len(record)>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){
+  if err:=w.flushLocked();err!=nil{return 0,err}
+ }
+ if w.file==nil{if err:=w.createLocked(now);err!=nil{return 0,err}}
+ n,err:=w.file.Write(record)
+ if err!=nil||n!=len(record){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return n,err}
+ w.size+=n;w.count++;w.written++
+ // Do not return an error for a subsequent release failure after accepting
+ // this record. The next maintenance or admission observes the failure.
+ return n,nil
+}
+// Maintain is independently callable and never touches another producer.
+func(w *ActiveWriter) Maintain(now time.Time)error{
+ w.mu.Lock();defer w.mu.Unlock()
+ if w.lock==nil||w.poisoned{return errors.New("sender: active writer not available")}
+ if w.sealed||(w.count>0&&(w.size>=w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){return w.flushLocked()}
+ if w.file!=nil&&now.Sub(w.lastSync)>=w.cfg.SyncInterval{return w.syncLocked(now)}
+ return nil
+}
+// RunMaintenance handles idle time rollover and periodic fsync. Capacity
+// failure is reported and retried; a single lane does not block peers.
+func(w *ActiveWriter) RunMaintenance(ctx context.Context,report func(error))error{
+ if ctx==nil{return errors.New("sender: missing maintenance context")}
+ w.mu.Lock()
+ if w.lock==nil||w.running{w.mu.Unlock();return errors.New("sender: maintenance not available")}
+ w.running=true;w.mu.Unlock()
+ defer func(){w.mu.Lock();w.running=false;w.mu.Unlock()}()
+ tick:=time.NewTicker(w.cfg.SyncInterval);defer tick.Stop()
+ for{
+  if ctx.Err()!=nil{return nil}
+  if err:=w.Maintain(time.Now());err!=nil{
+   if report!=nil{report(err)}
+   if !errors.Is(err,ErrSpoolCapacity){return err}
+  }
+  select{case <-ctx.Done():return nil;case <-tick.C:}
+ }
+}
+func(w *ActiveWriter) Stats()ActiveStats{
+ w.mu.Lock();defer w.mu.Unlock()
+ return ActiveStats{w.size,w.count,w.id,w.sealed,w.written,w.released,w.syncs}
+}
+// Close flushes the exact current batch if possible. On capacity failure
+// the sealed source remains for recovery. Stop maintenance first.
+func(w *ActiveWriter) Close()error{
+ w.mu.Lock();defer w.mu.Unlock()
+ if w.lock==nil{return nil}
+ if w.running{return errors.New("sender: stop maintenance before close")}
+ err:=w.flushLocked()
+ if w.file!=nil{err=errors.Join(err,w.file.Sync(),w.file.Close());w.file=nil}
+ err=errors.Join(err,w.lock.Close());w.lock=nil
+ return err
+}
