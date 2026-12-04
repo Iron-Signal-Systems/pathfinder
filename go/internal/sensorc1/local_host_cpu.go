@@ -35,18 +35,20 @@ func localHostCPU()localCPUSample{
     if time.Since(s.at)<time.Second{return localCPUSample{s.busy,s.known,s.sequence}}
     s.at=time.Now()
     s.sequence++
-    ctx,cancel:=context.WithTimeout(context.Background(),500*time.Millisecond)
-    defer cancel()
-    raw,err:=exec.CommandContext(ctx,"/sbin/sysctl","-n","kern.cp_time").Output()
-    if err!=nil{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
-    fields:=strings.Fields(string(raw))
-    if len(fields)!=5{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
-    var total,idle uint64
-    for i,f:=range fields{
-        n,e:=strconv.ParseUint(f,10,64)
-        if e!=nil{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
-        total+=n
-        if i==4{idle=n}
+    total,idle,ok:=nativeHostCPUCounters()
+    if !ok{
+        ctx,cancel:=context.WithTimeout(context.Background(),500*time.Millisecond)
+        defer cancel()
+        raw,err:=exec.CommandContext(ctx,"/sbin/sysctl","-n","kern.cp_time").Output()
+        if err!=nil{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
+        fields:=strings.Fields(string(raw))
+        if len(fields)!=5{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
+        for i,f:=range fields{
+            n,e:=strconv.ParseUint(f,10,64)
+            if e!=nil{s.known=false;s.baseline=false;return localCPUSample{sequence:s.sequence}}
+            total+=n
+            if i==4{idle=n}
+        }
     }
     s.known=false
     if s.baseline&&total>s.total&&idle>=s.idle&&idle-s.idle<=total-s.total{
