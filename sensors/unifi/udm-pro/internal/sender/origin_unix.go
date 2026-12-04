@@ -172,3 +172,11 @@ func(p *Pool) CompactReceipts(s *ReleaseSpool,max int)(int,error){
  }
  return removed,p.syncDir()
 }
+
+// VerifyManagedOrigin confirms the producer's persistent replay fence before
+// sender startup. It never allocates identities or opens the active writer.
+func(s *ReleaseSpool) VerifyManagedOrigin(activeRoot string)error{
+ lock,err:=s.lock(".release-lock",false);if err!=nil{return err};defer lock.Close()
+ o,err:=s.readOrigin();if err!=nil{return err}
+ return o.verifyRoot(activeRoot)
+}

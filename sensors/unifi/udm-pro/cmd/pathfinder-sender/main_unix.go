@@ -1,0 +1,106 @@
+//go:build linux || freebsd || darwin
+
+package main
+
+import(
+ "context"
+ "crypto/tls"
+ "crypto/x509"
+ "encoding/json"
+ "errors"
+ "flag"
+ "fmt"
+ "io"
+ "os"
+ "os/signal"
+ "path/filepath"
+ "syscall"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/sender"
+)
+
+func readCredential(path string,private bool)([]byte,error){
+ // Require a real, non-writable-by-others file and an explicit private
+ // key owner. Reject aliases; no implicit host CA or key discovery.
+ real,err:=filepath.EvalSymlinks(path);if err!=nil||real!=path{return nil,errors.New("unsafe credential path")}
+ f,err:=os.OpenFile(path,os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return nil,err};defer f.Close()
+ info,err:=f.Stat();if err!=nil{return nil,err}
+ if !info.Mode().IsRegular()||info.Size()<1||info.Size()>1<<20||info.Mode().Perm()&0022!=0{return nil,errors.New("unsafe credential file")}
+ if private{
+  st,ok:=info.Sys().(*syscall.Stat_t)
+  if !ok||int(st.Uid)!=os.Geteuid()||info.Mode().Perm()&0077!=0{return nil,errors.New("private key must be owned by sender and inaccessible to group/other")}
+ }
+ b,err:=io.ReadAll(io.LimitReader(f,(1<<20)+1))
+ if err!=nil{return nil,err}
+ if int64(len(b))!=info.Size(){return nil,errors.New("credential file changed")}
+ return b,nil
+}
+func validateLeaf(leaf *x509.Certificate,uri string,now time.Time)error{
+ if leaf==nil||leaf.IsCA||now.Before(leaf.NotBefore)||!now.Before(leaf.NotAfter){return errors.New("invalid or expired sender client certificate")}
+ if len(leaf.URIs)!=1||leaf.URIs[0].String()!=uri{return errors.New("sender client URI SAN mismatch")}
+ for _,eku:=range leaf.ExtKeyUsage{if eku==x509.ExtKeyUsageClientAuth{return nil}}
+ return errors.New("sender certificate requires explicit client authentication EKU")
+}
+func newClient(c Config)(*sender.Client,error){
+ certPEM,err:=readCredential(c.Certificate,false);if err!=nil{return nil,err}
+ keyPEM,err:=readCredential(c.PrivateKey,true);if err!=nil{return nil,err}
+ defer clear(keyPEM)
+ cert,err:=tls.X509KeyPair(certPEM,keyPEM);if err!=nil{return nil,errors.New("sender client certificate/key mismatch or invalid")}
+ leaf,err:=x509.ParseCertificate(cert.Certificate[0]);if err!=nil{return nil,err}
+ if err=validateLeaf(leaf,c.ClientURI,time.Now());err!=nil{return nil,err}
+ cert.Leaf=leaf
+ ca,err:=readCredential(c.TrustCA,false);if err!=nil{return nil,err}
+ roots:=x509.NewCertPool()
+ if !roots.AppendCertsFromPEM(ca){return nil,errors.New("invalid explicit receiver CA trust")}
+ return sender.NewClient(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds))
+}
+func privateDirectory(path string)error{
+ real,err:=filepath.EvalSymlinks(path);if err!=nil||real!=path{return errors.New("unsafe custody directory")}
+ i,err:=os.Lstat(path);if err!=nil{return err}
+ if !i.IsDir()||i.Mode().Perm()&0077!=0{return errors.New("custody directory must be private and real")}
+ return nil
+}
+func run(args []string)error{
+ flags:=flag.NewFlagSet("pathfinder-sender",flag.ContinueOnError)
+ path:=flags.String("config","","sender JSON configuration")
+ check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
+ if err:=flags.Parse(args);err!=nil{return err}
+ if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
+ c,err:=loadConfig(*path);if err!=nil{return err}
+ host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
+ client,err:=newClient(c);if err!=nil{return err};defer client.CloseIdleConnections()
+ if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_CONFIG_PASS network=false custody=false");return nil}
+ // Existing managed producer directories must be initialized first. No
+ // legacy ring adoption, active-writer ownership, or capture sockets.
+ for _,p:=range []string{c.Root,filepath.Join(c.Root,"volume"),filepath.Join(c.Root,"active"),filepath.Join(c.Root,"release")}{
+  if err=privateDirectory(p);err!=nil{return err}
+ }
+ entries,err:=os.ReadDir(c.Root);if err!=nil{return err}
+ for _,e:=range entries{
+  switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return errors.New("unsafe custody entry")}
+  default:return errors.New("unexpected managed root entry")}
+ }
+ budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return err}
+ var lanes []*sender.ReleaseSpool
+ for _,stream:=range streams{
+  release:=filepath.Join(c.Root,"release",stream);active:=filepath.Join(c.Root,"active",stream)
+  if err=privateDirectory(release);err!=nil{return err}
+  if err=privateDirectory(active);err!=nil{return err}
+  v:="1";if stream=="observations"{v="5"}else if stream=="health"{v="2"}
+  s,err:=sender.OpenReleaseSpoolWithBudget(release,c.SensorID,stream,v,c.ReleaseBytes[stream],budget);if err!=nil{return err}
+  if err=s.VerifyManagedOrigin(active);err!=nil{return err}
+  lanes=append(lanes,s)
+ }
+ p,err:=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget);if err!=nil{return err}
+ if err=p.VerifyPoolSensor(c.SensorID);err!=nil{return errors.Join(err,p.Close())}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ enc:=json.NewEncoder(os.Stdout)
+ err=p.RunService(ctx,sender.ServiceConfig{
+  Delivery:sender.DeliveryConfig{Workers:c.Workers,PollInterval:secs(c.PollSeconds),RetryBackoff:secs(c.RetrySeconds),TransferTimeout:secs(c.TimeoutSeconds)},
+  Rollover:sender.RolloverConfig{Interval:secs(c.RolloverSeconds),MaxReleasesPerIteration:c.MaxReleases,MaxReceiptsPerIteration:c.MaxReceipts},
+  HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{return enc.Encode(st)},
+ },client,lanes...)
+ return errors.Join(err,p.Close())
+}
+func main(){if err:=run(os.Args[1:]);err!=nil{fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_FAILED: %v\n",err);os.Exit(1)}}

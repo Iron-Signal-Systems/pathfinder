@@ -1,0 +1,71 @@
+//go:build linux || freebsd || darwin
+
+package main
+
+import(
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "net/url"
+ "os"
+ "path/filepath"
+ "regexp"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/sender"
+)
+type Config struct{
+ SensorID string `json:"sensor_id"`
+ Root string `json:"root"`
+ MinFreeBytes uint64 `json:"min_free_bytes"`
+ SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
+ ReleaseBytes map[string]int64 `json:"release_bytes"`
+ PoolBytes int64 `json:"pool_bytes"`
+ Workers int `json:"workers"`
+ RolloverSeconds int64 `json:"rollover_seconds"`
+ PollSeconds int64 `json:"poll_seconds"`
+ RetrySeconds int64 `json:"retry_seconds"`
+ TimeoutSeconds int64 `json:"timeout_seconds"`
+ HealthSeconds int64 `json:"health_seconds"`
+ MaxReleases int `json:"max_releases_per_iteration"`
+ MaxReceipts int `json:"max_receipts_per_iteration"`
+ Endpoint string `json:"endpoint"`
+ ServerName string `json:"server_name"`
+ ClientURI string `json:"client_uri"`
+ Certificate string `json:"certificate"`
+ PrivateKey string `json:"private_key"`
+ TrustCA string `json:"trust_ca"`
+}
+var streams=[]string{"observations","conntrack","identity","health"}
+var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!="/"}
+func validInterval(n int64)bool{return n>=1&&n<=86400}
+func secs(n int64)time.Duration{return time.Duration(n)*time.Second}
+func(c Config) validate()error{
+ if !sensorIDPattern.MatchString(c.SensorID)||c.SensorID=="no_record"||c.SensorID=="not_known"||!validPath(c.Root)||
+ c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
+ c.PoolBytes<=16<<10||c.Workers<1||c.Workers>16||
+ !validInterval(c.RolloverSeconds)||!validInterval(c.PollSeconds)||!validInterval(c.RetrySeconds)||!validInterval(c.TimeoutSeconds)||!validInterval(c.HealthSeconds)||
+ c.MaxReleases<1||c.MaxReleases>65536||c.MaxReceipts<1||c.MaxReceipts>65536||len(c.ReleaseBytes)!=4||
+ !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
+  return errors.New("invalid sender configuration")
+ }
+ for _,s:=range streams{if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
+ u,err:=url.Parse(c.Endpoint)
+ if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=sender.BatchPath||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender receiver endpoint")}
+ u,err=url.Parse(c.ClientURI)
+ if err!=nil||u.Scheme!="spiffe"||u.Host==""||u.Path==""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender client URI identity")}
+ return nil
+}
+func loadConfig(path string)(Config,error){
+ var c Config
+ f,err:=os.Open(path);if err!=nil{return c,err};defer f.Close()
+ info,err:=f.Stat();if err!=nil{return c,err}
+ if !info.Mode().IsRegular()||info.Size()>256<<10{return c,errors.New("invalid sender configuration file")}
+ dec:=json.NewDecoder(io.LimitReader(f,256<<10));dec.DisallowUnknownFields()
+ if err=dec.Decode(&c);err!=nil{return c,err}
+ var extra any
+ if err=dec.Decode(&extra);err!=io.EOF{return c,errors.New("trailing sender configuration")}
+ return c,c.validate()
+}
