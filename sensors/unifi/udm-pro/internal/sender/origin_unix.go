@@ -167,10 +167,13 @@ func(p *Pool) CompactReceipts(s *ReleaseSpool,max int)(int,error){
   seq,ok:=o.sequence(d.BatchID);if !ok||seq>o.Closed{continue}
   if _,err=os.Lstat(s.path(key));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
   if _,err=os.Lstat(p.path(key,".batch"));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
-  if err=os.Remove(p.path(key,".ack"));err!=nil{return removed,errors.Join(err,p.syncDir())}
+  info,err:=e.Info();if err!=nil{return removed,err}
+  if err=os.Remove(p.path(key,".ack"));err!=nil{p.accountingValid=false;return removed,errors.Join(err,p.syncDir())}
+  p.account(-info.Size())
   removed++
  }
- return removed,p.syncDir()
+ err=p.syncDir();if err!=nil{p.accountingValid=false}
+ return removed,err
 }
 
 // VerifyManagedOrigin confirms the producer's persistent replay fence before

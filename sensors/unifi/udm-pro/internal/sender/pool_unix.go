@@ -11,6 +11,7 @@ import (
  "errors"
  "fmt"
  "io"
+ "math"
  "os"
  "path/filepath"
  "strings"
@@ -33,6 +34,9 @@ type Pool struct{
  delivering bool
  rolling bool
  budget *VolumeBudget
+ // Single exclusive pool owner; all custody mutations hold mu.
+ accounted int64
+ accountingValid bool
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -55,6 +59,7 @@ func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,erro
  if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
  p:=&Pool{root:root,limit:limit,lock:f,budget:budget}
  if err=p.recover();err!=nil{p.Close();return nil,err}
+ if _,err=p.used();err!=nil{p.Close();return nil,err}
  return p,nil
 }
 func(p *Pool) Close()error{
@@ -141,6 +146,7 @@ func(p *Pool) receipt(key string)(settlement,error){
  return s,nil
 }
 func(p *Pool) used()(int64,error){
+ if p.accountingValid{return p.accounted,nil}
  entries,err:=os.ReadDir(p.root);if err!=nil{return 0,err}
  var total int64
  for _,e:=range entries{
@@ -149,12 +155,26 @@ func(p *Pool) used()(int64,error){
   info,err:=e.Info();if err!=nil{return 0,err}
   if !info.Mode().IsRegular()||info.Size()<0{return 0,errors.New("sender: unexpected pool object")}
   size:=info.Size()
-  if strings.HasSuffix(name,".batch"){size+=poolMetaLimit}
-  if size>p.limit-total{return p.limit,ErrPoolCapacity}
+  if strings.HasSuffix(name,".batch"){
+   if size>math.MaxInt64-poolMetaLimit{return 0,errors.New("sender: pool accounting overflow")}
+   size+=poolMetaLimit
+  }
+  if size>math.MaxInt64-total{return 0,errors.New("sender: pool accounting overflow")}
   total+=size
  }
+ p.accounted=total;p.accountingValid=true
  return total,nil
 }
+// Mutations are serialized by mu. An uncertain filesystem result forces
+// reconciliation on the next admission, rather than trusting stale bytes.
+func(p *Pool) account(delta int64){
+ if !p.accountingValid{return}
+ if delta<0&&p.accounted < -delta||delta>0&&p.accounted>math.MaxInt64-delta{
+  p.accountingValid=false;return
+ }
+ p.accounted+=delta
+}
+
 // Stage returns true if the exact identity was already durably settled.
 // A successful unsettled stage transfers no producer ownership on its own.
 func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
@@ -172,7 +192,10 @@ func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
  used,err:=p.used();if err!=nil{return false,err}
  if int64(len(b))+poolMetaLimit>p.limit-used{return false,ErrPoolCapacity}
- return false,p.budget.write(p.root,uint64(len(b)),false,func()error{return p.publish(p.path(key,".batch"),b)})
+ err=p.budget.write(p.root,uint64(len(b)),false,func()error{return p.publish(p.path(key,".batch"),b)})
+ if err!=nil{p.accountingValid=false;return false,err}
+ p.account(int64(len(b))+poolMetaLimit)
+ return false,nil
 }
 // Pending verifies all immutable pending artifacts and returns descriptors.
 // It never acknowledges or removes an unacknowledged artifact.
@@ -202,27 +225,39 @@ func(p *Pool) Load(d Descriptor)([]byte,error){
 }
 // Settle must be called with a receipt returned from authenticated Deliver.
 // Persist exact receipt before unlinking the encoded backlog artifact.
-func(p *Pool) Settle(d Descriptor,r Receipt)error{
+func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return errors.New("sender: closed pool")}
  if d.validate()!=nil||!matchReceipt(d,r){return ErrReceipt}
  key:=batchKey(d)
  prior,err:=p.receipt(key)
- if err==nil{
+ already:=err==nil
+ if already{
   if prior.Descriptor!=d{return ErrConflict}
- }else if !errors.Is(err,os.ErrNotExist){return err
- }else{
-  old,_,err:=p.readArtifact(key);if err!=nil{return err}
+ }else if !errors.Is(err,os.ErrNotExist){return err}
+ // Read/hash the immutable encoded artifact once. The exclusive pool
+ // owner holds mu from verification through receipt publication and unlink.
+ old,_,err:=p.readArtifact(key)
+ exists:=err==nil
+ var batchSize int64
+ if exists{
   if old!=d{return ErrConflict}
-  b,err:=json.Marshal(settlement{d,r});if err!=nil{return err}
+  info,e:=os.Lstat(p.path(key,".batch"));if e!=nil{return e}
+  batchSize=info.Size()+poolMetaLimit
+ }else if !errors.Is(err,os.ErrNotExist)||!already{return err}
+ // Any error after this point may follow partial durable mutation.
+ defer func(){if err!=nil{p.accountingValid=false}}()
+ if !already{
+  b,e:=json.Marshal(settlement{d,r});if e!=nil{return e}
   if len(b)>poolMetaLimit{return ErrReceipt}
-  if err=p.budget.write(p.root,uint64(len(b)),true,func()error{return p.publish(p.path(key,".ack"),b)});err!=nil{return err}
+  if e=p.budget.write(p.root,uint64(len(b)),true,func()error{return p.publish(p.path(key,".ack"),b)});e!=nil{return e}
+  p.account(int64(len(b)))
  }
  if err=p.syncDir();err!=nil{return err}
- if old,_,err:=p.readArtifact(key);err==nil{
-  if old!=d{return ErrConflict}
+ if exists{
   if err=os.Remove(p.path(key,".batch"));err!=nil{return err}
- }else if !errors.Is(err,os.ErrNotExist){return err}
+  p.account(-batchSize)
+ }
  return p.syncDir()
 }
 // Recover validates the namespace and exact settled identities before any
