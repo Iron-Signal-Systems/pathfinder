@@ -82,7 +82,8 @@ func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prep
         sensoringest.Observations:"5", sensoringest.Conntrack:"1",
         sensoringest.Identity:"1", sensoringest.Health:"2",
     }[in.Stream]
-    if expectedSchema == "" || in.SchemaVersion != expectedSchema {
+    nativeV6:=native&&in.Stream==sensoringest.Observations&&in.SchemaVersion=="6"
+    if !nativeV6&&(expectedSchema == "" || in.SchemaVersion != expectedSchema) {
         return zero, errors.New("C1 prepare: unsupported stream/schema")
     }
     evidence := sensorsor.New()
@@ -100,7 +101,9 @@ func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prep
         if evidence.Count >= sensoringest.MaxBatchRecords {
             return zero, errors.New("C1 prepare: record limit exceeded")
         }
-        if native{
+        if nativeV6{
+            if err:=evidence.AppendV6Native(ctx,in.SegmentOrdinalStart+int64(evidence.Count),raw,in.SensorID);err!=nil{return zero,fmt.Errorf("C1 prepare: V6 record %d: %w",evidence.Count+1,err)}
+        }else if native{
             if err:=evidence.AppendValidatedNative(string(in.Stream),ctx,in.SegmentOrdinalStart+int64(evidence.Count),raw,in.SensorID);err!=nil{
                 return zero,fmt.Errorf("C1 prepare: native record %d: %w",evidence.Count+1,err)
             }

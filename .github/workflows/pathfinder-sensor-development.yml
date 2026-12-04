@@ -12,6 +12,8 @@ on:
       - 'go/internal/sensorreceiver/**'
       - 'go/internal/sensoringest/**'
       - 'go/internal/sensorsor/**'
+      - 'go/internal/sensorc1/**'
+      - 'go/cmd/pathfinder/**'
       - 'go/cmd/sensor-receiver/**'
   workflow_dispatch:
 permissions:
@@ -37,7 +39,7 @@ jobs:
       - name: Backend shared V6 contract and closed admission gate
         working-directory: go
         run: |
-          GOWORK=off go test -race ./internal/sensoringest ./internal/sensorsor ./internal/sensorreceiver ./cmd/sensor-receiver
+          GOWORK=off go test -race ./internal/sensoringest ./internal/sensorsor ./internal/sensorreceiver ./internal/sensorc1 ./cmd/sensor-receiver ./cmd/pathfinder
           GOWORK=off go test -run '^$' -bench BenchmarkNativeObservationProjectionV5V6 -benchmem -benchtime=200ms ./internal/sensorsor
           GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensoringest ./cmd/sensor-receiver
       - run: go test -v ./internal/observationv6

@@ -91,6 +91,11 @@ func loadMigrations() ([]migration, error) {
 			Path:    "migrations/0009-sensor-batch-replay-indexes.sql",
 			Version: 9,
 		},
+		{
+			Name: "sensor-wire-v6",
+			Path: "migrations/0010-sensor-wire-v6.sql",
+			Version: 10,
+		},
 	}
 
 	items := make([]migration, 0, len(paths))

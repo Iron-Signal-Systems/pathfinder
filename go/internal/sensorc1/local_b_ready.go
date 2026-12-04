@@ -349,7 +349,7 @@ func localReadyCoverageSQL(table string)(string,error){
     extra,materialize,childCTE,childProof:="","NOT MATERIALIZED","",""
     switch table{
     case "sensor_observation":
-        extra=",d.observation_id,d.raw_record#>'{observed,dns}' AS dns"
+        extra=",d.observation_id,CASE d.raw_record->>'schema_version' WHEN '6' THEN d.raw_record->'dns' ELSE d.raw_record#>'{observed,dns}' END AS dns"
         materialize="MATERIALIZED"
         childCTE=`, parent_bounds AS (
             SELECT min(observed_at) AS lo,max(observed_at) AS hi FROM p

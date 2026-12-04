@@ -55,6 +55,11 @@ func TestLoadMigrationsPhase14Identity(t *testing.T) {
 			sha256:  "54991b3749312f4bc10ed2334e5a336d30a5c507cc1b2dde50df539f1018d370",
 			version: 9,
 		},
+		{
+			name: "sensor-wire-v6",
+			sha256: "70ce6fea4104b0bfb58a31b9c40283c241027bb50a5369e0d114308fa8cd3293",
+			version: 10,
+		},
 	}
 
 	items, err := loadMigrations()
