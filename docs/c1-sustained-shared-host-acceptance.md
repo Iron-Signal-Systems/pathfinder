@@ -8,14 +8,14 @@ Maximize verified source records per unit of CPU, memory, disk I/O and database 
 
 ## Concurrency contract
 
-- Segment readers: adaptive 1–32, independently configurable from preparation. Never exceed available segments. B readers and preparation have independent 1–8 ceilings.
+- Segment readers and preparation: independently configurable adaptive ceilings within 1–32. Never exceed available segment work. Receiver readers default to 8; A and exact B readers/preparation default to 16. Receiver-ready A has no archive reader pool; relational B has no archive reader or preparation pool.
 - Source preparation: adaptive 1–32 workers per writer process, with lower configurable ceilings.
 - SQL writer: adaptive 1–32 workers across ALL sources and evidence families in the local writer, not 1–32 per sensor or family.
-- Independent B: adaptive 2–8 SQL verifier workers across ALL sources in the verifier process, not a pool per sensor.
+- Independent B: adaptive 1–32 SQL verifier workers across ALL sources in the verifier process, not a pool per sensor. Default ceiling 16, starting at one, with a separate relational B coordinator connection.
 - Segment decompression is bounded and separately adaptive. Preparation and verification must not create an unbounded queue or multiply worker limits by source count.
 - Ceilings are per shared processing pool, not a reservation of CPU cores or per-sensor workers. Writer and B remain separate processes; their combined host resource use must be governed and measured.
-- Scaling decisions must consider shared-host CPU headroom, queue pressure and downstream health. Excess workers retire only at safe batch boundaries. Neither a full queue nor a target rate alone justifies expansion.
-- Initial CPU thresholds (75% growth ceiling and 85% retirement threshold) are provisional; validate actual FreeBSD jail-visible host telemetry, include SQL latency and I/O pressure, and prevent competing controllers from collectively overshooting headroom. These thresholds are not a CPU cap or a service-level guarantee.
+- Scaling decisions must consider shared-host CPU headroom, queue pressure and downstream health. Workers retire only after the pool is idle; active work drains without pressure-driven retirement. Neither a full queue nor a target rate alone justifies expansion.
+- Initial CPU thresholds (75% growth ceiling and 85% high-pressure growth suppression) are provisional; validate actual FreeBSD jail-visible host telemetry, include SQL latency and I/O pressure, and prevent competing controllers from collectively overshooting headroom. These thresholds are not a CPU cap or a service-level guarantee.
 
 ## Future live multi-sensor admission contract
 
@@ -32,3 +32,7 @@ Live receiver/scheduler integration is not implemented by this document; the cur
 5. Verify adaptive behavior under missing telemetry, contention, idle periods, cancellation and restart. Never discard admitted batches on worker retirement or advance a source checkpoint across a missing interval. Keep writer and B authorization independent.
 
 Priority order: reduce redundant parsing, intermediate allocations/conversions and binary COPY overhead; measure cost and contention; refine resource-aware scheduling; then validate multi-source sustained behavior. Do not raise worker ceilings merely to reach a benchmark number.
+
+## Full-archive development benchmark
+
+The pinned full source contains 41,651,490 original records. Use receiver replay, bulk A and independent relational B. This is not the exhaustive field audit or canonical acceptance. The launcher retains defaults of 8 receiver readers and 16 for other active pools, and accepts explicit ceilings 1–32 through PATHFINDER_C1_RECEIVER_WORKERS, PATHFINDER_C1_WRITER_READERS, PATHFINDER_C1_WRITER_PREPARE, PATHFINDER_C1_WRITER_SQL, PATHFINDER_C1_B_READERS, PATHFINDER_C1_B_PREPARE and PATHFINDER_C1_B_SQL. Inactive archive pools do not create workers in receiver-ready modes. Report the actual configured ceilings, receiver-to-B wall throughput separately from writer throughput, B lag, sampled host CPU counters, PostgreSQL statistics and index inventory. A target miss is diagnostic, not a failed integrity proof. Preserve the original source, receiver custody and isolated clone.

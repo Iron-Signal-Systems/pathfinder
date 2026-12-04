@@ -8,6 +8,18 @@ fail(){ echo "PATHFINDER_C1_LOCAL_RUN_FAIL $*" >&2; exit 1; }
 [ "$#" = 3 ] || fail "usage: sh $0 HOST_STAGE EXACT_SOURCE_SHA ROSTER_SHA256"
 stage=$1; sha=$2; roster_sha=$3
 bulk=${PATHFINDER_C1_BULK_GROUP_RECORDS:-0}
+# Preserve the preceding benchmark defaults unless the operator explicitly
+# selects different ceilings. Pools remain adaptive, starting at one.
+receiver_workers=${PATHFINDER_C1_RECEIVER_WORKERS:-8}
+writer_readers=${PATHFINDER_C1_WRITER_READERS:-16}
+writer_prepare=${PATHFINDER_C1_WRITER_PREPARE:-16}
+writer_sql=${PATHFINDER_C1_WRITER_SQL:-16}
+b_readers=${PATHFINDER_C1_B_READERS:-16}
+b_prepare=${PATHFINDER_C1_B_PREPARE:-16}
+b_sql=${PATHFINDER_C1_B_SQL:-16}
+for n in "$receiver_workers" "$writer_readers" "$writer_prepare" "$writer_sql" "$b_readers" "$b_prepare" "$b_sql"; do
+    case "$n" in [1-9]|[12][0-9]|3[012]) ;; *) fail "worker ceilings must be integers 1..32";; esac
+done
 case "$bulk" in 0|250000) ;; *) fail "bulk mode requires explicit 250000 or 0";; esac
 case "$stage" in /*) ;; *) fail "absolute stage required";; esac
 case "$sha$roster_sha" in *[!0-9a-f]*|'') fail "invalid SHA";; esac
@@ -92,14 +104,14 @@ echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
 if [ "$source_mode" = receiver ]; then
-    echo "receiver_readers=1..8 writer_archive_readers=0 writer_prepare=1..16 writer_sql=1..16 queue_per_family=4"
+    echo "receiver_readers=1..$receiver_workers writer_archive_readers=0 writer_prepare=1..$writer_prepare writer_sql=1..$writer_sql queue_per_family=4"
 else
-    echo "writer_readers=1..16 writer_prepare=1..16 writer_sql=1..16 queue_per_family=4"
+    echo "writer_readers=1..$writer_readers writer_prepare=1..$writer_prepare writer_sql=1..$writer_sql queue_per_family=4"
 fi
 if [ "$b_proof" = relational ]; then
-    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1..16 verifier_coordinator=1 exact_field_audit=false"
+    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1..$b_sql verifier_coordinator=1 exact_field_audit=false"
 else
-    echo "verifier_proof=exact verifier_readers=1..16 verifier_prepare=1..16 verifier_sql=1..16"
+    echo "verifier_proof=exact verifier_readers=1..$b_readers verifier_prepare=1..$b_prepare verifier_sql=1..$b_sql"
 fi
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
@@ -240,6 +252,14 @@ stats_snapshot(){
     query "$clone" "SELECT json_build_object('captured_at',clock_timestamp(),'database',current_database(),'database_stats',(SELECT row_to_json(d) FROM pg_stat_database d WHERE datname=current_database()),'cluster_wal',(SELECT row_to_json(w) FROM pg_stat_wal w),'relation_indexes',(SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.indexrelname),'[]'::json) FROM pg_stat_user_indexes i WHERE i.schemaname='pathfinder'),'cluster_io',(SELECT coalesce(json_agg(row_to_json(io)),'[]'::json) FROM pg_stat_io io),'relation_sizes',(SELECT coalesce(json_agg(row_to_json(s) ORDER BY s.relname),'[]'::json) FROM (SELECT c.relname,c.relkind,pg_relation_size(c.oid) AS relation_bytes,CASE WHEN c.relkind='r' THEN pg_total_relation_size(c.oid) ELSE pg_relation_size(c.oid) END AS total_bytes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relkind IN ('r','i')) s));"
 }
 stats_snapshot before > "$run/pg-before.json"
+# Keep raw host counters, not a misleading process-only CPU percentage.
+# Samples are cumulative and host-wide; derive deltas after the run.
+host_sample(){
+    t=$1
+    cpu=$(sysctl -n kern.cp_time 2>/dev/null) || cpu=unavailable
+    printf '%s\t%s\n' "$t" "$cpu" >> "$run/host-cpu.tsv"
+}
+host_sample 0
 # Retain the exact index definitions, uniqueness and constraint ownership;
 # no index is dropped merely because this finite test does not query it.
 query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
@@ -252,17 +272,17 @@ else
     source_flag=-frozen-root; source_arg=$archive
 fi
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED PATHFINDER_C1_B_EXPLAIN=1 \
-    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 16 -preparation-workers 16 -sql-workers-min 1 -sql-workers 16 \
+    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers "$b_readers" -preparation-workers "$b_prepare" -sql-workers-min 1 -sql-workers "$b_sql" \
     -poll 100ms -max-wait-per-batch 15m -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
     PATHFINDER_C1_SQL_CLONE_APPROVED=I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE \
-    "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 16 -preparation-workers 16 -sql-workers-min 1 \
-    -sql-workers 16 -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
+    "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers "$writer_readers" -preparation-workers "$writer_prepare" -sql-workers-min 1 \
+    -sql-workers "$writer_sql" -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
 wp=$!
 if [ "$source_mode" = receiver ]; then
     jexec -U "$receiver_user" "$ingest" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
-        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers 8 "$@" > "$run/receiver.log" 2>&1 &
+        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers "$receiver_workers" "$@" > "$run/receiver.log" 2>&1 &
     rp=$!
 fi
 sql_done=; writer_done=; b_done=; receiver_done=
@@ -275,6 +295,7 @@ while :; do
     if [ "$counts" = "$expected_completion" ] && [ -z "$sql_done" ]; then sql_done=$now; fi
     if [ $((elapsed-last_wait_sample)) -ge 5 ]; then
         last_wait_sample=$elapsed
+        host_sample "$elapsed"
         query "$clone" "SELECT coalesce(json_agg(row_to_json(s)),'[]'::json) FROM (SELECT application_name,state,wait_event_type,wait_event,count(*) AS sessions FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'pathfinder-c1-local-%' GROUP BY 1,2,3,4) s;" |
             awk -v t="$elapsed" '{print t "\t" $0}' >> "$run/pg-waits.tsv"
     fi
@@ -299,8 +320,10 @@ while :; do
     [ -n "$wp" ] || [ -n "$bp" ] || [ -n "$rp" ] || break
     sleep 1
 done
+host_sample "$(( $(date +%s)-start ))"
 stats_snapshot after > "$run/pg-after.json"
 echo "PG_DIAGNOSTICS=$run/pg-before.json,$run/pg-after.json,$run/pg-waits.tsv,$run/pg-index-contract.tsv (WAL cluster-wide)"
+echo "HOST_CPU_DIAGNOSTICS=$run/host-cpu.tsv (elapsed seconds; cumulative user,nice,system,interrupt,idle ticks; host-wide)"
 cat "$run/writer.log"
 if [ "$bulk" = 250000 ]; then
     grep -Fx "PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=250000" "$run/writer.log" >/dev/null || fail "bulk mode not active"
@@ -346,7 +369,14 @@ if [ "$source_mode" = receiver ]; then
     finished=$((finished>b_done?finished:b_done))
     echo "RECEIVER_EXIT_OBSERVED_SECONDS=$((receiver_done-start))"
     echo "RECEIVER_TO_B_WALL_SECONDS=$((finished-start))"
-    awk -v n="$records" -v s="$((finished-start))" 'BEGIN{if(s>0)printf "RECEIVER_TO_B_RECORDS_PER_SECOND=%.2f\n",n/s}'
+    awk -v n="$records" -v s="$((finished-start))" 'BEGIN{
+        if(s<=0){print "RECEIVER_TO_B_TARGET_UNMEASURABLE";exit}
+        r=n/s
+        printf "RECEIVER_TO_B_RECORDS_PER_SECOND=%.2f\n",r
+        if(r>=100000)print "RECEIVER_TO_B_STRETCH_TARGET_PASS"
+        else if(r>=50000)print "RECEIVER_TO_B_INITIAL_TARGET_PASS"
+        else print "RECEIVER_TO_B_INITIAL_TARGET_MISSED"
+    }'
     echo "RECEIVER_CUSTODY_RETAINED=$ingest_root$custody_path"
 fi
 lag=$((b_done-sql_done))
