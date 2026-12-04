@@ -222,6 +222,11 @@ func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch,native bool)(senso
 
 func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment,
     stream sensoringest.Stream,emit func(localRawBatch)error)error{
+    return readLocalFrozenSegmentWithAdmission(ctx,root,s,stream,emit,nil)
+}
+
+func readLocalFrozenSegmentWithAdmission(ctx context.Context,root string,s LocalFrozenSegment,
+    stream sensoringest.Stream,emit func(localRawBatch)error,admit func(context.Context)(func(),error))error{
     path:=filepath.Join(root,s.RelativePath)
     before,err:=os.Lstat(path);if err!=nil{return err}
     if !before.Mode().IsRegular() || before.Size()!=s.StoredBytes{return errors.New("source changed before open")}
@@ -237,14 +242,22 @@ func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment
     ordinal:=int64(1)
     for _,b:=range s.Batches{
         if err:=ctx.Err();err!=nil{return err}
-        began:=time.Now()
-        raw:=make([]byte,b.Bytes)
-        if _,err:=io.ReadFull(input,raw);err!=nil{return err}
-        h:=sha256.Sum256(raw)
-        digest:=hex.EncodeToString(h[:])
-        if digest!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
-        if err:=emit(localRawBatch{segment:s,batch:b,stream:stream,path:path,preservedAt:info.ModTime().UTC(),
-            ordinal:ordinal,payload:raw,verifiedDigest:digest,readTime:time.Since(began)});err!=nil{return err}
+        err:=func()error{
+            if admit!=nil{
+                release,e:=admit(ctx);if e!=nil{return e}
+                defer release()
+            }
+            began:=time.Now()
+            raw:=make([]byte,b.Bytes)
+            if _,err:=io.ReadFull(input,raw);err!=nil{return err}
+            h:=sha256.Sum256(raw)
+            digest:=hex.EncodeToString(h[:])
+            if digest!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
+            if err:=emit(localRawBatch{segment:s,batch:b,stream:stream,path:path,preservedAt:info.ModTime().UTC(),
+                ordinal:ordinal,payload:raw,verifiedDigest:digest,readTime:time.Since(began)});err!=nil{return err}
+            return nil
+        }()
+        if err!=nil{return err}
         ordinal+=int64(b.Records)
     }
     var extra [1]byte
