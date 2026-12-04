@@ -10,6 +10,7 @@ import (
     "fmt"
     "os"
     "path/filepath"
+    "strings"
     "sync"
     "sync/atomic"
     "time"
@@ -137,23 +138,40 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
         }
     })
     assigned:=0
+    pendingByID:=make(map[string]*localReadySegment,r.Batches)
+    for _,s:=range segments{for id:=range s.pending{pendingByID[id]=s}}
     dispatch:=func()error{
+        var lastReconcile time.Time
+        var hints []string
         for assigned<r.Batches{
             if e:=ctx.Err();e!=nil{return e}
-            ids:=make([]string,0,r.Batches-assigned)
-            for _,s:=range segments{for id:=range s.pending{ids=append(ids,id)}}
+            var ids []string
+            // Initial scan closes the LISTEN/startup race. Periodic full
+            // reconciliation recovers lost notifications, legacy empty
+            // wakeups, and commits from a previous writer process.
+            if time.Since(lastReconcile)>=5*time.Second{
+                ids=make([]string,0,len(pendingByID))
+                for id:=range pendingByID{ids=append(ids,id)}
+                lastReconcile=time.Now()
+            }else{
+                seen:=make(map[string]bool,len(hints))
+                for _,id:=range hints{if pendingByID[id]!=nil&&!seen[id]{ids=append(ids,id);seen[id]=true}}
+            }
+            hints=nil
+            ready:=make(map[string]bool)
+            if len(ids)>0{
             rows,e:=v.conn.Query(ctx,"SELECT batch_id::text FROM pathfinder.sensor_batch_index_completion WHERE batch_id=ANY($1::text[]::uuid[])",ids)
             if e!=nil{return e}
-            ready:=make(map[string]bool)
             for rows.Next(){var id string;if e=rows.Scan(&id);e!=nil{rows.Close();return e};ready[id]=true}
             e=rows.Err();rows.Close();if e!=nil{return e}
+            }
             // Distribute currently ready custody among potential workers,
             // but never wait for a target size. Credits cover queued and
             // executing jobs until independent proof succeeds.
             for len(ready)>0{
                 before:=assigned
                 var readyBytes int64
-                for _,s:=range segments{for id,p:=range s.pending{if ready[id]{readyBytes+=int64(p.Bytes)}}}
+                for id:=range ready{if s:=pendingByID[id];s!=nil{readyBytes+=int64(s.pending[id].Bytes)}}
                 if readyBytes<=0{return errors.New("C1 ready B: unmatched durable identities")}
                 // A dynamic fair share, not a configured batch size.
                 // Leave enough independent work for the adaptive pool,
@@ -167,7 +185,7 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
                     case <-ctx.Done():outstanding.Add(-j.bytes);return ctx.Err()
                     case jobs<-j:
                     }
-                    for _,b:=range j.batches{delete(s.pending,b.UUID);delete(ready,b.UUID)}
+                    for _,b:=range j.batches{delete(s.pending,b.UUID);delete(ready,b.UUID);delete(pendingByID,b.UUID)}
                     assigned+=len(j.batches)
                 }
                 if assigned==before{
@@ -180,11 +198,12 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
             if assigned==r.Batches{break}
             mu.Lock();stalled:=time.Since(lastProgress)>o.MaxWait;mu.Unlock()
             if stalled{return errors.New("C1 ready B: no durable proof progress within deadline")}
-            // Notification loss/coalescence is harmless: rediscover the
-            // ledger once per second even if no notification is delivered.
             wait,stop:=context.WithTimeout(ctx,time.Second)
-            _,e=v.conn.WaitForNotification(wait);stop()
+            note,e:=v.conn.WaitForNotification(wait);stop()
             if e!=nil&&!errors.Is(e,context.DeadlineExceeded){return e}
+            if note!=nil&&note.Payload!=""{hints=strings.Split(note.Payload,",")}
+            // Empty payloads remain compatible with old writers. They
+            // are wakeups only; the scheduled reconciliation is authoritative.
         }
         return nil
     }
