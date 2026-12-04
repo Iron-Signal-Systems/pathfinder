@@ -32,6 +32,9 @@ func TestRP2ArchiveConversion(t *testing.T){
  write("conntrack/conntrack-fixture.jsonl.gz",[]byte("{}\n"))
  r,err:=BuildDevelopmentFrozenRoster(context.Background(),source,"Gateway","01a20308-5a77-7af7-8d07-79c7b1b34f6b",1,nil);if err!=nil{t.Fatal(err)}
  dest:=filepath.Join(base,"rp2")
+ // The converter seals directories read-only; restore test-only directory
+ // permissions before TempDir cleanup (LIFO cleanup order).
+ t.Cleanup(func(){_ = filepath.WalkDir(dest,func(p string,d os.DirEntry,e error)error{if e==nil&&d.IsDir(){return os.Chmod(p,0700)};return nil})})
  report,err:=ConvertRP2Archive(context.Background(),source,dest,r,2,nil);if err!=nil{t.Fatal(err)}
  if report.Records!=2||report.Files!=2||report.Batches!=2||report.TargetManifest==report.SourceManifest{t.Fatal(report)}
  data,err:=os.ReadFile(filepath.Join(dest,"roster.json"));if err!=nil{t.Fatal(err)}

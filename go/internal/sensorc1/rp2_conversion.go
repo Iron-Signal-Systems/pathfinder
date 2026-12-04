@@ -149,7 +149,7 @@ func ConvertRP2Archive(ctx context.Context,source,destination string,roster Loca
  }
  if err:=os.Mkdir(destination,0700);err!=nil{return report,err}
  incomplete:=filepath.Join(destination,"INCOMPLETE")
- if err:=os.WriteFile(incomplete,[]byte("RP2 conversion not accepted\n"),0600);err!=nil{return report,err}
+ if err:=os.WriteFile(incomplete,[]byte("RP2 archive preparation; only the completion filename indicates success; not canonical acceptance\n"),0600);err!=nil{return report,err}
  target:=filepath.Join(destination,"sealed")
  if err:=os.Mkdir(target,0700);err!=nil{return report,err}
  result:=roster
