@@ -191,7 +191,7 @@ jobs:
           export PATHFINDER_C1_PG_TEST_WRAPPER="$wrapper"
           go test -tags pathfinder_pg18_integration \
             -count=1 -v ./internal/sensorc1 \
-            -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions'
+            -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions|TestActualPostgres18ContinuousV6'
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
