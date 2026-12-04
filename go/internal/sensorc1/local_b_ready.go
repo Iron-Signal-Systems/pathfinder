@@ -312,7 +312,9 @@ func localReadyCoverageSQL(table string)(string,error){
     case "sensor_observation":
         extra=",d.observation_id,d.raw_record#>'{observed,dns}' AS dns"
         materialize="MATERIALIZED"
-        childCTE=`, expected_child AS (
+        childCTE=`, parent_bounds AS (
+            SELECT min(observed_at) AS lo,max(observed_at) AS hi FROM p
+        ), expected_child AS (
             SELECT p.observed_at,p.observation_id,x.kind,x.n
             FROM p CROSS JOIN LATERAL (VALUES
               ('question',jsonb_array_length(coalesce(nullif(p.dns->'questions','null'::jsonb),'[]'::jsonb))),
@@ -324,10 +326,12 @@ func localReadyCoverageSQL(table string)(string,error){
             SELECT d.observation_at AS observed_at,d.observation_id,'question'::text AS kind,
                 count(*) n,min(d.question_ordinal) lo,max(d.question_ordinal) hi
             FROM pathfinder.sensor_dns_question d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id)
+            WHERE d.observation_at BETWEEN (SELECT lo FROM parent_bounds) AND (SELECT hi FROM parent_bounds)
             GROUP BY 1,2
             UNION ALL
             SELECT d.observation_at,d.observation_id,d.section::text,count(*),min(d.record_ordinal),max(d.record_ordinal)
             FROM pathfinder.sensor_dns_record d JOIN p ON (d.observation_at,d.observation_id)=(p.observed_at,p.observation_id)
+            WHERE d.observation_at BETWEEN (SELECT lo FROM parent_bounds) AND (SELECT hi FROM parent_bounds)
             GROUP BY 1,2,3
         )`
         childProof=` AND NOT EXISTS(
