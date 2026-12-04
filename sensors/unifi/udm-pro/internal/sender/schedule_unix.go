@@ -59,6 +59,9 @@ func(p *Pool) rebuildHeaders()error{
   next[key]=h
  }
  p.headers=next;p.headersValid=true
+ // A health snapshot may reconcile before the scheduler does; retain
+ // the reset obligation until the coordinator consumes it.
+ if p.delivering{p.admissionReset=true;p.wakeAdmission()}
  return nil
 }
 func(p *Pool) pendingHeaders()([]pendingHeader,error){
