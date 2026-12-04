@@ -237,7 +237,7 @@ fi
 # report their scope explicitly; other services can contribute.
 stats_snapshot(){
     dest=$1
-    query "$clone" "SELECT json_build_object('captured_at',clock_timestamp(),'database',current_database(),'database_stats',(SELECT row_to_json(d) FROM pg_stat_database d WHERE datname=current_database()),'cluster_wal',(SELECT row_to_json(w) FROM pg_stat_wal w),'relation_indexes',(SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.indexrelname),'[]'::json) FROM pg_stat_user_indexes i WHERE i.schemaname='pathfinder'));"
+    query "$clone" "SELECT json_build_object('captured_at',clock_timestamp(),'database',current_database(),'database_stats',(SELECT row_to_json(d) FROM pg_stat_database d WHERE datname=current_database()),'cluster_wal',(SELECT row_to_json(w) FROM pg_stat_wal w),'relation_indexes',(SELECT coalesce(json_agg(row_to_json(i) ORDER BY i.indexrelname),'[]'::json) FROM pg_stat_user_indexes i WHERE i.schemaname='pathfinder'),'cluster_io',(SELECT coalesce(json_agg(row_to_json(io)),'[]'::json) FROM pg_stat_io io),'relation_sizes',(SELECT coalesce(json_agg(row_to_json(s) ORDER BY s.relname),'[]'::json) FROM (SELECT c.relname,c.relkind,pg_relation_size(c.oid) AS relation_bytes,CASE WHEN c.relkind='r' THEN pg_total_relation_size(c.oid) ELSE pg_relation_size(c.oid) END AS total_bytes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relkind IN ('r','i')) s));"
 }
 stats_snapshot before > "$run/pg-before.json"
 # Retain the exact index definitions, uniqueness and constraint ownership;
@@ -309,7 +309,9 @@ fi
 tail -n 5 "$run/verifier.log"
 if [ "$b_proof" = relational ]; then
     awk '/^PATHFINDER_C1_LOCAL_B_PLAN /{print}' "$run/verifier.log" > "$run/b-coverage-plans.jsonl"
+    awk '/^PATHFINDER_C1_B_COVERAGE_TIMING /{print}' "$run/verifier.log" > "$run/b-coverage-timings.log"
     echo "B_COVERAGE_PLANS=$run/b-coverage-plans.jsonl (EXPLAIN without ANALYZE)"
+    echo "B_COVERAGE_TIMINGS=$run/b-coverage-timings.log (actual independent proof latency)"
     [ -s "$run/b-coverage-plans.jsonl" ] || fail "missing relational B plan evidence"
 fi
 [ -n "$sql_done" ] && [ -n "$writer_done" ] && [ -n "$b_done" ] || fail "completion clock missing"
