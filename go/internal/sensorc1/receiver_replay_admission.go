@@ -18,10 +18,20 @@ type receiverReplayAdmission struct {
     sequence uint64
     changed chan struct{}
     sample func()localCPUSample
+    preparation bool
+    downstream func()int
 }
 
 func newReceiverReplayAdmission(max int,sample func()localCPUSample)*receiverReplayAdmission{
     return &receiverReplayAdmission{max:max,limit:1,changed:make(chan struct{}),sample:sample}
+}
+
+// Preparation holds a permit only for an individual original. SQL demand
+// is a downstream signal, not a reason to cancel a prepared record.
+func newPreparationAdmission(max int,sample func()localCPUSample,downstream func()int)*receiverReplayAdmission{
+    g:=newReceiverReplayAdmission(max,sample)
+    g.preparation=true;g.downstream=downstream
+    return g
 }
 
 func(g *receiverReplayAdmission)signalLocked(){
@@ -36,7 +46,16 @@ func(g *receiverReplayAdmission)observeLocked(s localCPUSample){
     if g.seen&&s.sequence<=g.sequence{return}
     g.seen=true;g.sequence=s.sequence
     old:=g.limit
-    switch {
+    if g.preparation{
+        pressure:=g.downstream!=nil&&g.downstream()>0
+        switch{
+        case !s.known:g.limit=1
+        case s.busy>=85:g.limit=max(1,g.limit-(g.limit+3)/4)
+        case pressure&&s.busy>=70:g.limit=max(1,g.limit-1)
+        case !pressure&&s.busy<75:g.limit=min(g.max,g.limit+1)
+        case pressure&&s.busy<55:g.limit=min(g.max,g.limit+1)
+        }
+    }else{switch {
     case !s.known:
         g.limit=1
     case s.busy>=85:
@@ -46,9 +65,11 @@ func(g *receiverReplayAdmission)observeLocked(s localCPUSample){
     case s.busy<55:
         g.limit=min(g.max,g.limit+1)
     }
+    }
     if old!=g.limit{
         g.signalLocked()
-        fmt.Printf("PATHFINDER_C1_RECEIVER_ADMISSION limit=%d active=%d cpu_percent=%.1f cpu_known=%t\n",g.limit,g.active,s.busy,s.known)
+        stage:="RECEIVER";if g.preparation{stage="PREPARATION"}
+        fmt.Printf("PATHFINDER_C1_%s_ADMISSION limit=%d active=%d cpu_percent=%.1f cpu_known=%t\n",stage,g.limit,g.active,s.busy,s.known)
     }
 }
 
