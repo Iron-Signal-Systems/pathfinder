@@ -137,17 +137,22 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  path:=filepath.Join(o.StateDir,".binding")
  ok,err:=liveDone(path,binding);if err!=nil{return err}
  if !ok{if err=livePublish(path,binding);err!=nil{return err}}
+ discovery:=liveDiscovery{}
  for{
   if ctx.Err()!=nil{return nil}
-  progress,err:=liveScan(ctx,o,workers)
+  keys,full:=discovery.next(o.Directory,time.Now())
+  progress,err:=liveScanKeys(ctx,o,workers,keys,full)
+  discovery.deferred=progress.Deferred>0
   if o.Report!=nil{o.Report(progress)}
   if err!=nil{if ctx.Err()!=nil{return nil};return err}
   timer:=time.NewTimer(o.PollInterval)
   select{case <-ctx.Done():timer.Stop();return nil;case <-timer.C:}
  }
 }
-func liveScan(parent context.Context,o LiveOptions,workers []liveWorker)(LiveProgress,error){
+func liveScan(parent context.Context,o LiveOptions,workers []liveWorker)(LiveProgress,error){return liveScanKeys(parent,o,workers,nil,true)}
+func liveScanKeys(parent context.Context,o LiveOptions,workers []liveWorker,keys []string,full bool)(LiveProgress,error){
  progress:=LiveProgress{Side:o.Side}
+ if !full&&len(keys)==0{return progress,nil}
  ctx,cancel:=context.WithCancel(parent);defer cancel()
  jobs:=make(chan string,len(workers))
  var wg sync.WaitGroup
@@ -173,6 +178,19 @@ func liveScan(parent context.Context,o LiveOptions,workers []liveWorker)(LivePro
   }(worker)
  }
  scan:=func()error{
+  if !full{
+   // A hint is advisory and may repeat or refer to an absent object.
+   // Deduplicate only this bounded hint window; READY remains authority.
+   seen:=make(map[string]bool,len(keys))
+   for _,key:=range keys{
+    if seen[key]{continue};seen[key]=true
+    i,e:=os.Lstat(filepath.Join(o.Directory,key+".ready.json"))
+    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
+    if !i.Mode().IsRegular(){return errors.New("C1 live: invalid hinted READY object")}
+    select{case <-ctx.Done():return ctx.Err();case jobs<-key:}
+   }
+   return nil
+  }
   f,e:=os.Open(o.Directory);if e!=nil{return e};defer f.Close()
   for{
    entries,e:=f.ReadDir(128)

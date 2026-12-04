@@ -28,6 +28,10 @@ func decodeWire(raw []byte,expectedSensorID string)(Record,error){
  if r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord{return Record{},errors.New("v6 invalid sensor identity")}
  if expectedSensorID!=""&&r.SensorID!=expectedSensorID{return Record{},errors.New("v6 sensor identity mismatch")}
  canonical,err:=json.Marshal(r);if err!=nil{return Record{},err}
+ // The managed encoder emits compact canonical bytes. Avoid allocating
+ // and scanning another full copy on that common path. Whitespace-only
+ // variants still take the original strict comparison path.
+ if bytes.Equal(raw,canonical){return r,nil}
  var compact bytes.Buffer
  if err=json.Compact(&compact,raw);err!=nil||!bytes.Equal(compact.Bytes(),canonical){return Record{},errors.New("v6 noncanonical complete wire record")}
  return r,nil
