@@ -2,65 +2,74 @@ package sensorc1
 
 import "time"
 
-// The existing CPU/queue controller handles startup. Only constrain growth
-// after a stable saturated window supplies a usable completion baseline.
-// Never infer degradation merely from absence of completions.
-type localBulkSQLFeedback struct{
+// Growth is an admission decision, not a requirement that every worker
+// be busy at the instant of a timer tick. The outer controller measures
+// eligible queue demand and host CPU headroom. Pace SQL probes and use
+// measured throughput to lengthen the interval when a probe is unhelpful.
+// Never permanently veto growth on an old sample, and never retire
+// productive workers as a consequence of a throughput comparison.
+type localBulkSQLFeedback struct {
     at time.Time
     workers int
-    records,units int64
-    baselineRate float64
-    baselineWorkers int
-    cooldown time.Time
-    degraded int
-    needsRebase bool
+    records, units int64
+    previousRate float64
+    previousWorkers int
+    nextProbe time.Time
 }
-const localBulkSQLProbeInterval=3*time.Second
-// CPU pressure changes the environment in which throughput was sampled.
-// Re-establish a saturated baseline on recovery instead of comparing
-// a receiver-contended window with the now-available server capacity.
-func(f *localBulkSQLFeedback)observeWithHeadroom(now time.Time,workers,busy,pending int,records,units int64,headroom bool)(bool,bool){
-    if !headroom{
-        *f=localBulkSQLFeedback{needsRebase:true}
+
+const (
+    localBulkSQLProbeInterval = time.Second
+    localBulkSQLSlowProbeInterval = 6*time.Second
+)
+
+func(f *localBulkSQLFeedback)observeWithHeadroom(now time.Time,workers,busy,pending int,records,units int64,headroom bool)(grow,retire bool){
+    if !headroom {
+        // CPU recovery establishes a new operating regime. Do not
+        // require a multi-second perfectly busy window before probing.
+        *f=localBulkSQLFeedback{}
         return false,false
     }
     return f.observe(now,workers,busy,pending,records,units)
 }
+
 func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,records,units int64)(grow,retire bool){
-    if pending<1||busy<workers{
-        f.at=time.Time{};f.baselineRate=0;f.baselineWorkers=0;f.degraded=0
+    if workers<1 || pending<1 {
+        *f=localBulkSQLFeedback{}
         return false,false
     }
-    if f.at.IsZero()||workers!=f.workers{
-        f.at=now;f.workers=workers;f.records=records;f.units=units;f.degraded=0
+    if f.at.IsZero() || workers!=f.workers {
+        f.at=now;f.workers=workers;f.records=records;f.units=units
+        // Let each changed population run for at least one sample.
+        if f.nextProbe.IsZero() || f.nextProbe.Before(now.Add(localBulkSQLProbeInterval)){
+            f.nextProbe=now.Add(localBulkSQLProbeInterval)
+        }
     }
-    if now.Before(f.cooldown){return false,false}
-    duration:=now.Sub(f.at)
-    if f.baselineRate==0 && !f.needsRebase && duration<localBulkSQLProbeInterval{return true,false}
-    if duration<localBulkSQLProbeInterval{return false,false}
-    if units-f.units<2{
-        // No reliable throughput sample. Keep the existing queue/CPU
-        // gate available during startup; with a baseline, do not retire
-        // or launch repeated probes on a long in-flight transaction.
-        return f.baselineRate==0&&!f.needsRebase,false
+    // Idle capacity can consume part of the queue, but a momentary
+    // inter-transaction gap is NOT grounds for resetting the baseline.
+    if pending<=workers-busy || now.Before(f.nextProbe){return false,false}
+    elapsed:=now.Sub(f.at)
+    if elapsed<localBulkSQLProbeInterval{return false,false}
+    if units-f.units<2 {
+        // Long transactions do not establish a reliable rate; retry at
+        // bounded intervals rather than start more connections blindly.
+        f.nextProbe=now.Add(localBulkSQLProbeInterval)
+        return false,false
     }
-    rate:=float64(records-f.records)/duration.Seconds()
+    rate:=float64(records-f.records)/elapsed.Seconds()
+    if rate<=0 {
+        f.nextProbe=now.Add(localBulkSQLProbeInterval)
+        return false,false
+    }
+    if f.previousWorkers>0 && workers>f.previousWorkers && rate<f.previousRate*1.03 {
+        // A flat/negative probe delays another probe, but cannot lock the
+        // pool forever at a low population. Rebase to observed capacity.
+        f.previousRate=rate;f.previousWorkers=workers
+        f.at=now;f.records=records;f.units=units
+        f.nextProbe=now.Add(localBulkSQLSlowProbeInterval)
+        return false,false
+    }
+    f.previousRate=rate;f.previousWorkers=workers
     f.at=now;f.records=records;f.units=units
-    if rate<=0{return false,false}
-    if f.baselineWorkers<workers&&f.baselineRate>0{
-        if rate<f.baselineRate*0.90{
-            f.degraded++
-            if f.degraded<2{return false,false}
-            f.baselineRate=0;f.baselineWorkers=0;f.degraded=0
-            f.cooldown=now.Add(2*localBulkSQLProbeInterval)
-            return false,true
-        }
-        if rate<f.baselineRate*1.03{
-            f.degraded=0
-            return false,false
-        }
-    }
-    f.degraded=0
-    f.baselineRate=rate;f.baselineWorkers=workers;f.needsRebase=false
+    f.nextProbe=now.Add(localBulkSQLProbeInterval)
     return true,false
 }
