@@ -128,8 +128,10 @@ func run()error{
     if *mode=="writer"{
         approval:=os.Getenv("PATHFINDER_C1_SQL_CLONE_APPROVED")
         if approval!=sensorc1.CloneWriteAuthorization{return errors.New("explicit isolated clone approval missing")}
+        actualReaders,actualPreparers:=*readers,*preparers
+        if *readyDir!=""{actualReaders,actualPreparers=0,0}
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",
-            r.Files,r.Batches,r.Records,*readers,*preparers,*minWorkers,*workers,*rosterSHA)
+            r.Files,r.Batches,r.Records,actualReaders,actualPreparers,*minWorkers,*workers,*rosterSHA)
         fmt.Printf("PATHFINDER_C1_LOCAL_WRITER_BULK_CONFIG group_records=%d\n",*bulkRecords)
         resourceStart:=localProcessUsage()
         opts:=sensorc1.LocalPoolOptions{MinWorkers:*minWorkers,MaxWorkers:*workers,QueuePerFamily:*slots,PreparationWorkers:*preparers,BulkGroupRecords:*bulkRecords}
@@ -137,6 +139,7 @@ func run()error{
         var m sensorc1.LocalPoolMetrics
         if *readyDir!=""{
             fmt.Println("PATHFINDER_C1_LOCAL_WRITER_SOURCE mode=receiver_ready decompression=0")
+            fmt.Printf("PATHFINDER_C1_LOCAL_A_UNIFIED workers=%d..%d preparation_pool=0 projected_handoff=0\\n",*minWorkers,*workers)
             summary,m,err=sensorc1.RunLocalReceiverWriter(ctx,*readyDir,r,*manifest,*socket,*role,approval,*maxWait,opts)
         }else{
             summary,m,err=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,opts)

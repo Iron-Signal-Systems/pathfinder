@@ -156,16 +156,8 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
 
 func RunLocalReceiverWriter(ctx context.Context,dir string,r LocalFrozenRoster,manifest,socket,role,authorization string,maxWait time.Duration,o LocalPoolOptions)(FrozenSummary,LocalPoolMetrics,error){
     var summary FrozenSummary
-    if authorization!=CloneWriteAuthorization||o.PreparationWorkers<1||o.PreparationWorkers>32||o.BulkGroupRecords<=0{return summary,LocalPoolMetrics{},errors.New("receiver READY writer requires explicit clone authorization and bulk pool")}
-    credits:=newLocalSourceCredits(localBulkBudgetRecords,localBulkBudgetSourceBytes)
-    source:=func(c context.Context,emit func(sensorsor.BatchSQL)error,blocked func()int)error{
-        var e error
-        summary,e=streamReceiverReady(c,dir,r,manifest,o.PreparationWorkers,maxWait,emit,blocked,credits)
-        return e
-    }
-    limits:=defaultLocalBulkLimits();limits.Records=o.BulkGroupRecords
-    metrics,err:=runLocalBulkPoolWithCredits(ctx,o,limits,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)},source,credits)
-    return summary,metrics,err
+    if authorization!=CloneWriteAuthorization||o.BulkGroupRecords<=0{return summary,LocalPoolMetrics{},errors.New("receiver READY writer requires explicit clone authorization and bulk pool")}
+    return runUnifiedReceiverWriter(ctx,dir,r,manifest,maxWait,o,func(c context.Context)(localBulkCommitter,error){return OpenLocalPGWriter(c,socket,role,authorization)})
 }
 
 

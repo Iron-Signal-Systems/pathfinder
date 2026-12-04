@@ -107,7 +107,7 @@ echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
 if [ "$source_mode" = receiver ]; then
-    echo "receiver_readers=1..$receiver_workers writer_archive_readers=0 writer_prepare=1..$writer_prepare writer_sql=1..$writer_sql queue_per_family=4"
+    echo "receiver_readers=1..$receiver_workers writer_archive_readers=0 writer_prepare=0 writer_unified=1..$writer_sql identity_scheduler=true"
 else
     echo "writer_readers=1..$writer_readers writer_prepare=1..$writer_prepare writer_sql=1..$writer_sql queue_per_family=4"
 fi
@@ -396,6 +396,7 @@ if [ "$source_mode" = receiver ]; then
     [ -n "$receiver_done" ] || fail "receiver completion clock missing"
     grep -E "^PATHFINDER_C1_RECEIVER_READY_PASS files=$files batches=$batches records=$records .*SQL_writes=0 canonical_accepted=false$" "$run/receiver.log" || fail "receiver reconciliation missing"
     grep -Fx "PATHFINDER_C1_LOCAL_WRITER_SOURCE mode=receiver_ready decompression=0" "$run/writer.log" || fail "receiver-only writer source missing"
+    grep -Fx "PATHFINDER_C1_LOCAL_A_UNIFIED workers=1..$writer_sql preparation_pool=0 projected_handoff=0" "$run/writer.log" || fail "unified A runtime proof missing"
     finished=$((receiver_done>writer_done?receiver_done:writer_done))
     finished=$((finished>b_done?finished:b_done))
     echo "RECEIVER_EXIT_OBSERVED_SECONDS=$((receiver_done-start))"
