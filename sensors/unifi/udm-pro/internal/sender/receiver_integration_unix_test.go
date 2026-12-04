@@ -12,6 +12,8 @@ import(
  "path/filepath"
  "testing"
  "time"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
 )
 
 // This test is invoked by the backend's integration test in an isolated
@@ -25,10 +27,25 @@ func TestActualReceiverIntegration(t *testing.T){
  c,err:=NewClient(endpoint+BatchPath,"127.0.0.1",roots,pair,5*time.Second);if err!=nil{t.Fatal(err)}
  defer c.CloseIdleConnections()
  root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
- lane,err:=OpenReleaseSpool(filepath.Join(root,"release"),"sensor-a","observations","5",1<<20);if err!=nil{t.Fatal(err)}
- w,err:=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active"),MaxBytes:1<<20,MaxRecords:100,RolloverInterval:time.Minute,SyncInterval:time.Second,ManagedReceipts:true},lane);if err!=nil{t.Fatal(err)}
+ version:="5"
+ if os.Getenv("PATHFINDER_TEST_OBSERVATION_PROFILE")=="6"{version=ManagedObservationVersion}
+ lane,err:=OpenReleaseSpool(filepath.Join(root,"release"),"sensor-a","observations",version,1<<20);if err!=nil{t.Fatal(err)}
+ w,err:=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active"),MaxBytes:1<<20,MaxRecords:100,RolloverInterval:time.Minute,SyncInterval:time.Second,ManagedReceipts:true,LinkReleases:version=="6"},lane);if err!=nil{t.Fatal(err)}
  row:=[]byte(`{"observed_at":"2026-11-20T10:45:25Z","schema_version":"5","sensor_id":"sensor-a","observed":{},"context":{},"enrichment":{}}`+"\n")
- for i:=0;i<100;i++{if _,err=w.Write(row);err!=nil{t.Fatal(err)}}
+ // The managed profile exercises real typed encoding and serial hard-link
+ // publication, not a synthetic V6 JSON envelope.
+ rows:=make([][]byte,100)
+ for i:=range rows{
+  rows[i]=row
+  if version=="6"{
+   o:=observation.New();o.SensorID="sensor-a";o.ObservedAt=time.Unix(1796390400,int64(i)+123456789).UTC()
+   o.Observed.Network.Protocol="tcp";o.Observed.Network.SourceIP="192.0.2.10";o.Observed.Transport.DestinationPort=443
+   o.Observed.DNS.Questions=[]observation.DNSQuestion{{Name:"example.org",Type:"A"}}
+   raw,e:=observationv6.Encode(o);if e!=nil{t.Fatal(e)}
+   rows[i]=append(raw,'\n')
+  }
+  if _,err=w.Write(rows[i]);err!=nil{t.Fatal(err)}
+ }
  if err=w.Close();err!=nil{t.Fatal(err)}
  poolRoot:=filepath.Join(root,"pool")
  p,err:=OpenPool(poolRoot,1<<20);if err!=nil{t.Fatal(err)}
@@ -48,12 +65,12 @@ func TestActualReceiverIntegration(t *testing.T){
  receipt,err:=c.Deliver(context.Background(),d,replay)
  if err!=nil||!receipt.AlreadyPreserved{t.Fatal("receiver replay failed",receipt,err)}
  // Same identity with changed source is a conflict, not settlement.
- other,b,err:=Seal(d.SensorID,d.Stream,d.SchemaVersion,d.BatchID,bytes.Repeat(row,99));if err!=nil{t.Fatal(err)}
+ other,b,err:=Seal(d.SensorID,d.Stream,d.SchemaVersion,d.BatchID,bytes.Join(rows[:99],nil));if err!=nil{t.Fatal(err)}
  if _,err=c.Deliver(context.Background(),other,b);!errors.Is(err,ErrConflict){t.Fatal("conflict not rejected",err)}
  // An authenticated receiver receipt must also match the original staged
  // bytes locally before we can reclaim them.
  if err=p.Settle(d,receipt);err!=nil{t.Fatal(err)}
  if n,err:=p.CompactReceipts(lane,1);err!=nil||n!=1{t.Fatal("receipt reclamation",n,err)}
  if q,err=p.Pending();err!=nil||len(q)!=0{t.Fatal(q,err)}
- t.Log("ACTUAL_RECEIVER_INTEGRATION_PASS gzip=true lost_ack_replay=true conflict_rejected=true settled=true")
+ t.Logf("ACTUAL_RECEIVER_INTEGRATION_PASS version=%s gzip=true lost_ack_replay=true conflict_rejected=true settled=true",version)
 }

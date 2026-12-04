@@ -24,6 +24,8 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
 )
 
 // Exercise the actual sensor module's compiled sender code across the
@@ -50,7 +52,7 @@ func TestExternalSenderIntegration(t *testing.T){
  ready:=filepath.Join(root,"ready")
  if err=os.Mkdir(ready,0750);err!=nil{t.Fatal(err)}
  if err=os.Chmod(ready,0750);err!=nil{t.Fatal(err)}
- store,err:=sensoringest.OpenReadyCustody(ready);if err!=nil{t.Fatal(err)}
+ store,err:=sensoringest.OpenReadyCustodyV6(ready);if err!=nil{t.Fatal(err)}
  h,err:=NewHandler(store,IdentityPolicy{uri.String():"sensor-a"});if err!=nil{t.Fatal(err)}
  var lost atomic.Bool
  var firstBatch atomic.Value
@@ -144,6 +146,37 @@ func TestExternalSenderIntegration(t *testing.T){
  }
  for mode,streams:=range seen{for stream,ids:=range streams{if len(ids)!=expected[stream]{t.Fatal("missing records",mode,stream,len(ids),expected[stream])}}}
  t.Logf("FOUR_LANE_EXACT_READY_PASS records=%d ready_batches=%d duplicates=0 missing=0 changed=0 SQL_writes=0 profile=%s trials=%d",10496*scale*len(modes)*trials,batches,profile,trials)
+ // Exercise the actual V6 sender separately, including loss of the first
+ // acknowledgement, immutable replay and a conflict. Keep the historical
+ // V5 comparison untouched and prove each compact original at the receiver.
+ lost.Store(false)
+ firstBatch.Store("")
+ v6ctx,stopV6:=context.WithTimeout(context.Background(),30*time.Second);defer stopV6()
+ v6run:=exec.CommandContext(v6ctx,binary,"-test.run=^TestActualReceiverIntegration$","-test.v","-test.count=1")
+ v6run.Env=append(os.Environ(),"PATHFINDER_TEST_RECEIVER="+srv.URL,"PATHFINDER_TEST_CERT="+certPath,"PATHFINDER_TEST_KEY="+keyPath,"PATHFINDER_TEST_CA="+caPath,"PATHFINDER_TEST_OBSERVATION_PROFILE=6")
+ v6out,e:=v6run.CombinedOutput()
+ if e!=nil||!strings.Contains(string(v6out),"ACTUAL_RECEIVER_INTEGRATION_PASS version=6"){t.Fatalf("V6 sender integration: %v\n%s",e,v6out)}
+ t.Log(string(v6out))
+ if !lost.Load(){t.Fatal("V6 lost ACK not exercised")}
+ v6id,ok:=firstBatch.Load().(string);if !ok||v6id==""||v6id==id{t.Fatal("missing or reused V6 identity")}
+ v6key,e:=sensoringest.ReadyKey("sensor-a",sensoringest.Observations,v6id);if e!=nil{t.Fatal(e)}
+ v6receipt,v6raw,e:=sensoringest.ReadReady(ready,v6key)
+ if e!=nil||v6receipt.SchemaVersion!="6"||v6receipt.RecordCount!=100{t.Fatal(v6receipt,e)}
+ var expectedV6 bytes.Buffer
+ for i:=0;i<100;i++{
+  o:=observation.New();o.SensorID="sensor-a";o.ObservedAt=time.Unix(1796390400,int64(i)+123456789).UTC()
+  o.Observed.Network.Protocol="tcp";o.Observed.Network.SourceIP="192.0.2.10";o.Observed.Transport.DestinationPort=443
+  o.Observed.DNS.Questions=[]observation.DNSQuestion{{Name:"example.org",Type:"A"}}
+  row,e:=observationv6.Encode(o);if e!=nil{t.Fatal(e)}
+  expectedV6.Write(row);expectedV6.WriteByte('\n')
+ }
+ if !bytes.Equal(v6raw,expectedV6.Bytes()){t.Fatal("V6 raw evidence changed")}
+ entries,e=os.ReadDir(ready);if e!=nil{t.Fatal(e)}
+ v6count:=0
+ for _,entry:=range entries{if strings.HasSuffix(entry.Name(),".ready.json"){v6count++}}
+ if v6count!=batches+2{t.Fatal("unexpected V6 custody publication count",v6count)}
+ t.Log("EXTERNAL_V6_SENDER_READY_PASS records=100 ready_batches=1 exact=true lost_ack_replay=true conflict_rejected=true serial_linked=true")
+
 }
 func expectedIntegrationRow(mode,stream string,trial,i int)[]byte{
  var fields string
