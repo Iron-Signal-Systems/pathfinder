@@ -54,6 +54,14 @@ jobs:
           go test -c -o "$build_dir/sender.test" ./internal/sender
           cd ../../../go
           PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -count=1 -v ./internal/sensorreceiver -run '^TestExternalSenderIntegration$'
+      - name: Extended rotated three-mode sender comparison
+        run: |
+          set -euo pipefail
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          go test -c -o "$build_dir/sender.test" ./internal/sender
+          cd ../../../go
+          PATHFINDER_TEST_COMPARISON_PROFILE=extended PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -count=1 -v ./internal/sensorreceiver -run '^TestExternalSenderIntegration$'
       - name: Build isolated ARM64 deployment package
         run: |
           set -euo pipefail

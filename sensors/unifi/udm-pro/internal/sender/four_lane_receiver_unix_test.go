@@ -11,6 +11,7 @@ import(
  "os"
  "path/filepath"
  "runtime"
+ "strconv"
  "testing"
  "time"
 )
@@ -22,7 +23,7 @@ type integratedLane struct{
  writer *ActiveWriter
  store *ProducerStore
 }
-func integrationRow(mode,stream string,i int)[]byte{
+func integrationRow(mode,stream string,trial,i int)[]byte{
  var fields string
  switch stream{
  case "observations":fields=`"schema_version":"5","sensor_id":"sensor-a","observed":{},"context":{},"enrichment":{}`
@@ -30,7 +31,7 @@ func integrationRow(mode,stream string,i int)[]byte{
  case "identity":fields=`"schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]`
  case "health":fields=`"schema_version":"2","record_type":"sensor_health","capture":{},"conntrack":{},"identity":{},"storage":{},"producer_lifecycle":[{"stream":"observations","state":"running","since":"2026-11-20T10:45:25Z","pressure_retries":0,"pressure_expired":0}]`
  }
- return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`+"\n",fields,fmt.Sprintf("%-8s",mode),i))
+ return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_trial":%d,"test_seq":%d}`+"\n",fields,fmt.Sprintf("%-8s",mode),trial,i))
 }
 
 // Separate process for each mode; same record sequence, batch sizes,
@@ -39,6 +40,11 @@ func TestActualReceiverFourLanes(t *testing.T){
  endpoint,mode:=os.Getenv("PATHFINDER_TEST_RECEIVER"),os.Getenv("PATHFINDER_TEST_WRITER_MODE")
  if endpoint==""||mode==""{t.Skip("isolated backend harness only")}
  if mode!="serial"&&mode!="linked"&&mode!="pipeline"{t.Fatal("unknown mode")}
+ profile:=os.Getenv("PATHFINDER_TEST_COMPARISON_PROFILE")
+ trial,err:=strconv.Atoi(os.Getenv("PATHFINDER_TEST_WRITER_TRIAL"));if err!=nil||trial<0||trial>2{t.Fatal("invalid trial")}
+ scale,batchRecords:=1,256
+ switch profile{case "","screen":case "extended":scale,batchRecords=8,2048;default:t.Fatal("unknown comparison profile")}
+ totalRecords:=10496*scale
  pair,err:=tls.LoadX509KeyPair(os.Getenv("PATHFINDER_TEST_CERT"),os.Getenv("PATHFINDER_TEST_KEY"));if err!=nil{t.Fatal(err)}
  ca,err:=os.ReadFile(os.Getenv("PATHFINDER_TEST_CA"));if err!=nil{t.Fatal(err)}
  roots:=x509.NewCertPool();if !roots.AppendCertsFromPEM(ca){t.Fatal("test CA")}
@@ -46,17 +52,17 @@ func TestActualReceiverFourLanes(t *testing.T){
  defer client.CloseIdleConnections()
  root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
  budget,err:=OpenVolumeBudget(filepath.Join(root,"volume"),32<<20,1<<20);if err!=nil{t.Fatal(err)}
- pool,err:=OpenPoolWithBudget(filepath.Join(root,"pool"),32<<20,budget);if err!=nil{t.Fatal(err)}
+ pool,err:=OpenPoolWithBudget(filepath.Join(root,"pool"),128<<20,budget);if err!=nil{t.Fatal(err)}
  defer pool.Close()
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
  collect,stopCollect:=context.WithCancel(ctx);defer stopCollect()
- specs:=[]integratedLane{{stream:"observations",version:"5",count:8192},{stream:"conntrack",version:"1",count:2048},{stream:"identity",version:"1",count:128},{stream:"health",version:"2",count:128}}
+ specs:=[]integratedLane{{stream:"observations",version:"5",count:8192*scale},{stream:"conntrack",version:"1",count:2048*scale},{stream:"identity",version:"1",count:128*scale},{stream:"health",version:"2",count:128*scale}}
  var spools []*ReleaseSpool
  want:=map[string]uint64{}
  for i:=range specs{
   l:=&specs[i]
-  l.spool,err=OpenReleaseSpoolWithBudget(filepath.Join(root,"release",l.stream),"sensor-a",l.stream,l.version,4<<20,budget);if err!=nil{t.Fatal(err)}
-  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:1<<20,MaxRecords:256,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode!="serial",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
+  l.spool,err=OpenReleaseSpoolWithBudget(filepath.Join(root,"release",l.stream),"sensor-a",l.stream,l.version,32<<20,budget);if err!=nil{t.Fatal(err)}
+  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:4<<20,MaxRecords:batchRecords,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode!="serial",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
   defer l.writer.Close()
   l.store,err=NewRetryingProducerStore(l.writer,collect,10*time.Second,5*time.Millisecond);if err!=nil{t.Fatal(err)}
   spools=append(spools,l.spool);want[l.stream]=uint64(l.count)
@@ -84,7 +90,7 @@ func TestActualReceiverFourLanes(t *testing.T){
   go func(){maintenanceDone<-l.writer.RunMaintenance(collect,nil)}()
   go func(){
    for seq:=0;seq<l.count;seq++{
-    row:=integrationRow(mode,l.stream,seq)
+    row:=integrationRow(mode,l.stream,trial,seq)
     n,e:=l.store.Write(row)
     if e!=nil||n!=len(row){producerDone<-fmt.Errorf("%s record %d: accepted %d: %v",l.stream,seq,n,e);return}
    }
@@ -136,5 +142,5 @@ func TestActualReceiverFourLanes(t *testing.T){
  var retries,expired uint64
  for _,l:=range specs{p:=l.store.PressureStats();retries+=p.Retries;expired+=p.Expired}
  if expired!=0{t.Fatal("unexpected admission expiry",expired)}
- t.Logf("FOUR_LANE_RECEIVER_PASS mode=%s records=10496 collection_seconds=%.6f end_to_end_seconds=%.6f records_per_second=%.2f allocated_bytes=%d heap_system_bytes=%d pressure_retries=%d pressure_expired=%d",mode,collected.Seconds(),elapsed.Seconds(),10496/elapsed.Seconds(),memAfter.TotalAlloc-memBefore.TotalAlloc,memAfter.HeapSys,retries,expired)
+ t.Logf("FOUR_LANE_RECEIVER_PASS mode=%s trial=%d profile=%s records=%d collection_seconds=%.6f end_to_end_seconds=%.6f records_per_second=%.2f allocated_bytes=%d heap_system_bytes=%d pressure_retries=%d pressure_expired=%d",mode,trial,profile,totalRecords,collected.Seconds(),elapsed.Seconds(),float64(totalRecords)/elapsed.Seconds(),memAfter.TotalAlloc-memBefore.TotalAlloc,memAfter.HeapSys,retries,expired)
 }
