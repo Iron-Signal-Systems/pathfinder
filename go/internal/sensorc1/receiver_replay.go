@@ -23,6 +23,7 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
     var mu sync.Mutex
     var firstErr error
     fail:=func(e error){mu.Lock();if firstErr==nil{firstErr=e;cancel()};mu.Unlock()}
+    admission:=newReceiverReplayAdmission(maxReaders,localHostCPU)
     readers:=newLocalAdaptiveGroup(ctx,1,min(maxReaders,len(r.Segments)),func()int{return len(jobs)},func(retire <-chan struct{},busy func(bool)){
         for{
             if localRetired(retire){return}
@@ -34,7 +35,7 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
                 busy(true)
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
                 if e==nil{
-                    e=readLocalFrozenSegment(ctx,root,s,stream,func(j localRawBatch)error{
+                    e=readLocalFrozenSegmentWithAdmission(ctx,root,s,stream,func(j localRawBatch)error{
                         version:=map[sensoringest.Stream]string{sensoringest.Observations:"5",sensoringest.Conntrack:"1",sensoringest.Identity:"1",sensoringest.Health:"2"}[stream]
                         receipt,e:=store.Preserve(sensoringest.Batch{SensorID:r.SensorID,Stream:stream,SchemaVersion:version,BatchID:j.batch.WireID,Payload:j.payload})
                         if e!=nil{return e}
@@ -44,7 +45,7 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
                         if onReady!=nil{onReady(receipt)}
                         mu.Unlock()
                         return nil
-                    })
+                    },admission.acquire)
                 }
                 busy(false)
                 if e!=nil{fail(fmt.Errorf("receiver replay %s: %w",s.RelativePath,e));return}
