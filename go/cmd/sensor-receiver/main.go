@@ -32,6 +32,10 @@ func run() error {
 	keyFile := flag.String("server-key", "", "PEM server private key path")
 	caFile := flag.String("client-ca", "", "dedicated sensor-client trust CA PEM")
 	crlFile := flag.String("client-crl", "", "required complete client issuer CRL PEM bundle, atomically refreshed by trusted operator/service")
+ crlState := flag.String("client-crl-state-dir","","receiver-owned private persistent CRL state directory")
+ crlURL := flag.String("client-crl-url","","optional explicit HTTPS distribution URL")
+ crlCA := flag.String("client-crl-source-ca","","dedicated HTTPS distribution trust anchors")
+ crlInterval := flag.Duration("client-crl-refresh",time.Minute,"remote CRL refresh interval (10s-1h)")
  intermediateFile := flag.String("client-intermediates", "", "optional issuer intermediate CA PEM bundle (not trust anchors)")
  workers := flag.Int("workers",8,"maximum concurrent batch requests (1-8)")
  allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
@@ -40,7 +44,8 @@ func run() error {
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
 	flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
-	if *crlFile==""||*workers<1||*workers>8{return fmt.Errorf("client-crl and workers 1-8 required")}
+	if *crlState==""||(*crlURL=="")!=(*crlCA=="")||*crlInterval<10*time.Second||*crlInterval>time.Hour{return fmt.Errorf("invalid client CRL state/source configuration")}
+ if *crlFile==""||*workers<1||*workers>8{return fmt.Errorf("client-crl and workers 1-8 required")}
  if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
@@ -57,8 +62,14 @@ func run() error {
 	if !pool.AppendCertsFromPEM(caPEM) { return fmt.Errorf("client CA file has no usable certificates") }
 	var intermediatePEM []byte
  if *intermediateFile!=""{intermediatePEM,err=os.ReadFile(*intermediateFile);if err!=nil{return err}}
- revocation,err:=sensorreceiver.OpenClientRevocation(*crlFile,caPEM,intermediatePEM)
+ var source *sensorreceiver.ClientCRLSource
+ if *crlURL!=""{
+  raw,e:=os.ReadFile(*crlCA);if e!=nil{return e}
+  source,e=sensorreceiver.NewClientCRLSource(*crlURL,raw);if e!=nil{return e}
+ }
+ revocation,err:=sensorreceiver.OpenClientRevocation(*crlFile,*crlState,caPEM,intermediatePEM,source)
  if err!=nil{return err}
+ defer revocation.Close()
  identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
@@ -84,7 +95,10 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 	defer cancel()
-	errorsCh := make(chan error,1)
+ maintained:=make(chan struct{})
+ go func(){defer close(maintained);revocation.Maintain(ctx,source,*crlInterval)}()
+ defer func(){cancel();<-maintained}()
+ errorsCh := make(chan error,1)
 	go func(){errorsCh<-server.ListenAndServeTLS("","")}()
 	log.Printf("Pathfinder development sensor custody receiver listening on %s (mTLS)",*listen)
 	select {

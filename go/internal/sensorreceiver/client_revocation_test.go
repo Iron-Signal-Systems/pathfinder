@@ -36,7 +36,9 @@ func TestClientRevocationRefresh(t *testing.T){
   if e=os.Rename(temp,path);e!=nil{t.Fatal(e)}
  }
  write(1,false,now.Add(time.Hour))
- c,e:=OpenClientRevocation(path,root,nil);if e!=nil{t.Fatal(e)}
+ stateDir:=t.TempDir();if e:=os.Chmod(stateDir,0700);e!=nil{t.Fatal(e)}
+ c,e:=OpenClientRevocation(path,stateDir,root,nil,nil);if e!=nil{t.Fatal(e)}
+ defer func(){if c!=nil{c.Close()}}()
  state:=tls.ConnectionState{HandshakeComplete:true,PeerCertificates:[]*x509.Certificate{leaf},VerifiedChains:[][]*x509.Certificate{{leaf,ca}}}
  if e=c.Verify(state);e!=nil{t.Fatal(e)}
  store,e:=sensoringest.OpenCustody(filepath.Join(t.TempDir(),"custody"));if e!=nil{t.Fatal(e)}
@@ -53,19 +55,25 @@ func TestClientRevocationRefresh(t *testing.T){
  }
  if got:=post();got!=http.StatusCreated{t.Fatal(got)}
  write(2,true,now.Add(time.Hour))
- c.checked=time.Time{}
+ _ = c.refresh(time.Now())
  if got:=post();got!=http.StatusUnauthorized{t.Fatal("reused connection accepted revoked certificate",got)}
  write(1,false,now.Add(time.Hour))
- c.checked=time.Time{}
+ _ = c.refresh(time.Now())
  if e=c.Verify(state);e==nil{t.Fatal("rollback accepted")}
- write(3,false,now.Add(time.Hour))
- c.checked=time.Time{}
+ c.Close();c=nil
+ if reopened,e:=OpenClientRevocation(path,stateDir,root,nil,nil);e==nil{reopened.Close();t.Fatal("restart accepted older CRL")}
+ write(2,true,now.Add(time.Hour))
+ // Same-number content must be byte-identical; use a strictly newer CRL.
+ write(3,true,now.Add(time.Hour))
+ c,e=OpenClientRevocation(path,stateDir,root,nil,nil);if e!=nil{t.Fatal(e)}
+ write(4,false,now.Add(time.Hour))
+ _ = c.refresh(time.Now())
  if e=c.Verify(state);e!=nil{t.Fatal(e)}
  if e=os.Remove(path);e!=nil{t.Fatal(e)}
- c.checked=time.Time{}
+ _ = c.refresh(time.Now())
  if e=c.Verify(state);e==nil{t.Fatal("missing CRL accepted")}
- write(4,false,now.Add(-time.Second))
- c.checked=time.Time{}
+ write(5,false,now.Add(-time.Second))
+ _ = c.refresh(time.Now())
  if e=c.Verify(state);e==nil{t.Fatal("expired CRL accepted")}
  for _,n:=range []int{0,9}{if _,e=NewBoundedHandler(store,IdentityPolicy{san.String():"sensor-a"},n,c.Verify);e==nil{t.Fatal("invalid worker cap accepted",n)}}
 }
