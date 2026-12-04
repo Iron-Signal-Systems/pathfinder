@@ -1,6 +1,9 @@
 package sensoringest
 
 import (
+	"bytes"
+	"encoding/json"
+	"reflect"
 	"errors"
 	"os"
 	"path/filepath"
@@ -59,4 +62,22 @@ func TestAuditReplayDeterminism(t *testing.T) {
 	if _, err := AuditFile(path, Observations, "sensor-a", time.Time{}, time.Time{}); err == nil {
 		t.Fatal("expected incomplete trailing line failure")
 	}
+}
+
+func FuzzWireRecordFieldsMatchesReference(f *testing.F){
+    for _,raw:=range []string{
+        `{"observed_at":"2026-11-20T10:45:25Z","schema_version":"5","observed":{"nested":["}",{"k":"\\\""}]},"sensor_id":"sensor-a","context":{},"enrichment":{}}`,
+        `{"key":0,"key":null,"other":-1.25e-9,"array":[true,false,{"value":"a,b"}]}`,
+        `{"\u006b":"escaped","k":"last","Key":true,"unicode":"é"}`,
+        `{"empty":{}, "spaces" : [ 1, 2 ] }`, `{"broken":}`, `[]`,
+    }{f.Add(raw)}
+    f.Fuzz(func(t *testing.T,input string){
+        raw:=bytes.TrimSpace([]byte(input))
+        if len(raw)==0||raw[0]!='{'{return}
+        var want map[string]json.RawMessage
+        e:=json.Unmarshal(raw,&want)
+        got,err:=wireRecordFields(raw)
+        if (err==nil)!=(e==nil){t.Fatalf("grammar drift: %v vs %v",err,e)}
+        if e==nil&&!reflect.DeepEqual(got,want){t.Fatalf("field drift: got=%q want=%q",got,want)}
+    })
 }

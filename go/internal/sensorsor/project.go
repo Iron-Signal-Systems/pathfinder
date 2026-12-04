@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -18,11 +17,16 @@ type Columns struct {
 	Table string
 	Names []string
 	Rows  [][]string
+	NativeRows [][]any `json:"-"`
 }
 type Evidence struct {
 	Tables      map[string]*Columns
 	First, Last time.Time
 	Count       int
+	native bool
+    borrowedRaw bool
+    ipCache map[string]netip.Addr
+    macCache map[string]net.HardwareAddr
 }
 type Context struct {
 	SensorUUID, BatchUUID string
@@ -40,25 +44,128 @@ var Schema = map[string][]string{
 }
 
 func ID(parts ...string) string {
-	d := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	d[6] = (d[6] & 0x0f) | 0x40 // deterministic UUIDv4 form, not random UUID
-	d[8] = (d[8] & 0x3f) | 0x80
-	s := hex.EncodeToString(d[:16])
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
+    // Common deterministic IDs fit in a stack buffer. Preserve the exact
+    // historical NUL-delimited preimage and UUID version/variant bits.
+    var scratch [256]byte
+    raw:=scratch[:0]
+    for i,p:=range parts{if i>0{raw=append(raw,0)};raw=append(raw,p...)}
+    return digestID(sha256.Sum256(raw))
+}
+
+func digestID(d [32]byte)string{
+    d[6]=(d[6]&0x0f)|0x40
+    d[8]=(d[8]&0x3f)|0x80
+    var out [36]byte
+    hex.Encode(out[0:8],d[0:4]);out[8]='-'
+    hex.Encode(out[9:13],d[4:6]);out[13]='-'
+    hex.Encode(out[14:18],d[6:8]);out[18]='-'
+    hex.Encode(out[19:23],d[8:10]);out[23]='-'
+    hex.Encode(out[24:36],d[10:16])
+    return string(out[:])
+}
+
+func sourceRecordID(batch string,ordinal int)string{
+    var scratch [128]byte
+    raw:=append(scratch[:0],"sensor-source-record-v1\x00"...)
+    raw=append(raw,batch...)
+    raw=append(raw,0)
+    raw=strconv.AppendInt(raw,int64(ordinal),10)
+    return digestID(sha256.Sum256(raw))
 }
 
 func New() *Evidence { return &Evidence{Tables: map[string]*Columns{}} }
-func (e *Evidence) add(table string, row ...string) error {
-	if len(row) != len(Schema[table]) {
-		return fmt.Errorf("%s projection fields=%d want=%d", table, len(row), len(Schema[table]))
-	}
-	dest := e.Tables[table]
-	if dest == nil {
-		dest = &Columns{Table: table, Names: Schema[table]}
-		e.Tables[table] = dest
-	}
-	dest.Rows = append(dest.Rows, row)
-	return nil
+// NewNative is local, in-process evidence only; it must not be serialized
+// through the historical JSON/CSV handoff.
+func NewNative() *Evidence { return &Evidence{Tables:map[string]*Columns{},native:true} }
+// NewNativeBorrowedRaw is only for an exclusively owned immutable source
+// buffer. Native raw cells retain slices of that buffer until SQL finishes.
+// The caller must not mutate or reuse the bytes while evidence is live.
+func NewNativeBorrowedRaw() *Evidence{return &Evidence{Tables:map[string]*Columns{},native:true,borrowedRaw:true}}
+func(e *Evidence) IsNative()bool{return e!=nil&&e.native}
+// Prevent accidental lossy serialization of native rows. Legacy Evidence
+// still uses exactly the existing JSON structure.
+func(e *Evidence) MarshalJSON()([]byte,error){
+    if e.IsNative(){return nil,fmt.Errorf("native evidence cannot be serialized")}
+    type legacyEvidence Evidence
+    return json.Marshal((*legacyEvidence)(e))
+}
+func(e *Evidence) rawCell(raw []byte)any{
+    if e.borrowedRaw{return json.RawMessage(raw)}
+    if e.native{return json.RawMessage(append([]byte(nil),raw...))}
+    return string(raw)
+}
+func(c *Columns) RowCount()int{if c==nil{return 0};if c.NativeRows!=nil{return len(c.NativeRows)};return len(c.Rows)}
+func (e *Evidence) add(table string, row ...any) error {
+    if len(row)!=len(Schema[table]){return fmt.Errorf("%s projection fields=%d want=%d",table,len(row),len(Schema[table]))}
+    dest:=e.Tables[table]
+    if dest==nil{dest=&Columns{Table:table,Names:Schema[table]};e.Tables[table]=dest}
+    if e.native{dest.NativeRows=append(dest.NativeRows,row);return nil}
+    rendered:=make([]string,len(row))
+    for i,v:=range row{
+        s,err:=legacyProjectionCell(v);if err!=nil{return err};rendered[i]=s
+    }
+    dest.Rows=append(dest.Rows,rendered)
+    return nil
+}
+func legacyProjectionCell(v any)(string,error){
+    switch x:=v.(type){
+    case nil:return "\\N",nil
+    case string:return x,nil
+    case int:return strconv.Itoa(x),nil
+    case int64:return strconv.FormatInt(x,10),nil
+    case uint64:return strconv.FormatUint(x,10),nil
+    case bool:return b(x),nil
+    case time.Time:return x.UTC().Format(time.RFC3339Nano),nil
+    case netip.Addr:return x.String(),nil
+    case net.HardwareAddr:return x.String(),nil
+    case json.RawMessage:return string(x),nil
+    default:return "",fmt.Errorf("unsupported projected cell %T",v)
+    }
+}
+func projectIP(s string)(any,error){
+    if null(s)=="\\N"{return nil,nil}
+    ip,err:=netip.ParseAddr(s)
+    if err!=nil{return nil,fmt.Errorf("invalid IP %q: %w",s,err)}
+    return ip,nil
+}
+func projectMAC(s string)(any,error){
+    if null(s)=="\\N"{return nil,nil}
+    mac,err:=net.ParseMAC(s)
+    if err!=nil{return nil,fmt.Errorf("invalid MAC %q: %w",s,err)}
+    if len(mac)!=6{return nil,fmt.Errorf("macaddr requires 6 bytes")}
+    return mac,nil
+}
+// Native evidence owns a bounded per-original endpoint cache. Never
+// cache malformed inputs or unbounded high-cardinality data. Shared MAC
+// slices are immutable until the SQL ownership boundary drains.
+func(e *Evidence) projectIP(s string)(any,error){
+    if !e.native{return projectIP(s)}
+    if v,ok:=e.ipCache[s];ok{return v,nil}
+    v,err:=projectIP(s)
+    if err==nil&&v!=nil&&len(e.ipCache)<512{
+        if e.ipCache==nil{e.ipCache=make(map[string]netip.Addr)}
+        e.ipCache[s]=v.(netip.Addr)
+    }
+    return v,err
+}
+func(e *Evidence) projectMAC(s string)(any,error){
+    if !e.native{return projectMAC(s)}
+    if v,ok:=e.macCache[s];ok{return v,nil}
+    v,err:=projectMAC(s)
+    if err==nil&&v!=nil&&len(e.macCache)<256{
+        if e.macCache==nil{e.macCache=make(map[string]net.HardwareAddr)}
+        e.macCache[s]=v.(net.HardwareAddr)
+    }
+    return v,err
+}
+
+func projectOptionalTime(s string)(any,error){
+    if null(s)=="\\N"{return nil,nil}
+    t,err:=time.Parse(time.RFC3339Nano,s)
+    if err!=nil{return nil,err};return t.UTC(),nil
+}
+func projectPort(proto string,p int)any{
+    if p==0&&proto!="tcp"&&proto!="udp"{return nil};return p
 }
 func null(s string) string {
 	if s == "" || s == "no_record" || s == "not_known" {
@@ -132,35 +239,48 @@ func timestamp(s string) (time.Time, string, error) {
 	}
 	return t, t.UTC().Format(time.RFC3339Nano), nil
 }
+type projectionHeader struct {
+	SchemaVersion string `json:"schema_version"`
+	RecordType string `json:"record_type"`
+	ObservedAt string `json:"observed_at"`
+	TimestampSource string `json:"timestamp_source"`
+}
+
 func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw []byte) error {
+    return e.appendRecord(stream,ctx,segmentOrdinal,raw,"",false)
+}
+
+// AppendValidatedNative combines the native projection decode with wire
+// validation. Legacy entry points and receiver custody validation are unchanged.
+func (e *Evidence) AppendValidatedNative(stream string, ctx Context, segmentOrdinal int64, raw []byte, expectedSensor string)error{
+    if !e.IsNative(){return fmt.Errorf("validated native projection requires native evidence")}
+    return e.appendRecord(stream,ctx,segmentOrdinal,raw,expectedSensor,true)
+}
+
+func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64, raw []byte, expectedSensor string,validate bool) error {
 	ordinal := ctx.StartOrdinal + e.Count
 	if ordinal < 1 || segmentOrdinal < 1 {
 		return fmt.Errorf("invalid source ordinals")
 	}
-	var base struct {
-		ObservedAt      string `json:"observed_at"`
-		TimestampSource string `json:"timestamp_source"`
+	// The typed family decode also carries the common source header.
+	// Avoid a separate full JSON scan just to obtain two fields.
+	commonFields := func(base projectionHeader) (time.Time, time.Time, string, int, int64, []any, error) {
+		observed, err := time.Parse(time.RFC3339Nano,base.ObservedAt)
+		at:=observed.UTC()
+		if err != nil || observed.IsZero() { return time.Time{}, time.Time{}, "", 0, 0, nil, fmt.Errorf("invalid observed_at %q",base.ObservedAt) }
+		if e.Count == 0 || observed.Before(e.First) { e.First = observed }
+		if e.Count == 0 || observed.After(e.Last) { e.Last = observed }
+		order := ordinal
+		id := sourceRecordID(ctx.BatchUUID,order)
+		segOrd := segmentOrdinal
+		common := make([]any,8,34)
+		copy(common,[]any{at,id,ctx.SensorUUID,ctx.BatchUUID,order,segOrd,observed.UnixNano(),requiredText(base.TimestampSource)})
+		return observed, at, id, order, segOrd, common, nil
 	}
-	if err := json.Unmarshal(raw, &base); err != nil {
-		return err
-	}
-	observed, at, err := timestamp(base.ObservedAt)
-	if err != nil {
-		return err
-	}
-	if e.Count == 0 || observed.Before(e.First) {
-		e.First = observed
-	}
-	if e.Count == 0 || observed.After(e.Last) {
-		e.Last = observed
-	}
-	id := ID("sensor-source-record-v1", ctx.BatchUUID, strconv.Itoa(ordinal))
-	order := strconv.Itoa(ordinal)
-	segOrd := int64s(segmentOrdinal)
-	common := []string{at, id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, int64s(observed.UnixNano()), requiredText(base.TimestampSource)}
 	switch stream {
 	case "observations":
 		var r struct {
+			projectionHeader
 			SensorID string `json:"sensor_id"`
 			Context  struct {
 				Direction              string `json:"direction"`
@@ -213,35 +333,38 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,r.SensorID,"");err!=nil{return err}}
+		_, at, id, _, _, common, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		o := r.Observed
 		c := r.Context
 		n := o.Network
-		sip, err := validIP(n.SourceIP)
+		sip, err := e.projectIP(n.SourceIP)
 		if err != nil {
 			return err
 		}
-		dip, err := validIP(n.DestinationIP)
+		dip, err := e.projectIP(n.DestinationIP)
 		if err != nil {
 			return err
 		}
-		sm, err := validMAC(o.Ethernet.SourceMAC)
+		sm, err := e.projectMAC(o.Ethernet.SourceMAC)
 		if err != nil {
 			return err
 		}
-		dm, err := validMAC(o.Ethernet.DestinationMAC)
+		dm, err := e.projectMAC(o.Ethernet.DestinationMAC)
 		if err != nil {
 			return err
 		}
 		row := append(common,
-			requiredText(o.Interface), strconv.Itoa(o.InterfaceIndex), null(c.Direction), strconv.Itoa(c.VLANID), null(c.Zone), null(c.NetworkName), null(c.SVI),
-			null(n.Family), null(n.Protocol), sip, dip, optionalPort(n.Protocol, o.Transport.SourcePort), optionalPort(n.Protocol, o.Transport.DestinationPort),
-			sm, dm, null(o.Ethernet.EtherType), strconv.Itoa(o.CapturedLength), null(o.DNS.MessageType), null(o.DNS.QueryName), null(o.DNS.QueryType),
-			b(o.TLS.ClientHelloObserved), null(o.TLS.SNI), null(o.ARP.Operation), b(c.KernelOffloadSuspected), string(raw))
+			requiredText(o.Interface), o.InterfaceIndex, null(c.Direction), c.VLANID, null(c.Zone), null(c.NetworkName), null(c.SVI),
+			null(n.Family), null(n.Protocol), sip, dip, projectPort(n.Protocol, o.Transport.SourcePort), projectPort(n.Protocol, o.Transport.DestinationPort),
+			sm, dm, null(o.Ethernet.EtherType), o.CapturedLength, null(o.DNS.MessageType), null(o.DNS.QueryName), null(o.DNS.QueryType),
+			o.TLS.ClientHelloObserved, null(o.TLS.SNI), null(o.ARP.Operation), c.KernelOffloadSuspected, e.rawCell(raw))
 		if err := e.add("sensor_observation", row...); err != nil {
 			return err
 		}
 		for i, q := range o.DNS.Questions {
-			if err := e.add("sensor_dns_question", at, id, strconv.Itoa(i), q.Name, q.Type); err != nil {
+			if err := e.add("sensor_dns_question", at, id, i, q.Name, q.Type); err != nil {
 				return err
 			}
 		}
@@ -260,13 +383,14 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 				if err := json.Unmarshal(v, &dr); err != nil {
 					return err
 				}
-				if err := e.add("sensor_dns_record", at, id, section.name, strconv.Itoa(i), dr.Name, dr.Type, null(dr.Class), int64s(dr.TTL), null(dr.Value), string(v)); err != nil {
+				if err := e.add("sensor_dns_record", at, id, section.name, i, dr.Name, dr.Type, null(dr.Class), dr.TTL, null(dr.Value), json.RawMessage(v)); err != nil {
 					return err
 				}
 			}
 		}
 	case "conntrack":
 		var r struct {
+			projectionHeader
 			ID              uint32 `json:"id"`
 			EventType       string `json:"event_type"`
 			SourceNAT       bool   `json:"source_nat"`
@@ -311,44 +435,48 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
-		oi, err := validIP(r.Original.SourceIP)
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"",r.EventType);err!=nil{return err}}
+		_, _, _, _, _, common, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
+		oi, err := e.projectIP(r.Original.SourceIP)
 		if err != nil {
 			return err
 		}
-		od, err := validIP(r.Original.DestinationIP)
+		od, err := e.projectIP(r.Original.DestinationIP)
 		if err != nil {
 			return err
 		}
-		ri, err := validIP(r.Reply.SourceIP)
+		ri, err := e.projectIP(r.Reply.SourceIP)
 		if err != nil {
 			return err
 		}
-		rd, err := validIP(r.Reply.DestinationIP)
+		rd, err := e.projectIP(r.Reply.DestinationIP)
 		if err != nil {
 			return err
 		}
 		oc := r.OriginalCounters
 		rc := r.ReplyCounters
-		op, ob, rp, rb := "\\N", "\\N", "\\N", "\\N"
+		var op,ob,rp,rb any
 		if oc.Present {
-			op = strconv.FormatUint(oc.Packets, 10)
-			ob = strconv.FormatUint(oc.Bytes, 10)
+			op = oc.Packets
+			ob = oc.Bytes
 		}
 		if rc.Present {
-			rp = strconv.FormatUint(rc.Packets, 10)
-			rb = strconv.FormatUint(rc.Bytes, 10)
+			rp = rc.Packets
+			rb = rc.Bytes
 		}
 		row := append(common,
-			strconv.FormatUint(uint64(r.ID), 10), r.EventType,
-			null(r.Original.Family), null(r.Original.Protocol), oi, od, optionalPort(r.Original.Protocol, r.Original.SourcePort), optionalPort(r.Original.Protocol, r.Original.DestinationPort),
-			null(r.Reply.Family), null(r.Reply.Protocol), ri, rd, optionalPort(r.Reply.Protocol, r.Reply.SourcePort), optionalPort(r.Reply.Protocol, r.Reply.DestinationPort),
-			b(r.SourceNAT), b(r.DestinationNAT), null(r.TCPState), b(r.Assured), b(r.Confirmed), b(r.SeenReply), b(r.Dying), b(r.Offload), b(r.HardwareOffload),
-			strconv.FormatUint(r.TimeoutSeconds, 10), strconv.FormatUint(r.Status, 10), strconv.FormatUint(r.Mark, 10), b(oc.Present), op, ob, b(rc.Present), rp, rb, string(raw))
+			uint64(r.ID), r.EventType,
+			null(r.Original.Family), null(r.Original.Protocol), oi, od, projectPort(r.Original.Protocol, r.Original.SourcePort), projectPort(r.Original.Protocol, r.Original.DestinationPort),
+			null(r.Reply.Family), null(r.Reply.Protocol), ri, rd, projectPort(r.Reply.Protocol, r.Reply.SourcePort), projectPort(r.Reply.Protocol, r.Reply.DestinationPort),
+			r.SourceNAT, r.DestinationNAT, null(r.TCPState), r.Assured, r.Confirmed, r.SeenReply, r.Dying, r.Offload, r.HardwareOffload,
+			r.TimeoutSeconds, r.Status, r.Mark, oc.Present, op, ob, rc.Present, rp, rb, e.rawCell(raw))
 		if err := e.add("sensor_conntrack_event", row...); err != nil {
 			return err
 		}
 	case "identity":
 		var r struct {
+			projectionHeader
 			ExpectedIntervalSeconds int64  `json:"expected_interval_seconds"`
 			Source                  string `json:"source"`
 			SourcePath              string `json:"source_path"`
@@ -363,23 +491,26 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"","");err!=nil{return err}}
+		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
 			return fmt.Errorf("identity expected_interval_seconds missing/invalid")
 		}
 		snapshot := id
-		if err := e.add("sensor_identity_snapshot", snapshot, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, int64s(observed.UnixNano()), int64s(r.ExpectedIntervalSeconds), requiredText(r.Source), requiredText(r.SourcePath), string(raw)); err != nil {
+		if err := e.add("sensor_identity_snapshot", snapshot, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), r.ExpectedIntervalSeconds, requiredText(r.Source), requiredText(r.SourcePath), e.rawCell(raw)); err != nil {
 			return err
 		}
 		for i, ep := range r.Endpoints {
-			ip, err := validIP(ep.IP)
+			ip, err := e.projectIP(ep.IP)
 			if err != nil {
 				return err
 			}
-			mac, err := validMAC(ep.MAC)
+			mac, err := e.projectMAC(ep.MAC)
 			if err != nil {
 				return err
 			}
-			expires, err := optionalTime(ep.LeaseExpiresAt)
+			expires, err := projectOptionalTime(ep.LeaseExpiresAt)
 			if err != nil {
 				return err
 			}
@@ -387,12 +518,13 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 			if err != nil {
 				return err
 			}
-			if err := e.add("sensor_identity_endpoint", snapshot, strconv.Itoa(i), ip, mac, null(ep.Hostname), null(ep.FQDN), expires, string(original)); err != nil {
+			if err := e.add("sensor_identity_endpoint", snapshot, i, ip, mac, null(ep.Hostname), null(ep.FQDN), expires, json.RawMessage(original)); err != nil {
 				return err
 			}
 		}
 	case "health":
 		var r struct {
+			projectionHeader
 			ExpectedIntervalSeconds int64 `json:"expected_interval_seconds"`
 			Final                   bool  `json:"final"`
 			Capture                 struct {
@@ -410,17 +542,20 @@ func (e *Evidence) Append(stream string, ctx Context, segmentOrdinal int64, raw 
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return err
 		}
+		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"","");err!=nil{return err}}
+		observed, at, id, order, segOrd, _, err := commonFields(r.projectionHeader)
+		if err != nil { return err }
 		if r.ExpectedIntervalSeconds <= 0 {
 			return fmt.Errorf("health expected_interval_seconds missing/invalid")
 		}
-		capture, err := optionalTime(r.Capture.StartedAt)
+		capture, err := projectOptionalTime(r.Capture.StartedAt)
 		if err != nil {
 			return err
 		}
-		if capture == "\\N" {
+		if capture == nil {
 			return fmt.Errorf("health missing capture.started_at")
 		}
-		if err := e.add("sensor_health", id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, int64s(observed.UnixNano()), capture, int64s(r.ExpectedIntervalSeconds), b(r.Final), strconv.FormatUint(r.Capture.ObservationsWritten, 10), strconv.FormatUint(r.Capture.ObservationsDiscarded, 10), strconv.FormatUint(r.Capture.WriteFailures, 10), b(r.Conntrack.Enabled), strconv.FormatUint(r.Conntrack.EventsReceived, 10), strconv.FormatUint(r.Conntrack.ReceiveOverruns, 10), string(raw)); err != nil {
+		if err := e.add("sensor_health", id, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), capture, r.ExpectedIntervalSeconds, r.Final, r.Capture.ObservationsWritten, r.Capture.ObservationsDiscarded, r.Capture.WriteFailures, r.Conntrack.Enabled, r.Conntrack.EventsReceived, r.Conntrack.ReceiveOverruns, e.rawCell(raw)); err != nil {
 			return err
 		}
 	default:

@@ -1,0 +1,196 @@
+// Package sender implements the sensor-side delivery contract. It does not
+// own capture, retention or a durable spool. Those must independently prove
+// a sealed artifact and persist a matching receipt before any reclamation.
+package sender
+
+import (
+    "bytes"
+    "compress/gzip"
+    "context"
+    "crypto/sha256"
+    "crypto/tls"
+    "crypto/x509"
+    "encoding/hex"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "io"
+    "net/http"
+    "net/url"
+    "regexp"
+    "strings"
+    "time"
+)
+
+const (
+    BatchPath = "/v1/sensor/batches"
+    MaxBatchBytes = 8 << 20
+    MaxBatchRecords = 25000
+    maxReceiptBytes = 16 << 10
+)
+var (
+    ErrConflict = errors.New("sender: receiver batch identity conflict")
+    ErrReceipt = errors.New("sender: invalid or mismatched custody receipt")
+    identity = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+)
+
+// Descriptor is the immutable identity and byte/count facts of a staged
+// delivery. A future durable queue must persist these with the encoded bytes.
+type Descriptor struct {
+    SensorID string `json:"sensor_id"`
+    Stream string `json:"stream"`
+    SchemaVersion string `json:"schema_version"`
+    BatchID string `json:"batch_id"`
+    PayloadSHA256 string `json:"payload_sha256"`
+    PayloadBytes int `json:"payload_bytes"`
+    RecordCount int `json:"record_count"`
+    Encoding string `json:"encoding"`
+    EncodedSHA256 string `json:"encoded_sha256"`
+    EncodedBytes int `json:"encoded_bytes"`
+}
+
+type Receipt struct {
+    SensorID string `json:"sensor_id"`
+    Stream string `json:"stream"`
+    BatchID string `json:"batch_id"`
+    SHA256 string `json:"sha256"`
+    RecordCount int `json:"record_count"`
+    AlreadyPreserved bool `json:"already_preserved"`
+}
+type response struct {
+    Status string `json:"status"`
+    Receipt Receipt `json:"receipt"`
+    Indexed bool `json:"indexed"`
+}
+
+func digest(b []byte) string { d:=sha256.Sum256(b);return hex.EncodeToString(d[:]) }
+func validDigest(s string) bool {
+    b,e:=hex.DecodeString(s)
+    return e==nil&&len(b)==sha256.Size&&s==strings.ToLower(s)
+}
+func supported(stream,version string) bool {
+    switch stream {
+    case "observations": return version=="5"
+    case "conntrack","identity": return version=="1"
+    case "health": return version=="2"
+    default:return false
+    }
+}
+func (d Descriptor) validate() error {
+    if !identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
+        !supported(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxBatchBytes||
+        d.RecordCount<1||d.RecordCount>MaxBatchRecords||d.EncodedBytes<1||d.EncodedBytes>MaxBatchBytes||
+        !validDigest(d.PayloadSHA256)||!validDigest(d.EncodedSHA256)||
+        (d.Encoding!="gzip"&&d.Encoding!="identity"){
+        return errors.New("sender: invalid staged batch descriptor")
+    }
+    if d.Encoding=="identity"&&(d.PayloadBytes!=d.EncodedBytes||d.PayloadSHA256!=d.EncodedSHA256){
+        return errors.New("sender: identity encoding facts differ")
+    }
+    return nil
+}
+
+// Seal encodes a complete bounded NDJSON batch once. BatchID is assigned by
+// the source custody scheduler; callers must reuse it on all retries.
+// The receiver validates the actual source schema and identity of every record.
+func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
+    var d Descriptor
+    if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
+        return d,nil,errors.New("sender: invalid NDJSON batch length")
+    }
+    n:=bytes.Count(raw,[]byte{'\n'})
+    if n<1||n>MaxBatchRecords{return d,nil,errors.New("sender: invalid record count")}
+    start:=0
+    for i,b:=range raw{
+        if b=='\n'{
+            if len(bytes.TrimSpace(raw[start:i]))==0{return d,nil,errors.New("sender: empty record")}
+            start=i+1
+        }
+    }
+    d=Descriptor{SensorID:sensor,Stream:stream,SchemaVersion:version,BatchID:batch,
+        PayloadSHA256:digest(raw),PayloadBytes:len(raw),RecordCount:n}
+    var buf bytes.Buffer
+    gz,e:=gzip.NewWriterLevel(&buf,gzip.BestSpeed)
+    if e!=nil{return Descriptor{},nil,e}
+    if _,e=gz.Write(raw);e!=nil{gz.Close();return Descriptor{},nil,e}
+    if e=gz.Close();e!=nil{return Descriptor{},nil,e}
+    encoded:=buf.Bytes()
+    d.Encoding="gzip"
+    // Avoid exceeding the receiver's independent compressed-byte limit.
+    if len(encoded)>=len(raw){encoded=append([]byte(nil),raw...);d.Encoding="identity"}
+    d.EncodedBytes=len(encoded);d.EncodedSHA256=digest(encoded)
+    if e=d.validate();e!=nil{return Descriptor{},nil,e}
+    return d,encoded,nil
+}
+
+// ValidateArtifact is the bounded recovery-time proof of the complete staged
+// artifact. It is not an authentication or source-record validation operation.
+func ValidateArtifact(d Descriptor,encoded []byte)error{
+    if e:=d.validate();e!=nil{return e}
+    if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return errors.New("sender: encoded artifact mismatch")}
+    var r io.Reader=bytes.NewReader(encoded)
+    if d.Encoding=="gzip"{
+        gz,e:=gzip.NewReader(r);if e!=nil{return e};defer gz.Close();r=gz
+    }
+    raw,e:=io.ReadAll(io.LimitReader(r,int64(d.PayloadBytes)+1));if e!=nil{return e}
+    if len(raw)!=d.PayloadBytes||digest(raw)!=d.PayloadSHA256||raw[len(raw)-1]!='\n'||bytes.Count(raw,[]byte{'\n'})!=d.RecordCount{
+        return errors.New("sender: decoded artifact mismatch")
+    }
+    return nil
+}
+
+type Client struct{
+    endpoint string
+    http *http.Client
+}
+// NewClient has no system trust fallback, no proxy and no redirect. The
+// receiver's certificate must match the explicitly configured server name.
+// A dedicated client certificate is required; authorization is server-side.
+func NewClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration)(*Client,error){
+    u,e:=url.Parse(endpoint)
+    if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=BatchPath||u.RawPath!=""||
+        u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil||serverName==""||
+        roots==nil||len(certificate.Certificate)==0||certificate.PrivateKey==nil||timeout<=0{
+        return nil,errors.New("sender: explicit HTTPS endpoint, trust, identity and timeout required")
+    }
+    tr:=&http.Transport{TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
+        ServerName:serverName,RootCAs:roots.Clone(),Certificates:[]tls.Certificate{certificate}},
+        MaxIdleConns:8,MaxIdleConnsPerHost:8,IdleConnTimeout:60*time.Second}
+    return &Client{endpoint:u.String(),http:&http.Client{Transport:tr,Timeout:timeout,
+        CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}},nil
+}
+func(c *Client) CloseIdleConnections(){if c!=nil&&c.http!=nil{c.http.CloseIdleConnections()}}
+
+// Deliver reuses the exact staged encoded bytes, not a newly sealed batch.
+// A successful return is receiver custody ONLY, not SQL/B completion.
+// The caller must persist the receipt durably before releasing custody.
+func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt,error){
+    var zero Receipt
+    if c==nil||c.http==nil||ctx==nil{return zero,errors.New("sender: delivery requires client and context")}
+    if e:=d.validate();e!=nil{return zero,e}
+    if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}
+    req,e:=http.NewRequestWithContext(ctx,http.MethodPost,c.endpoint,bytes.NewReader(encoded))
+    if e!=nil{return zero,e}
+    req.Header.Set("Content-Type","application/x-ndjson")
+    req.Header.Set("Content-Encoding",d.Encoding)
+    req.Header.Set("X-Pathfinder-Sensor-ID",d.SensorID)
+    req.Header.Set("X-Pathfinder-Stream",d.Stream)
+    req.Header.Set("X-Pathfinder-Schema-Version",d.SchemaVersion)
+    req.Header.Set("X-Pathfinder-Batch-ID",d.BatchID)
+    resp,e:=c.http.Do(req);if e!=nil{return zero,e};defer resp.Body.Close()
+    if resp.StatusCode==http.StatusConflict{return zero,ErrConflict}
+    if resp.StatusCode!=http.StatusCreated&&resp.StatusCode!=http.StatusOK{return zero,fmt.Errorf("sender: receiver HTTP status %d",resp.StatusCode)}
+    raw,e:=io.ReadAll(io.LimitReader(resp.Body,maxReceiptBytes+1))
+    if e!=nil{return zero,e}
+    if len(raw)>maxReceiptBytes{return zero,ErrReceipt}
+    dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
+    var r response
+    if e=dec.Decode(&r);e!=nil{return zero,ErrReceipt}
+    var extra any
+    if e=dec.Decode(&extra);e!=io.EOF{return zero,ErrReceipt}
+    expected:=Receipt{SensorID:d.SensorID,Stream:d.Stream,BatchID:d.BatchID,
+        SHA256:d.PayloadSHA256,RecordCount:d.RecordCount,AlreadyPreserved:resp.StatusCode==http.StatusOK}
+    status:="preserved";if expected.AlreadyPreserved{status="already_preserved"}
+    if r.Indexed||r.Status!=status||r.Receipt!=expected{return zero,ErrReceipt}
+    return r.Receipt,nil
+}

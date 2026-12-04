@@ -1,0 +1,193 @@
+package sensoringest
+
+// Receiver-owned durable raw custody. Payload is persisted once as NDJSON;
+// metadata is separate. A READY name is published only after both payload
+// and receipt have been synced. The reader must have read-only access.
+import (
+    "bytes"
+    "crypto/sha256"
+    "encoding/hex"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "io"
+    "os"
+    "path/filepath"
+    "sync"
+    "time"
+)
+
+const ReadyFormat = "pathfinder-receiver-ready-v1"
+
+type ReadyReceipt struct {
+    Format string `json:"format"`
+    CustodyReceipt
+    SchemaVersion string `json:"schema_version"`
+    PayloadBytes int `json:"payload_bytes"`
+    PreservedAt time.Time `json:"preserved_at"`
+}
+
+// ReadyHintFilename is an advisory append-only publication index. It is
+// never a custody record or acceptance proof; readers reconcile READY
+// objects even if this file is absent, incomplete, or unavailable.
+const ReadyHintFilename = "ready-hints.log"
+
+type ReadyCustody struct {
+    directory string
+    hintMu sync.Mutex
+    hintFailed bool
+}
+
+// Provision the directory with receiver ownership and a dedicated reader
+// group. Do not create or change permissions on an existing trust root.
+func OpenReadyCustody(directory string)(*ReadyCustody,error){
+    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory{return nil,errors.New("ready custody: canonical absolute directory required")}
+    info,err:=os.Lstat(directory);if err!=nil{return nil,err}
+    if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0750{return nil,errors.New("ready custody: receiver-owned directory must have mode 0750")}
+    return &ReadyCustody{directory:directory},nil
+}
+
+func ReadyKey(sensor string,stream Stream,batch string)(string,error){
+    if !safeIdentity.MatchString(sensor)||!safeIdentity.MatchString(batch){return "",ErrInvalidBatch}
+    switch stream{case Observations,Conntrack,Identity,Health:default:return "",ErrUnsupported}
+    h:=sha256.Sum256([]byte(ReadyFormat+"\x00"+sensor+"\x00"+string(stream)+"\x00"+batch))
+    return hex.EncodeToString(h[:]),nil
+}
+
+// Publish a fully written immutable file without replacing another
+// receiver worker's existing object. Group permissions never allow writes.
+func readyLink(root,dest string,data []byte)(bool,error){
+    f,err:=os.CreateTemp(root,".pending-ready-");if err!=nil{return false,err}
+    defer os.Remove(f.Name())
+    if err=f.Chmod(0440);err!=nil{f.Close();return false,err}
+    if _,err=f.Write(data);err!=nil{f.Close();return false,err}
+    if err=f.Sync();err!=nil{f.Close();return false,err}
+    if err=f.Close();err!=nil{return false,err}
+    if err=os.Link(f.Name(),dest);err!=nil{if errors.Is(err,os.ErrExist){return false,nil};return false,err}
+    return true,nil
+}
+
+func readReadyFile(path string,max int64)([]byte,error){
+    before,err:=os.Lstat(path);if err!=nil{return nil,err}
+    if !before.Mode().IsRegular()||before.Mode().Perm()!=0440||before.Size()<1||before.Size()>max{return nil,ErrCustodyCorrupt}
+    f,err:=os.Open(path);if err!=nil{return nil,err};defer f.Close()
+    info,err:=f.Stat();if err!=nil{return nil,err}
+    if !os.SameFile(before,info){return nil,ErrCustodyCorrupt}
+    // Size was checked before allocation. Avoid ReadAll growth and copies
+    // for the receiver-to-A handoff. Detect trailing bytes or truncation.
+    raw:=make([]byte,int(before.Size()))
+    if _,err=io.ReadFull(f,raw);err!=nil{return nil,ErrCustodyCorrupt}
+    var extra [1]byte
+    if n,e:=io.ReadFull(f,extra[:]);n!=0||e!=io.EOF{return nil,ErrCustodyCorrupt}
+    after,err:=f.Stat();if err!=nil{return nil,err}
+    if int64(len(raw))!=before.Size()||after.Size()!=before.Size()||!after.ModTime().Equal(before.ModTime()){return nil,ErrCustodyCorrupt}
+    return raw,nil
+}
+
+func (s *ReadyCustody) Preserve(batch Batch)(CustodyReceipt,error){
+    return s.preserve(batch,"",0)
+}
+
+// PreservePinned verifies the independently pinned original before publishing
+// any custody object. The receiver owns the payload throughout this call.
+// No caller-supplied digest can bypass hashing or wire validation.
+func (s *ReadyCustody) PreservePinned(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
+    decoded,err:=hex.DecodeString(expectedSHA)
+    if err!=nil||len(decoded)!=sha256.Size||hex.EncodeToString(decoded)!=expectedSHA||expectedCount<1||expectedCount>MaxBatchRecords{return CustodyReceipt{},ErrInvalidBatch}
+    return s.preserve(batch,expectedSHA,expectedCount)
+}
+
+func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
+    var zero CustodyReceipt
+    if s==nil{return zero,errors.New("ready custody not configured")}
+    key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
+    if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
+    count,err:=validateBatch(batch);if err!=nil{return zero,err}
+    sum:=sha256.Sum256(batch.Payload)
+    digest:=hex.EncodeToString(sum[:])
+    if expectedSHA!=""&&(digest!=expectedSHA||count!=expectedCount){return zero,fmt.Errorf("%w: original differs from source pin",ErrInvalidBatch)}
+    r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:digest,RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
+    payload:=filepath.Join(s.directory,key+".ndjson")
+    receipt:=filepath.Join(s.directory,key+".receipt.json")
+    ready:=filepath.Join(s.directory,key+".ready.json")
+    created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return zero,err}
+    if !created{
+        prior,e:=readReadyFile(payload,MaxBatchBytes);if e!=nil{return zero,e}
+        if !bytes.Equal(prior,batch.Payload){return zero,ErrBatchConflict}
+    }
+    data,err:=json.Marshal(r);if err!=nil{return zero,err}
+    receiptCreated,err:=readyLink(s.directory,receipt,data);if err!=nil{return zero,err}
+    // The fresh path already owns the synced receipt. Only replay/races
+    // require a second metadata read to reconcile the winning receipt.
+    previous,p:=data,r
+    if !receiptCreated{
+        previous,err=readReadyFile(receipt,64<<10);if err!=nil{return zero,err}
+        if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
+    }
+    if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved{return zero,ErrCustodyCorrupt}
+    // Payload and receipt are durable before the READY link is visible.
+    if err=syncDirectory(s.directory);err!=nil{return zero,err}
+    err=os.Link(receipt,ready)
+    if err!=nil&&!errors.Is(err,os.ErrExist){return zero,err}
+    if errors.Is(err,os.ErrExist){
+        prior,e:=readReadyFile(ready,64<<10);if e!=nil{return zero,e}
+        if !bytes.Equal(prior,previous){return zero,ErrCustodyCorrupt}
+    }
+    if err=syncDirectory(s.directory);err!=nil{return zero,err}
+    if !created{p.AlreadyPreserved=true}
+    s.publishHint(key)
+    return p.CustodyReceipt,nil
+}
+
+// ReadReady is the shared C1 read boundary. READY is not an SQL receipt.
+// Validate metadata and raw payload SHA before handing bytes to projection.
+// No decompression or JSONL decoding is performed here.
+func ReadReadyReceipt(directory,key string)(ReadyReceipt,error){
+    var r ReadyReceipt
+    if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory||len(key)!=64{return r,ErrInvalidBatch}
+    decoded,err:=hex.DecodeString(key);if err!=nil||hex.EncodeToString(decoded)!=key{return r,ErrInvalidBatch}
+    raw,err:=readReadyFile(filepath.Join(directory,key+".ready.json"),64<<10);if err!=nil{return r,err}
+    dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
+    if err=dec.Decode(&r);err!=nil{return r,ErrCustodyCorrupt}
+    var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
+    expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
+    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>MaxBatchRecords||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes{return r,ErrCustodyCorrupt}
+    return r,nil
+}
+
+// ReadReady additionally validates the uncompressed payload. B uses only
+// ReadReadyReceipt, never this data-reading path.
+func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
+    r,err:=ReadReadyReceipt(directory,key);if err!=nil{return r,nil,err}
+    body,err:=readReadyFile(filepath.Join(directory,key+".ndjson"),MaxBatchBytes);if err!=nil{return r,nil,err}
+    h:=sha256.Sum256(body)
+    if len(body)!=r.PayloadBytes||hex.EncodeToString(h[:])!=r.SHA256||body[len(body)-1]!='\n'{return r,nil,fmt.Errorf("%w: READY payload mismatch",ErrCustodyCorrupt)}
+    return r,body,nil
+}
+
+
+// Hints occur AFTER both durability barriers. No additional fsync is
+// necessary: loss of a hint cannot lose evidence or authorize a commit.
+// Serialize only the tiny append, never payload validation or custody I/O.
+func(s *ReadyCustody)publishHint(key string){
+    s.hintMu.Lock();defer s.hintMu.Unlock()
+    if s.hintFailed{return}
+    path:=filepath.Join(s.directory,ReadyHintFilename)
+    f,err:=os.OpenFile(path,os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL,0640)
+    if err==nil{
+        err=f.Chmod(0640)
+    }else if errors.Is(err,os.ErrExist){
+        info,e:=os.Lstat(path)
+        if e!=nil||!info.Mode().IsRegular()||info.Mode().Perm()!=0640{err=ErrCustodyCorrupt}else{
+            f,err=os.OpenFile(path,os.O_WRONLY|os.O_APPEND,0)
+            if err==nil{opened,e:=f.Stat();if e!=nil||!os.SameFile(info,opened){err=ErrCustodyCorrupt}}
+        }
+    }
+    if err==nil{var n int;n,err=io.WriteString(f,key+"\n");if err==nil&&n!=65{err=io.ErrShortWrite}}
+    if f!=nil{if e:=f.Close();err==nil{err=e}}
+    if err!=nil{
+        s.hintFailed=true
+        // Custody remains successful; A falls back to durable discovery.
+        fmt.Fprintf(os.Stderr,"PATHFINDER_RECEIVER_HINT_UNAVAILABLE err=%v\n",err)
+    }
+}

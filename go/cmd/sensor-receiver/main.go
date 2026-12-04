@@ -32,11 +32,12 @@ func run() error {
 	keyFile := flag.String("server-key", "", "PEM server private key path")
 	caFile := flag.String("client-ca", "", "dedicated sensor-client trust CA PEM")
 	allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
-	custodyDir := flag.String("custody-dir", "", "private on-disk batch custody directory")
+	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
+	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
-	if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || *custodyDir == "" {
-		return fmt.Errorf("server-cert, server-key, client-ca, identities and custody-dir are required")
+	if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
+		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
@@ -50,7 +51,8 @@ func run() error {
 	if !pool.AppendCertsFromPEM(caPEM) { return fmt.Errorf("client CA file has no usable certificates") }
 	identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
-	custody, err := sensoringest.OpenCustody(*custodyDir)
+	var custody sensorreceiver.BatchCustody
+	if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
 	if err != nil { return fmt.Errorf("open custody: %w",err) }
 	handler, err := sensorreceiver.NewHandler(custody,identities)
 	if err != nil { return err }

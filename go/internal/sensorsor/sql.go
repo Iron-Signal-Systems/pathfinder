@@ -70,6 +70,7 @@ func (b BatchSQL) Validate() error {
 // payload hash/count/size, and on any conflicting source segment metadata.
 // An already complete, matching batch skips COPY entirely (replay = no change).
 func (b BatchSQL) SQLScript() ([]byte, error) {
+	if b.Evidence.IsNative(){return nil,fmt.Errorf("native evidence cannot enter historical text SQL handoff")}
 	if err := b.Validate(); err != nil {
 		return nil, err
 	}

@@ -3,6 +3,10 @@ package sensorsor
 import (
 	"bytes"
 	"encoding/csv"
+    "crypto/sha256"
+    "encoding/hex"
+    "strconv"
+    "fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,4 +149,28 @@ func TestProjectionColumnsExistInMigration0008(t *testing.T) {
 			}
 		}
 	}
+}
+
+
+func TestDeterministicIDAndEndpointReuse(t *testing.T){
+    reference:=func(parts ...string)string{
+        d:=sha256.Sum256([]byte(strings.Join(parts,"\x00")))
+        d[6]=(d[6]&0x0f)|0x40;d[8]=(d[8]&0x3f)|0x80
+        s:=hex.EncodeToString(d[:16])
+        return s[:8]+"-"+s[8:12]+"-"+s[12:16]+"-"+s[16:20]+"-"+s[20:]
+    }
+    for _,parts:=range [][]string{nil,{""},{"a","b"},{"é","\x00"}, {strings.Repeat("x",600),"end"}}{
+        if got,want:=ID(parts...),reference(parts...);got!=want{t.Fatalf("ID drift: %s != %s",got,want)}
+    }
+    for _,ordinal:=range []int{1,2500,250000,2147483647}{
+        if got,want:=sourceRecordID(ctx.BatchUUID,ordinal),reference("sensor-source-record-v1",ctx.BatchUUID,strconv.Itoa(ordinal));got!=want{t.Fatalf("record ID drift: %s != %s",got,want)}
+    }
+    e:=NewNative()
+    for i:=0;i<1024;i++{
+        if _,err:=e.projectIP(fmt.Sprintf("192.0.%d.%d",i/256,i%256));err!=nil{t.Fatal(err)}
+        if _,err:=e.projectMAC(fmt.Sprintf("02:00:00:00:%02x:%02x",i/256,i%256));err!=nil{t.Fatal(err)}
+    }
+    if len(e.ipCache)!=512||len(e.macCache)!=256{t.Fatal("endpoint cache exceeded contract")}
+    if _,err:=e.projectIP("invalid");err==nil{t.Fatal("invalid IP accepted")}
+    if _,err:=e.projectMAC("invalid");err==nil{t.Fatal("invalid MAC accepted")}
 }
