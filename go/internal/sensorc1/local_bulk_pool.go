@@ -323,7 +323,7 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
     p.activeWorkers.Store(int64(o.MinWorkers))
     var feedback localBulkSQLFeedback
     workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,func()int{return int(p.eligible.Load())},p.worker,localHostCPU,
-        func(now time.Time,workers,busy,pending int)(bool,bool){p.activeWorkers.Store(int64(workers));return feedback.observe(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load())})
+        func(now time.Time,workers,busy,pending int,headroom bool)(bool,bool){p.activeWorkers.Store(int64(workers));return feedback.observeWithHeadroom(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load(),headroom)})
     done:=make(chan struct{})
     go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
     if err:=source(ctx,p.admit,func()int{if p.pressure.Load(){return 1};return 0});err!=nil{p.fail(err)}
