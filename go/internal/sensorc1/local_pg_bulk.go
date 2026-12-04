@@ -188,12 +188,12 @@ func inspectBulkOriginals(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchS
     for rows.Next(){
         var ord int64
         var state string
-        if err=rows.Scan(&ord,&state,&segmentPresent);err!=nil{return nil,err}
+        if err=rows.Scan(&ord,&state,&segmentPresent);err!=nil{return nil,false,err}
         if ord!=int64(len(states)+1)||ord>int64(len(plans)){return nil,false,errors.New("C1 bulk SQL: invalid inspection membership")}
         states=append(states,SQLBatchState(state))
     }
-    if err=rows.Err();err!=nil{return nil,err}
-    if len(states)!=len(plans){return nil,errors.New("C1 bulk SQL: missing inspection results")}
+    if err=rows.Err();err!=nil{return nil,false,err}
+    if len(states)!=len(plans){return nil,false,errors.New("C1 bulk SQL: missing inspection results")}
     return states,segmentPresent,nil
 }
 
