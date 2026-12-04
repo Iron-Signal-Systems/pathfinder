@@ -92,14 +92,14 @@ echo "RUN_LOG_DIR=$run"
 echo "===== C1 LOCAL CONCURRENT TEST ====="
 echo "profile=$profile files=$files batches=$batches records=$records deadline_seconds=$deadline"
 if [ "$source_mode" = receiver ]; then
-    echo "receiver_readers=1..32 writer_archive_readers=0 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+    echo "receiver_readers=1..8 writer_archive_readers=0 writer_prepare=1..16 writer_sql=1..16 queue_per_family=4"
 else
-    echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
+    echo "writer_readers=1..16 writer_prepare=1..16 writer_sql=1..16 queue_per_family=4"
 fi
 if [ "$b_proof" = relational ]; then
-    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1..32 verifier_coordinator=1 exact_field_audit=false"
+    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1..16 verifier_coordinator=1 exact_field_audit=false"
 else
-    echo "verifier_proof=exact verifier_readers=1..32 verifier_prepare=1..32 verifier_sql=1..32"
+    echo "verifier_proof=exact verifier_readers=1..16 verifier_prepare=1..16 verifier_sql=1..16"
 fi
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
@@ -252,17 +252,17 @@ else
     source_flag=-frozen-root; source_arg=$archive
 fi
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED PATHFINDER_C1_B_EXPLAIN=1 \
-    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 -sql-workers 32 \
+    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 16 -preparation-workers 16 -sql-workers-min 1 -sql-workers 16 \
     -poll 100ms -max-wait-per-batch 15m -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
     PATHFINDER_C1_SQL_CLONE_APPROVED=I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE \
-    "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 \
-    -sql-workers 32 -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
+    "$bin" -mode writer -postgres-role pf-c1-sor -reader-workers 16 -preparation-workers 16 -sql-workers-min 1 \
+    -sql-workers 16 -queue-per-family 4 -bulk-group-records "$bulk" -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/writer.log" 2>&1 &
 wp=$!
 if [ "$source_mode" = receiver ]; then
     jexec -U "$receiver_user" "$ingest" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED \
-        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers 32 "$@" > "$run/receiver.log" 2>&1 &
+        "$bin" -mode receiver-replay -frozen-root "$archive" -ready-dir "$custody_path" -reader-workers 8 "$@" > "$run/receiver.log" 2>&1 &
     rp=$!
 fi
 sql_done=; writer_done=; b_done=; receiver_done=
