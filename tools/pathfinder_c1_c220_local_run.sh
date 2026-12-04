@@ -27,7 +27,7 @@ case "$source_mode" in archive|receiver) ;; *) fail "invalid source mode";; esac
 ingest=pathfinder-ingest
 ingest_root=/fast/jails/roots/pathfinder-ingest
 if [ "$source_mode" = receiver ]; then
-    [ "$profile" = 5m ] && [ "$b_proof" = relational ] && [ "$bulk" = 250000 ] || fail "receiver mode requires pinned 5m relational bulk test"
+    { [ "$profile" = 5m ] || [ "$profile" = full ]; } && [ "$b_proof" = relational ] && [ "$bulk" = 250000 ] || fail "receiver mode requires pinned 5m or full relational bulk test"
     [ "$(jls -j "$ingest" path)" = "$ingest_root" ] || fail "unexpected ingest jail root"
 fi
 case "$b_proof" in exact|relational) ;; *) fail "invalid B proof mode";; esac
@@ -41,9 +41,17 @@ manifest=f3e796d8230215a28072d28d5a4afd329ea2dbc0b997e3cea11efd899c758c8d
 clone=pathfinder_c1_clone
 case "$profile" in
     small) ;;
-    5m)
-        files=8; records=5008675; deadline=1800
-        [ "$bulk" = 250000 ] || fail "5m requires 250K bulk mode"
+    5m|full)
+        if [ "$profile" = full ]; then
+            [ "$source_mode" = receiver ] || fail "full archive requires receiver mode"
+            source=/work/pathfinder/udm-pro-20261203-full/sealed
+            archive=/mnt/udm-pro-20261203-full-sealed
+            files=77; records=41651490; deadline=7200
+            [ -d "$source" ] && [ ! -L "$source" ] || fail "full sealed source missing"
+        else
+            files=8; records=5008675; deadline=1800
+        fi
+        [ "$bulk" = 250000 ] || fail "development archive requires 250K bulk mode"
         IFS=" " read -r batches manifest extra < "$root$runtime/development-pin"
         [ -z "$extra" ] || fail "unexpected development pin fields"
         case "$batches" in ""|*[!0-9]*) fail "invalid batch count";; esac
@@ -58,7 +66,11 @@ sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
 grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
 [ "$(sha256 -q "$root$bin")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
 [ "$(sha256 -q "$root$roster")" = "$roster_sha" ] || fail "roster pin mismatch"
-mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+if [ "$profile" = full ]; then
+    if mount -p | awk -v src="$source" -v root="$root/" '$1==src && index($2,root)==1 {found=1} END{exit !found}'; then fail "full source already mounted in SoR"; fi
+else
+    mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+fi
 if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then fail "existing C1 workers"; fi
 query(){ jexec -U postgres "$jail" /usr/bin/env PGOPTIONS=-cjit=off /usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h /tmp -U postgres -d "$1" -c "$2"; }
 [ "$(query postgres "SELECT count(*) FROM pg_database WHERE datname IN ('pathfinder_c1_accepted_20261124','pathfinder_c1_partial_20261203') AND NOT datallowconn;")" = 2 ] || fail "preserved databases not locked"
@@ -175,13 +187,27 @@ if [ "$source_mode" = receiver ]; then
     mount -t nullfs -o ro "$source" "$ingest_root$archive"
     ingest_archive_mounted=1
     jexec -U "$receiver_user" "$ingest" test -r "$archive" || fail "receiver archive inaccessible"
-    umount "$root$archive"
-    sor_archive_removed=1
-    [ -z "$(ls -A "$root$archive")" ] || fail "unexpected underlying SoR archive files"
+    if [ "$profile" != full ]; then
+        umount "$root$archive"
+        sor_archive_removed=1
+        [ -z "$(ls -A "$root$archive")" ] || fail "unexpected underlying SoR archive files"
+    else
+        [ ! -e "$root$archive" ] && [ ! -L "$root$archive" ] || fail "unexpected full archive path in SoR"
+    fi
     # Reserve adequate disk space before the receiver starts; raw custody
     # is durable evidence, not the 4 GiB outstanding verification budget.
     avail=$(df -Pk "$ingest_root/var/db" | awk 'NR==2{print $4}')
-    [ "$avail" -ge 20971520 ] || fail "need 20 GiB free receiver custody filesystem space"
+    if [ "$profile" = full ]; then
+        # Allow the full raw custody and expanded relational clone, including
+        # WAL and index growth. Conservative shared-pool headroom gate.
+        pgdata=$(query postgres "SHOW data_directory;")
+        case "$pgdata" in /*) ;; *) fail "invalid PostgreSQL data directory";; esac
+        pgavail=$(df -Pk "$root$pgdata" | awk 'NR==2{print $4}')
+        echo "FULL_STORAGE_PREFLIGHT receiver_available_KiB=$avail postgres_available_KiB=$pgavail"
+        [ "$avail" -ge 230686720 ] && [ "$pgavail" -ge 230686720 ] || fail "full run needs conservative 220 GiB free headroom on receiver and PostgreSQL filesystems"
+    else
+        [ "$avail" -ge 20971520 ] || fail "need 20 GiB free receiver custody filesystem space"
+    fi
     install -d -o "$uid" -g "$gid" -m 0750 "$ingest_root$custody_path"
     install -d -o root -g wheel -m 0755 "$root$ready_path"
     mount -t nullfs -o ro "$ingest_root$custody_path" "$root$ready_path"
