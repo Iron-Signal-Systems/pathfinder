@@ -41,6 +41,9 @@ type Pool struct{
  headersValid bool
  receipts map[string]map[string]Descriptor
  receiptsValid bool
+ admissionChanges map[string]pendingHeader
+ admissionReset bool
+ admissionWake chan struct{}
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -203,11 +206,11 @@ func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
  used,err:=p.used();if err!=nil{return false,err}
  if int64(len(b))+poolMetaLimit>p.limit-used{return false,ErrPoolCapacity}
  err=p.budget.write(p.root,uint64(len(b)),false,func()error{return p.publish(p.path(key,".batch"),b)})
- if err!=nil{p.accountingValid=false;p.headersValid=false;return false,err}
+ if err!=nil{p.accountingValid=false;p.headersValid=false;p.wakeAdmission();return false,err}
  p.account(int64(len(b))+poolMetaLimit)
  if p.headersValid{
   info,e:=os.Lstat(p.path(key,".batch"))
-  if e!=nil||!info.Mode().IsRegular()||info.Size()!=int64(len(b)){p.headersValid=false}else{p.headers[key]=pendingHeader{d:d,staged:info.ModTime(),key:key}}
+  if e!=nil||!info.Mode().IsRegular()||info.Size()!=int64(len(b)){p.headersValid=false}else{h:=pendingHeader{d:d,staged:info.ModTime(),key:key};p.headers[key]=h;p.noteAdmission(key,h)}
  }
  return false,nil
 }
@@ -260,7 +263,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
   batchSize=info.Size()+poolMetaLimit
  }else if !errors.Is(err,os.ErrNotExist)||!already{return err}
  // Any error after this point may follow partial durable mutation.
- defer func(){if err!=nil{p.accountingValid=false;p.headersValid=false;p.receiptsValid=false}}()
+ defer func(){if err!=nil{p.accountingValid=false;p.headersValid=false;p.receiptsValid=false;p.wakeAdmission()}}()
  if !already{
   b,e:=json.Marshal(settlement{d,r});if e!=nil{return e}
   if len(b)>poolMetaLimit{return ErrReceipt}
@@ -273,7 +276,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
   p.account(-batchSize)
  }
  if err=p.syncDir();err!=nil{return err}
- if p.headersValid{delete(p.headers,key)}
+ if p.headersValid{delete(p.headers,key);p.noteAdmission(key,pendingHeader{})}
  if p.receiptsValid{p.indexReceipt(key,d)}
  return nil
 }

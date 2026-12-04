@@ -109,12 +109,12 @@ func(p *Pool) RunDelivery(ctx context.Context,c DeliveryConfig,transport Deliver
  }
  p.mu.Lock()
  if p.lock==nil||p.delivering{p.mu.Unlock();return errors.New("sender: delivery pool not available")}
- p.delivering=true;p.mu.Unlock()
- defer func(){p.mu.Lock();p.delivering=false;p.mu.Unlock()}()
+ p.delivering=true;p.admissionChanges=make(map[string]pendingHeader);p.admissionReset=true;p.admissionWake=make(chan struct{},1);wake:=p.admissionWake;p.mu.Unlock()
+ defer func(){p.mu.Lock();p.delivering=false;p.admissionChanges=nil;p.admissionWake=nil;p.mu.Unlock()}()
  results:=make(chan DeliveryEvent,c.Workers)
  active:=map[string]bool{}
  retry:=map[string]time.Time{}
- lanes:=make(map[string][]Descriptor,4)
+ queues:=newReadyQueues()
  cursor:=0
  ticker:=time.NewTicker(c.PollInterval);defer ticker.Stop()
  // Use a separate transfer context so operator shutdown drains already
@@ -133,19 +133,31 @@ func(p *Pool) RunDelivery(ctx context.Context,c DeliveryConfig,transport Deliver
   }()
  }
  refresh:=func()error{
-  headers,err:=p.pendingHeaders();if err!=nil{return err}
-  lanes=make(map[string][]Descriptor,4)
-  live:=make(map[string]bool,len(headers))
-  for _,h:=range headers{
-   key:=batchKey(h.d);live[key]=true
-   if !active[key]{lanes[h.d.Stream]=append(lanes[h.d.Stream],h.d)}
+  changes,reset,err:=p.takeAdmissionChanges();if err!=nil{return err}
+  now:=time.Now()
+  if reset{
+   queues=newReadyQueues()
+   for key:=range retry{if _,ok:=changes[key];!ok&&!active[key]{delete(retry,key)}}
   }
-  for key:=range retry{if !live[key]&&!active[key]{delete(retry,key)}}
+  for key,h:=range changes{
+   queues.remove(key)
+   if h.key==""{if !active[key]{delete(retry,key)};continue}
+   if active[key]{continue}
+   ready:=h.staged;if ready.After(now){ready=now}
+   if retry[key].After(ready){ready=retry[key]}
+   queues.put(h,ready)
+  }
   return nil
  }
  finish:=func(e DeliveryEvent){
   key:=batchKey(e.Descriptor);delete(active,key)
-  if e.Err!=nil{retry[key]=time.Now().Add(c.RetryBackoff)}else{delete(retry,key)}
+  if e.Err!=nil{
+   retry[key]=time.Now().Add(c.RetryBackoff)
+   // Reinsert only if the exact batch remains in the authoritative
+   // advisory index. Uncertain mutation is reconciled in refresh.
+   h,ok:=p.admissionHeader(key)
+   if ok{queues.put(h,retry[key])}
+  }else{delete(retry,key)}
   if c.Report!=nil{c.Report(e)}
  }
  drain:=func(){for len(active)>0{finish(<-results)}}
@@ -157,21 +169,19 @@ func(p *Pool) RunDelivery(ctx context.Context,c DeliveryConfig,transport Deliver
    now:=time.Now()
    for n:=0;n<len(deliveryStreams);n++{
     i:=(cursor+n)%len(deliveryStreams);stream:=deliveryStreams[i]
-    queue:=lanes[stream]
-    for j,d:=range queue{
-     key:=batchKey(d)
-     if active[key]||now.Before(retry[key]){continue}
-     lanes[stream]=append(queue[:j],queue[j+1:]...)
-     cursor=(i+1)%len(deliveryStreams)
-     launch(d);found=true;break
-    }
-    if found{break}
+    h,ok:=queues.take(stream,now)
+    if !ok{continue}
+    if active[h.key]{continue}
+    cursor=(i+1)%len(deliveryStreams);launch(h.d);found=true;break
    }
    if !found{break}
   }
   select{
   case <-ctx.Done():drain();return nil
   case e:=<-results:finish(e)
+   if err:=refresh();err!=nil{drain();return fmt.Errorf("sender: pending admission: %w",err)}
+  case <-wake:
+   if err:=refresh();err!=nil{drain();return fmt.Errorf("sender: pending admission: %w",err)}
   case <-ticker.C:
    if err:=refresh();err!=nil{drain();return fmt.Errorf("sender: pending admission: %w",err)}
   }
