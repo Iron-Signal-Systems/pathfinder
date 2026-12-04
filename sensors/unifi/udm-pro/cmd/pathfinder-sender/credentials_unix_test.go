@@ -86,4 +86,38 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  restarted:=&credentialManager{config:c};defer restarted.Close()
  if err=restarted.refresh();err==nil{t.Fatal("restart accepted rolled-back CRL")}
  if restarted.status().State!="delivery_suspended"{t.Fatal(restarted.status())}
+
+ // Acquisition has separate HTTPS trust and no dependency on the
+ // receiver's mTLS or its currently revoked leaf.
+ newer:=makeCRL(3,true)
+ var mode atomic.Int64
+ distribution:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  switch mode.Load(){
+  case 1:w.WriteHeader(503)
+  case 2:http.Redirect(w,r,"/other",302)
+  case 3:w.Write(make([]byte,maxCRLDownload+1))
+  default:w.Write(newer)
+  }
+ }))
+ distribution.TLS=&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{pair}}
+ distribution.StartTLS();defer distribution.Close()
+ c.CRLSourceURL=distribution.URL+"/receiver-crl.pem";c.CRLSourceCA=c.TrustCA;c.CRLRefreshSeconds=60
+ auto:=&credentialManager{config:c};defer auto.Close()
+ if err=auto.refresh();err!=nil{t.Fatal("accepted checkpoint should supersede stale bootstrap",err)}
+ raw,err:=fetchCRL(context.Background(),c);if err!=nil{t.Fatal(err)}
+ if err=auto.refreshCandidate(raw,true);err!=nil{t.Fatal(err)}
+ if err=auto.refreshCandidate(clean,true);err==nil{t.Fatal("remote rollback accepted")}
+ // A rollback rejected by the authenticated checkpoint suspends delivery
+ // rather than reopening an older generation. The durable newer list
+ // is still available for subsequent local refresh.
+ if err=auto.refresh();err!=nil{t.Fatal(err)}
+ for _,n:=range []int64{1,2,3}{
+  mode.Store(n)
+  if _,err=fetchCRL(context.Background(),c);err==nil{t.Fatal("invalid acquisition response",n)}
+  if err=auto.refresh();err!=nil{t.Fatal("source failure invalidated current signed cache",err)}
+ }
+ auto.Close()
+ cached:=&credentialManager{config:c};defer cached.Close()
+ if err=cached.refresh();err!=nil{t.Fatal("offline restart failed despite valid checkpoint",err)}
+ if cached.status().State!="local_credentials_current"{t.Fatal(cached.status())}
 }

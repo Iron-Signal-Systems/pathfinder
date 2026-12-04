@@ -94,12 +94,13 @@ func(m *credentialManager) refreshCandidate(raw []byte,remote bool)error{
  m.checked=time.Now().UTC()
  if err==nil&&m.initialized&&(next.caHash!=m.trustHash||next.intermediateHash!=m.intermediateHash){err=errors.New("sender trust anchor changes require controlled restart")}
  if err==nil{err=next.policy.AdvancesFrom(m.previousPolicy)}
- if err==nil{err=checkpointCRL(m.config.CRLCheckpoint,next,m.checkOnly)}
+ checkpointFailed:=false
+ if err==nil{err=checkpointCRL(m.config.CRLCheckpoint,next,m.checkOnly);checkpointFailed=err!=nil}
  if err!=nil{
   next.close()
   // An untrusted or unavailable download does not invalidate an already
   // accepted signed generation. Local validation/expiry still fails closed.
-  if !remote{m.current.close();m.current=nil}
+  if !remote||checkpointFailed{m.current.close();m.current=nil}
   return err
  }
  if m.current!=nil&&next.certHash==m.current.certHash&&next.caHash==m.current.caHash&&next.crlHash==m.current.crlHash{

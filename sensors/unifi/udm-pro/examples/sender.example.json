@@ -25,5 +25,9 @@
   "private_key": "/etc/pathfinder/client.key",
   "trust_ca": "/etc/pathfinder/receiver-ca.pem",
   "receiver_crl": "/etc/pathfinder/receiver-crl.pem",
-  "crl_checkpoint": "/var/lib/pathfinder-pki/receiver-crl.checkpoint.pem"
+  "crl_checkpoint": "/var/lib/pathfinder-pki/receiver-crl.checkpoint.pem",
+  "receiver_intermediates": "",
+  "crl_source_url": "",
+  "crl_source_ca": "",
+  "crl_refresh_seconds": 0
 }
