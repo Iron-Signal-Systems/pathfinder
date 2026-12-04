@@ -63,7 +63,12 @@ func readReadyFile(path string,max int64)([]byte,error){
     f,err:=os.Open(path);if err!=nil{return nil,err};defer f.Close()
     info,err:=f.Stat();if err!=nil{return nil,err}
     if !os.SameFile(before,info){return nil,ErrCustodyCorrupt}
-    raw,err:=io.ReadAll(io.LimitReader(f,max+1));if err!=nil{return nil,err}
+    // Size was checked before allocation. Avoid ReadAll growth and copies
+    // for the receiver-to-A handoff. Detect trailing bytes or truncation.
+    raw:=make([]byte,int(before.Size()))
+    if _,err=io.ReadFull(f,raw);err!=nil{return nil,ErrCustodyCorrupt}
+    var extra [1]byte
+    if n,e:=io.ReadFull(f,extra[:]);n!=0||e!=io.EOF{return nil,ErrCustodyCorrupt}
     after,err:=f.Stat();if err!=nil{return nil,err}
     if int64(len(raw))!=before.Size()||after.Size()!=before.Size()||!after.ModTime().Equal(before.ModTime()){return nil,ErrCustodyCorrupt}
     return raw,nil
