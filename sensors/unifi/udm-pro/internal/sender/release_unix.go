@@ -122,7 +122,7 @@ func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){
  times:=map[string]int64{}
  for _,e:=range entries{
   name:=e.Name()
-  if name==".release-lock"||name==".handoff-lock"||name==".lane"{continue}
+  if name==".release-lock"||name==".handoff-lock"||name==".lane"||name==originName{continue}
   info,err:=e.Info();if err!=nil{return nil,0,err}
   if !info.Mode().IsRegular()||info.Size()<0{return nil,0,errors.New("sender: unsafe release entry")}
   if strings.HasSuffix(name,".release")&&validDigest(strings.TrimSuffix(name,".release")){
@@ -137,13 +137,18 @@ func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){
 // Publish assigns no new identity: the producer must persist and reuse its
 // original batch ID across restart. Identical content with distinct batch IDs
 // remains distinct evidence. A successful call proves durable publication.
-func(s *ReleaseSpool) Publish(id string,raw []byte)(Release,error){
+func(s *ReleaseSpool) Publish(id string,raw []byte)(Release,error){return s.publishRelease(id,raw,false)}
+func(s *ReleaseSpool) publishRelease(id string,raw []byte,managed bool)(Release,error){
  r,err:=releaseFacts(s.sensor,s.stream,s.version,id,raw);if err!=nil{return Release{},err}
  header,err:=json.Marshal(r);if err!=nil{return Release{},err}
  if len(header)>poolMetaLimit{return Release{},errors.New("sender: oversized release metadata")}
  artifact:=make([]byte,4+len(header)+len(raw))
  binary.BigEndian.PutUint32(artifact,uint32(len(header)));copy(artifact[4:],header);copy(artifact[4+len(header):],raw)
  lock,err:=s.lock(".release-lock",false);if err!=nil{return Release{},err};defer lock.Close()
+ o,originErr:=s.readOrigin()
+ if originErr==nil{
+  if !managed||id!=o.id()||o.Closed==o.Allocated{return Release{},ErrConflict}
+ }else if !errors.Is(originErr,os.ErrNotExist){return Release{},originErr}else if managed{return Release{},ErrConflict}
  key:=batchKey(r.descriptor())
  if old,b,e:=s.load(key);e==nil{
   if old!=r||!bytes.Equal(b,raw){return Release{},ErrConflict}

@@ -28,6 +28,7 @@ type ActiveConfig struct{
  RolloverInterval time.Duration
  SyncInterval time.Duration
  Budget *VolumeBudget
+ ManagedReceipts bool
 }
 type ActiveStats struct{
  Bytes int
@@ -72,6 +73,7 @@ func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  info,err=f.Stat();if err!=nil||!info.Mode().IsRegular(){f.Close();return nil,errors.New("sender: invalid writer lock")}
  if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
  w:=&ActiveWriter{cfg:c,spool:s,lock:f}
+ if err=w.initOrigin();err!=nil{f.Close();return nil,err}
  if err=w.recover();err!=nil{if w.file!=nil{w.file.Close()};f.Close();return nil,err}
  return w,nil
 }
@@ -94,6 +96,7 @@ func(w *ActiveWriter) recover()error{
   if (ext!=".active"&&ext!=".sealed")||len(id)!=32||!isHexID(id)||w.id!=""{
    return fmt.Errorf("sender: unexpected active artifact %q",name)
   }
+  if err=w.checkOriginID(id);err!=nil{return err}
   w.id=id;w.path=filepath.Join(w.cfg.Root,name);w.sealed=ext==".sealed"
   if info.Size()==0&&!w.sealed{
    if err=os.Remove(w.path);err!=nil{return err}
@@ -112,18 +115,26 @@ func(w *ActiveWriter) recover()error{
  }
  // Recovering a sealed release does not require available release capacity
  // at startup. First maintenance/write retries the exact publication.
- return w.dirSync()
+ if err=w.dirSync();err!=nil{return err}
+ if w.id==""{return w.closeOrigin("")}
+ return nil
 }
 func isHexID(s string)bool{
  _,err:=hex.DecodeString(s);return err==nil&&s==strings.ToLower(s)
 }
 func(w *ActiveWriter) createLocked(now time.Time)error{
- var id [16]byte
- if _,err:=rand.Read(id[:]);err!=nil{return err}
- key:=hex.EncodeToString(id[:])
- path:=filepath.Join(w.cfg.Root,key+".active")
  reservation,err:=w.cfg.Budget.reserve(w.cfg.Root,uint64(w.cfg.MaxBytes),false);if err!=nil{return err}
- f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{return errors.Join(err,reservation.Release())}
+ var key string
+ if w.cfg.ManagedReceipts{
+  key,err=w.allocateOrigin()
+  if err!=nil{w.poisoned=true;return errors.Join(err,reservation.Release())}
+ }else{
+  var id [16]byte
+  if _,err=rand.Read(id[:]);err!=nil{return errors.Join(err,reservation.Release())}
+  key=hex.EncodeToString(id[:])
+ }
+ path:=filepath.Join(w.cfg.Root,key+".active")
+ f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{if w.cfg.ManagedReceipts{w.poisoned=true};return errors.Join(err,reservation.Release())}
  w.reservation=reservation
  w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now
  if err=w.dirSync();err!=nil{w.poisoned=true;return err}
@@ -160,11 +171,12 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.dirSync();err!=nil{return err}
  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
  if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
- if _,err=w.spool.Publish(w.id,raw);err!=nil{return err}
+ if _,err=w.spool.publishRelease(w.id,raw,w.cfg.ManagedReceipts);err!=nil{return err}
  if err=os.Remove(w.path);err!=nil{return err}
  // Clear only after unlink; failure to sync is terminal so an uncertain
  // directory transaction cannot permit a new active batch.
  if err=w.dirSync();err!=nil{w.poisoned=true;return err}
+ if err=w.closeOrigin(w.id);err!=nil{w.poisoned=true;return err}
  w.released+=uint64(w.count)
  w.id="";w.path="";w.size=0;w.count=0;w.sealed=false
  return nil
