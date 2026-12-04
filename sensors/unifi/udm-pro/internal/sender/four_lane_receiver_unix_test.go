@@ -30,7 +30,7 @@ func integrationRow(mode,stream string,i int)[]byte{
  case "identity":fields=`"schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]`
  case "health":fields=`"schema_version":"2","record_type":"sensor_health","capture":{},"conntrack":{},"identity":{},"storage":{},"producer_lifecycle":[{"stream":"observations","state":"running","since":"2026-11-20T10:45:25Z","pressure_retries":0,"pressure_expired":0}]`
  }
- return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`+"\n",fields,mode,i))
+ return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`+"\n",fields,fmt.Sprintf("%-8s",mode),i))
 }
 
 // Separate process for each mode; same record sequence, batch sizes,

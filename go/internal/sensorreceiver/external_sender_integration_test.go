@@ -120,10 +120,11 @@ func TestExternalSenderIntegration(t *testing.T){
   for _,row:=range rows[:len(rows)-1]{
    var tag struct{Mode string `json:"test_mode"`;Seq int `json:"test_seq"`}
    if e=json.Unmarshal(row,&tag);e!=nil{t.Fatal(e)}
-   byStream,ok:=seen[tag.Mode];if !ok{t.Fatal("unknown fixture mode",tag)}
+   mode:=strings.TrimSpace(tag.Mode)
+   byStream,ok:=seen[mode];if !ok{t.Fatal("unknown fixture mode",tag)}
    ids,ok:=byStream[stream]
    if !ok||tag.Seq<0||tag.Seq>=expected[stream]||ids[tag.Seq]{t.Fatal("duplicate/unexpected record",stream,tag)}
-   if !bytes.Equal(row,expectedIntegrationRow(tag.Mode,stream,tag.Seq)){t.Fatal("source bytes changed",stream,tag)}
+   if !bytes.Equal(row,expectedIntegrationRow(mode,stream,tag.Seq)){t.Fatal("source bytes changed",stream,tag)}
    ids[tag.Seq]=true
   }
   batches++
@@ -139,5 +140,5 @@ func expectedIntegrationRow(mode,stream string,i int)[]byte{
  case "identity":fields=`"schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]`
  case "health":fields=`"schema_version":"2","record_type":"sensor_health","capture":{},"conntrack":{},"identity":{},"storage":{},"producer_lifecycle":[{"stream":"observations","state":"running","since":"2026-11-20T10:45:25Z","pressure_retries":0,"pressure_expired":0}]`
  }
- return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`,fields,mode,i))
+ return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`,fields,fmt.Sprintf("%-8s",mode),i))
 }
