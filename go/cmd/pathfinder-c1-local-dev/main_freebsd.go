@@ -139,7 +139,7 @@ func run()error{
         var m sensorc1.LocalPoolMetrics
         if *readyDir!=""{
             fmt.Println("PATHFINDER_C1_LOCAL_WRITER_SOURCE mode=receiver_ready decompression=0")
-            fmt.Printf("PATHFINDER_C1_LOCAL_A_UNIFIED workers=%d..%d preparation_pool=0 projected_handoff=0\\n",*minWorkers,*workers)
+            fmt.Printf("PATHFINDER_C1_LOCAL_A_UNIFIED workers=%d..%d preparation_pool=0 projected_handoff=0\n",*minWorkers,*workers)
             summary,m,err=sensorc1.RunLocalReceiverWriter(ctx,*readyDir,r,*manifest,*socket,*role,approval,*maxWait,opts)
         }else{
             summary,m,err=sensorc1.RunLocalFrozenWriter(ctx,*root,r,*manifest,*socket,*role,approval,*readers,opts)

@@ -19,6 +19,8 @@ import (
 type unifiedReadyLane struct {
     segment *localReadySegment
     queue []receiverReadyOriginal
+    queuedRecords int
+    firstReady time.Time
     registering, registered bool
 }
 type unifiedReadyJob struct {
@@ -64,7 +66,8 @@ func(a *unifiedReadyA)publish(j receiverReadyOriginal)error{
     if a.closed{return errors.New("C1 unified A: publication after source closed")}
     l:=a.bySegment[j.segment.id]
     if l==nil{l=&unifiedReadyLane{segment:j.segment};a.bySegment[j.segment.id]=l;a.lanes[i]=append(a.lanes[i],l)}
-    l.queue=append(l.queue,j);a.queued++
+    if len(l.queue)==0{l.firstReady=time.Now()}
+    l.queue=append(l.queue,j);l.queuedRecords+=j.batch.Records;a.queued++
     a.summary.LocalPeakRawQueue=max(a.summary.LocalPeakRawQueue,a.queued)
     f:=a.metrics.Families[string(j.segment.stream)]
     f.PeakQueued=max(f.PeakQueued,len(l.queue));a.metrics.Families[string(j.segment.stream)]=f
@@ -75,13 +78,19 @@ func(a *unifiedReadyA)closeSource(){a.mu.Lock();defer a.mu.Unlock();a.closed=tru
 
 // Called only with a.mu held. A first-registration job fences its own
 // segment, not other segments/families. Later disjoint jobs may overlap.
+const unifiedReadyPartialAge=250*time.Millisecond
+
+func(a *unifiedReadyA)laneEligible(l *unifiedReadyLane,i int,now time.Time)bool{
+    return len(l.queue)>0&&!l.registering&&(a.closed||l.queuedRecords>=a.target[i]||now.Sub(l.firstReady)>=unifiedReadyPartialAge)
+}
 func(a *unifiedReadyA)takeLocked()*unifiedReadyJob{
+    now:=time.Now()
     for n:=0;n<len(a.lanes);n++{
         i:=(a.nextFamily+n)%len(a.lanes)
         lanes:=a.lanes[i]
         for k:=0;k<len(lanes);k++{
             pos:=(a.nextLane[i]+k)%len(lanes);l:=lanes[pos]
-            if len(l.queue)==0||l.registering{continue}
+            if !a.laneEligible(l,i,now){continue}
             j:=&unifiedReadyJob{lane:l}
             for _,o:=range l.queue{
                 if len(j.originals)>=a.limits.Originals||
@@ -92,7 +101,8 @@ func(a *unifiedReadyA)takeLocked()*unifiedReadyJob{
             }
             if len(j.originals)==0{continue}
             for x:=range j.originals{l.queue[x]=receiverReadyOriginal{}}
-            l.queue=l.queue[len(j.originals):]
+            l.queue=l.queue[len(j.originals):];l.queuedRecords-=j.records
+            if len(l.queue)==0{l.firstReady=time.Time{}}
             a.queued-=len(j.originals);a.records+=j.records;a.source+=j.bytes
             if !l.registered{l.registering=true}
             a.nextFamily=(i+1)%len(a.lanes);a.nextLane[i]=(pos+1)%len(lanes)
@@ -106,10 +116,10 @@ func(a *unifiedReadyA)takeLocked()*unifiedReadyJob{
 func(a *unifiedReadyA)pending()int{
     a.mu.Lock();defer a.mu.Unlock()
     if a.records>=localBulkBudgetRecords||a.source>=localBulkBudgetSourceBytes{return 0}
-    n:=0
+    n:=0;now:=time.Now()
     for i,lanes:=range a.lanes{
         for _,l:=range lanes{
-            if l.registering||len(l.queue)==0{continue}
+            if !a.laneEligible(l,i,now){continue}
             first:=l.queue[0].batch
             if first.Records>localBulkBudgetRecords-a.records||first.Bytes>localBulkBudgetSourceBytes-a.source{continue}
             // Count only eligible identity groups; no projected work exists.
@@ -132,7 +142,8 @@ func(a *unifiedReadyA)take(retire <-chan struct{})(*unifiedReadyJob,error){
         a.mu.Unlock()
         if j!=nil{return j,nil}
         if done{return nil,nil}
-        select{case <-a.ctx.Done():return nil,a.ctx.Err();case <-retire:return nil,nil;case <-changed:}
+        timer:=time.NewTimer(100*time.Millisecond)
+        select{case <-a.ctx.Done():timer.Stop();return nil,a.ctx.Err();case <-retire:timer.Stop();return nil,nil;case <-changed:timer.Stop();case <-timer.C:}
     }
 }
 func(a *unifiedReadyA)finish(j *unifiedReadyJob,success bool,elapsed time.Duration){
@@ -151,7 +162,7 @@ func(a *unifiedReadyA)finish(j *unifiedReadyJob,success bool,elapsed time.Durati
 }
 func(a *unifiedReadyA)tryProjected(n int)(bool,<-chan struct{}){
     a.mu.Lock();defer a.mu.Unlock()
-    if n<=localBulkBudgetProjectedBytes-a.projected{
+    if n>0&&n<=localBulkBudgetProjectedBytes-a.projected{
         a.projected+=n
         a.metrics.BulkPeakProjectedBytes=max(a.metrics.BulkPeakProjectedBytes,int64(a.projected))
         return true,nil
