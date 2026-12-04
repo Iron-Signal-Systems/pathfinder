@@ -5,6 +5,9 @@ on:
       - dev/sensor-v6-sender-20261204
     paths:
       - 'sensors/unifi/udm-pro/**'
+      - 'wire/**'
+      - 'go/go.mod'
+      - 'go/go.sum'
       - '.github/workflows/pathfinder-sensor-development.yml'
       - 'go/internal/sensorreceiver/**'
       - 'go/internal/sensoringest/**'
@@ -23,6 +26,17 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Shared wire contract (standalone module)
+        working-directory: wire
+        run: |
+          GOWORK=off go test ./...
+          GOWORK=off go test -race ./...
+          GOWORK=off go vet ./...
+      - name: Backend shared V6 contract and closed admission gate
+        working-directory: go
+        run: |
+          GOWORK=off go test -race ./internal/sensoringest
+          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensoringest
       - run: go test -v ./internal/observationv6
       - run: go test -run '^$' -bench BenchmarkObservationEncoding -benchmem -benchtime=200ms ./internal/observationv6
       - name: Unprivileged unit and race tests
