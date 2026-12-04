@@ -58,6 +58,7 @@ func errorClass(err error)string{
  case errors.Is(err,ErrVolumeCapacity):return "volume_capacity"
  case errors.Is(err,ErrConflict):return "identity_conflict"
  case errors.Is(err,ErrReceipt):return "receipt_mismatch"
+ case errors.Is(err,ErrRevocation):return "revocation_unavailable_or_rejected"
  case errors.Is(err,context.DeadlineExceeded):return "deadline"
  default:return "operation_failed"
  }

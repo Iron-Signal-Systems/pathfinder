@@ -44,7 +44,8 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  serverCert,serverKey:=issue(serverT);pair,err:=tls.X509KeyPair(serverCert,serverKey);if err!=nil{t.Fatal(err)}
  roots:=x509.NewCertPool();roots.AddCert(ca)
  var requests atomic.Int64
- srv:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){requests.Add(1);w.WriteHeader(503)}))
+ var remote atomic.Value
+ srv:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){remote.Store(r.RemoteAddr);requests.Add(1);w.WriteHeader(503)}))
  srv.TLS=&tls.Config{MinVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{pair}}
  srv.StartTLS();defer srv.Close()
  c:=Config{Endpoint:srv.URL+sender.BatchPath,ServerName:"127.0.0.1",ClientURI:"spiffe://test/sensor/Gateway",TimeoutSeconds:3,Certificate:filepath.Join(root,"client.pem"),PrivateKey:filepath.Join(root,"client.key"),TrustCA:filepath.Join(root,"ca.pem"),ReceiverCRL:filepath.Join(root,"crl.pem"),CRLCheckpoint:filepath.Join(root,"checkpoint.pem")}
@@ -72,12 +73,14 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  if err=m.refresh();err!=nil||m.status().Generation!=2{t.Fatal(err,m.status())}
  send();if requests.Load()!=2{t.Fatal("replacement failed")}
  if err=m.refresh();err!=nil||m.status().Generation!=2{t.Fatal("unchanged generation rotated",err)}
+ previousRemote:=remote.Load().(string)
+ send();if requests.Load()!=3||remote.Load().(string)!=previousRemote{t.Fatal("valid same-generation connection not reused")}
  write(c.ReceiverCRL,makeCRL(2,true))
  if err=m.refresh();err!=nil{t.Fatal(err)}
- send();if requests.Load()!=2{t.Fatal("revoked receiver reached HTTP handler")}
+ send();if requests.Load()!=3{t.Fatal("revoked receiver reached HTTP handler")}
  write(c.ReceiverCRL,clean)
  if err=m.refresh();err==nil||m.status().State!="delivery_suspended"{t.Fatal("CRL rollback accepted",err)}
- send();if requests.Load()!=2{t.Fatal("rollback permitted transmission")}
+ send();if requests.Load()!=3{t.Fatal("rollback permitted transmission")}
  m.Close()
  restarted:=&credentialManager{config:c};defer restarted.Close()
  if err=restarted.refresh();err==nil{t.Fatal("restart accepted rolled-back CRL")}
