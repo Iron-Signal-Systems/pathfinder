@@ -31,13 +31,17 @@ func run() error {
 	certFile := flag.String("server-cert", "", "PEM server certificate path")
 	keyFile := flag.String("server-key", "", "PEM server private key path")
 	caFile := flag.String("client-ca", "", "dedicated sensor-client trust CA PEM")
-	allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
+	crlFile := flag.String("client-crl", "", "required complete client issuer CRL PEM bundle, atomically refreshed by trusted operator/service")
+ intermediateFile := flag.String("client-intermediates", "", "optional issuer intermediate CA PEM bundle (not trust anchors)")
+ workers := flag.Int("workers",8,"maximum concurrent batch requests (1-8)")
+ allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
 	flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
-	if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
+	if *crlFile==""||*workers<1||*workers>8{return fmt.Errorf("client-crl and workers 1-8 required")}
+ if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
@@ -51,12 +55,16 @@ func run() error {
 	if err != nil { return fmt.Errorf("read dedicated client CA: %w", err) }
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) { return fmt.Errorf("client CA file has no usable certificates") }
-	identities, err := readIdentities(*allowFile)
+	var intermediatePEM []byte
+ if *intermediateFile!=""{intermediatePEM,err=os.ReadFile(*intermediateFile);if err!=nil{return err}}
+ revocation,err:=sensorreceiver.OpenClientRevocation(*crlFile,caPEM,intermediatePEM)
+ if err!=nil{return err}
+ identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
 	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
 	if err != nil { return fmt.Errorf("open custody: %w",err) }
-	handler, err := sensorreceiver.NewHandler(custody,identities)
+	handler, err := sensorreceiver.NewBoundedHandler(custody,identities,*workers,revocation.Verify)
 	if err != nil { return err }
 	server := &http.Server{
 		Addr: *listen,
@@ -66,6 +74,7 @@ func run() error {
 			ClientAuth: tls.RequireAndVerifyClientCert,
 			ClientCAs: pool,
 			Certificates: []tls.Certificate{pair},
+            VerifyConnection: revocation.Verify,
 		},
 		ReadHeaderTimeout: 5*time.Second,
 		ReadTimeout: 30*time.Second,

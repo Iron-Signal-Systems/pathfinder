@@ -4,6 +4,7 @@ package sensorreceiver
 
 import (
 	"compress/gzip"
+ "crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,10 +32,18 @@ type Handler struct {
 	custody    BatchCustody
 	identities IdentityPolicy
 	slots      chan struct{}
+ verifyPeer func(tls.ConnectionState) error
 }
 
 func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, error) {
-	if custody == nil { return nil, fmt.Errorf("custody required") }
+	return NewBoundedHandler(custody,identities,8,nil)
+}
+
+// NewBoundedHandler bounds batch processing (not TCP handshake concurrency).
+// verifyPeer is rechecked on every request, including reused TLS connections.
+func NewBoundedHandler(custody BatchCustody, identities IdentityPolicy, workers int, verifyPeer func(tls.ConnectionState)error) (*Handler,error) {
+ if workers<1||workers>8{return nil,fmt.Errorf("receiver workers must be 1-8")}
+ if custody == nil { return nil, fmt.Errorf("custody required") }
 	if len(identities) == 0 { return nil, fmt.Errorf("at least one sensor identity is required") }
 	copyMap := make(IdentityPolicy, len(identities))
 	for uri, id := range identities {
@@ -45,7 +54,7 @@ func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, erro
 		if strings.TrimSpace(id) == "" || strings.ContainsAny(id, " \t\r\n") { return nil, fmt.Errorf("invalid configured sensor identity") }
 		copyMap[uri] = id
 	}
-	return &Handler{custody: custody, identities: copyMap, slots: make(chan struct{}, 8)}, nil
+	return &Handler{custody: custody, identities: copyMap, slots: make(chan struct{}, workers), verifyPeer:verifyPeer}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +66,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sensorID, ok := h.authenticatedSensor(r)
 	if !ok { replyError(w,http.StatusUnauthorized,"unauthorized"); return }
-	if r.Header.Get("X-Pathfinder-Sensor-ID") != sensorID {
+	if h.verifyPeer!=nil&&h.verifyPeer(*r.TLS)!=nil{replyError(w,http.StatusUnauthorized,"client_revocation_rejected");return}
+ if r.Header.Get("X-Pathfinder-Sensor-ID") != sensorID {
 		replyError(w,http.StatusForbidden,"sensor_identity_mismatch")
 		return
 	}
