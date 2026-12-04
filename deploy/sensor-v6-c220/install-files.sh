@@ -23,6 +23,15 @@ done
 printf 'Install immutable binaries and new disabled rc.d scripts only. Type STAGE_PATHFINDER_V6: '
 IFS= read -r answer
 [ "$answer" = STAGE_PATHFINDER_V6 ] || fail "approval absent"
+# Minimal jails may not have a local rc.d directory yet.
+for root in "$ing" "$sor"; do
+ dir="$root/usr/local/etc/rc.d"
+ [ ! -L "$dir" ] || fail "unsafe rc.d directory"
+ if [ ! -e "$dir" ]; then
+  install -d -o root -g wheel -m 0755 "$dir"
+ fi
+ [ -d "$dir" ] && [ "$(stat -f '%u:%g:%Lp' "$dir")" = "0:0:755" ] || fail "unsafe rc.d directory permissions"
+done
 for root in "$ing" "$sor"; do
  mkdir -m 0755 "$root$runtime"
 done
