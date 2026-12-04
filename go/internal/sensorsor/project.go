@@ -25,6 +25,7 @@ type Evidence struct {
 	First, Last time.Time
 	Count       int
 	native bool
+    borrowedRaw bool
 }
 type Context struct {
 	SensorUUID, BatchUUID string
@@ -53,6 +54,10 @@ func New() *Evidence { return &Evidence{Tables: map[string]*Columns{}} }
 // NewNative is local, in-process evidence only; it must not be serialized
 // through the historical JSON/CSV handoff.
 func NewNative() *Evidence { return &Evidence{Tables:map[string]*Columns{},native:true} }
+// NewNativeBorrowedRaw is only for an exclusively owned immutable source
+// buffer. Native raw cells retain slices of that buffer until SQL finishes.
+// The caller must not mutate or reuse the bytes while evidence is live.
+func NewNativeBorrowedRaw() *Evidence{return &Evidence{Tables:map[string]*Columns{},native:true,borrowedRaw:true}}
 func(e *Evidence) IsNative()bool{return e!=nil&&e.native}
 // Prevent accidental lossy serialization of native rows. Legacy Evidence
 // still uses exactly the existing JSON structure.
@@ -62,6 +67,7 @@ func(e *Evidence) MarshalJSON()([]byte,error){
     return json.Marshal((*legacyEvidence)(e))
 }
 func(e *Evidence) rawCell(raw []byte)any{
+    if e.borrowedRaw{return json.RawMessage(raw)}
     if e.native{return json.RawMessage(append([]byte(nil),raw...))}
     return string(raw)
 }
