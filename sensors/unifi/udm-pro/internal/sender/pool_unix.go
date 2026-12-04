@@ -103,7 +103,9 @@ func packArtifact(d Descriptor,encoded []byte)([]byte,error){
  copy(b[4:],header);copy(b[4+len(header):],encoded)
  return b,nil
 }
-func(p *Pool) load(key string)(Descriptor,[]byte,error){
+// readArtifact checks the immutable descriptor and encoded digest without
+// repeatedly decompressing bytes already proven at stage/recovery.
+func(p *Pool) readArtifact(key string)(Descriptor,[]byte,error){
  var d Descriptor
  b,err:=readBounded(p.path(key,".batch"),MaxBatchBytes+poolMetaLimit+4)
  if err!=nil{return d,nil,err}
@@ -113,8 +115,14 @@ func(p *Pool) load(key string)(Descriptor,[]byte,error){
  if err=strictJSON(b[4:4+n],&d);err!=nil{return d,nil,err}
  if batchKey(d)!=key{return d,nil,ErrConflict}
  encoded:=b[4+n:]
- if err=ValidateArtifact(d,encoded);err!=nil{return d,nil,err}
+ if err=d.validate();err!=nil{return d,nil,err}
+ if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return d,nil,errors.New("sender: encoded artifact mismatch")}
  return d,encoded,nil
+}
+func(p *Pool) load(key string)(Descriptor,[]byte,error){
+ d,b,err:=p.readArtifact(key);if err!=nil{return d,nil,err}
+ if err=ValidateArtifact(d,b);err!=nil{return d,nil,err}
+ return d,b,nil
 }
 func matchReceipt(d Descriptor,r Receipt)bool{
  return r.SensorID==d.SensorID&&r.Stream==d.Stream&&r.BatchID==d.BatchID&&
@@ -154,7 +162,7 @@ func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
   if s.Descriptor!=d{return false,ErrConflict}
   return true,p.syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
- if old,existing,e:=p.load(key);e==nil{
+ if old,existing,e:=p.readArtifact(key);e==nil{
   if old!=d||!bytes.Equal(existing,encoded){return false,ErrConflict}
   return false,p.syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
@@ -177,10 +185,16 @@ func(p *Pool) Pending()([]Descriptor,error){
  return out,nil
 }
 func(p *Pool) Load(d Descriptor)([]byte,error){
- p.mu.Lock();defer p.mu.Unlock()
- if p.lock==nil{return nil,errors.New("sender: closed pool")}
- old,b,err:=p.load(batchKey(d));if err!=nil{return nil,err}
- if old!=d{return nil,ErrConflict};return b,nil
+ p.mu.Lock()
+ if p.lock==nil{p.mu.Unlock();return nil,errors.New("sender: closed pool")}
+ old,b,err:=p.readArtifact(batchKey(d))
+ p.mu.Unlock()
+ if err!=nil{return nil,err}
+ if old!=d{return nil,ErrConflict}
+ // The buffer is exclusively owned by this caller; CPU-intensive proof
+ // must not hold the shared pool lock or delay peer admission.
+ if err=ValidateArtifact(d,b);err!=nil{return nil,err}
+ return b,nil
 }
 // Settle must be called with a receipt returned from authenticated Deliver.
 // Persist exact receipt before unlinking the encoded backlog artifact.
@@ -194,14 +208,14 @@ func(p *Pool) Settle(d Descriptor,r Receipt)error{
   if prior.Descriptor!=d{return ErrConflict}
  }else if !errors.Is(err,os.ErrNotExist){return err
  }else{
-  old,_,err:=p.load(key);if err!=nil{return err}
+  old,_,err:=p.readArtifact(key);if err!=nil{return err}
   if old!=d{return ErrConflict}
   b,err:=json.Marshal(settlement{d,r});if err!=nil{return err}
   if len(b)>poolMetaLimit{return ErrReceipt}
   if err=p.publish(p.path(key,".ack"),b);err!=nil{return err}
  }
  if err=p.syncDir();err!=nil{return err}
- if old,_,err:=p.load(key);err==nil{
+ if old,_,err:=p.readArtifact(key);err==nil{
   if old!=d{return ErrConflict}
   if err=os.Remove(p.path(key,".batch"));err!=nil{return err}
  }else if !errors.Is(err,os.ErrNotExist){return err}
