@@ -45,9 +45,9 @@ func run()error{
     records:=f.Int64("expect-records",0,"exact original records")
     socket:=f.String("postgres-socket","","local PostgreSQL Unix socket directory")
     role:=f.String("postgres-role","","explicit peer-authenticated SQL role matching OS user")
-    readers:=f.Int("reader-workers",0,"adaptive segment reader ceiling; default 32")
-    preparers:=f.Int("preparation-workers",0,"adaptive preparation ceiling; default 32")
-    workers:=f.Int("sql-workers",0,"adaptive SQL ceiling; default 32")
+    readers:=f.Int("reader-workers",0,"adaptive segment reader ceiling; receiver 8, other modes 16")
+    preparers:=f.Int("preparation-workers",0,"adaptive preparation ceiling; default 16")
+    workers:=f.Int("sql-workers",0,"adaptive SQL ceiling; default 16")
     minWorkers:=f.Int("sql-workers-min",0,"minimum SQL workers; writer default 1, B default 2")
     slots:=f.Int("queue-per-family",4,"writer queue slots per family 1..16")
     bulkRecords:=f.Int("bulk-group-records",0,"writer-only bulk group target 1..250000; zero selects original path")
@@ -67,11 +67,14 @@ func run()error{
     }else if *readyDir!=""{
         if *root!=""||(*mode=="verifier"&&*bProof!="relational"){return errors.New("READY mode forbids archive access and requires relational B")}
     }else if !filepath.IsAbs(*root){return errors.New("legacy archive path required")}
-    ceiling,floor:=32,1
-    if *readers==0{*readers=ceiling};if *preparers==0{*preparers=ceiling};if *workers==0{*workers=ceiling};if *minWorkers==0{*minWorkers=floor}
-    if *readers<1||*readers>ceiling||*preparers<1||*preparers>ceiling{return fmt.Errorf("reader and preparation ceilings must be within 1..%d",ceiling)}
-    if *mode=="writer"&&(*minWorkers<1||*workers<*minWorkers||*workers>32){return errors.New("writer SQL bounds must be within 1..32")}
-    if *mode=="verifier"&&(*minWorkers<1||*workers<*minWorkers||*workers>32){return errors.New("verifier SQL bounds must be within 1..32")}
+    ceiling,floor:=16,1
+    readerCeiling:=ceiling
+    if *mode=="receiver-replay"{readerCeiling=8}
+    if *readers==0{*readers=readerCeiling};if *preparers==0{*preparers=ceiling};if *workers==0{*workers=ceiling};if *minWorkers==0{*minWorkers=floor}
+    if *readers<1||*readers>readerCeiling{return fmt.Errorf("reader ceiling must be within 1..%d",readerCeiling)}
+    if *preparers<1||*preparers>ceiling{return fmt.Errorf("preparation ceiling must be within 1..%d",ceiling)}
+    if *mode=="writer"&&(*minWorkers<1||*workers<*minWorkers||*workers>ceiling){return errors.New("writer SQL bounds must be within 1..16")}
+    if *mode=="verifier"&&(*minWorkers<1||*workers<*minWorkers||*workers>ceiling){return errors.New("verifier SQL bounds must be within 1..16")}
     if *bulkRecords<0||*bulkRecords>250000||(*mode=="verifier"&&*bulkRecords!=0){return errors.New("invalid writer-only bulk group target")}
     if os.Geteuid()==0{return errors.New("refuse root execution")}
     u,err:=user.LookupId(fmt.Sprint(os.Geteuid()));if err!=nil{return err}
