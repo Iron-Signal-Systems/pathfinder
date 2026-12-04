@@ -57,10 +57,12 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
 func managedObserve(args []string)error{
  flags:=flag.NewFlagSet("observe-managed",flag.ContinueOnError)
  path:=flags.String("config","","managed producer JSON configuration")
+ check:=flags.Bool("check-config",false,"validate configuration and hostname without opening custody or capture sockets")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
  c,err:=loadManagedConfig(*path);if err!=nil{return err}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
+ if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_PRODUCER_CONFIG_PASS capture=false custody=false");return nil}
  lanes,err:=openManagedLanes(c);if err!=nil{return err}
  diagnostics:=&lockedWriter{writer:os.Stderr}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()

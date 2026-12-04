@@ -51,10 +51,12 @@ func run(args []string)error{
  flags:=flag.NewFlagSet("pathfinder-sender",flag.ContinueOnError)
  path:=flags.String("config","","sender JSON configuration")
  check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
+ producerPath:=flags.String("producer-config","","compare shared settings with managed producer configuration")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
+ if *producerPath!=""{if err=verifyProducerConfig(c,*producerPath);err!=nil{return err}}
  client:=&credentialManager{config:c,checkOnly:*check}
  if err=client.refresh();err!=nil{
   if *check||c.CRLSourceURL==""{return err}
