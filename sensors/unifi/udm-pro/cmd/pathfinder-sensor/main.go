@@ -37,6 +37,10 @@ func (values *stringList) Set(value string) error {
 func main() {
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
+		case "convert-v6":
+			if err := convertV6(os.Args[2:]); err != nil { fatal(err) }
+			return
+
 		case "connections":
 			if err := connections(os.Args[2:]); err != nil {
 				fatal(err)
