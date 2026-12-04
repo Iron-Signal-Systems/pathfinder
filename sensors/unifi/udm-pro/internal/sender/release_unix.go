@@ -26,6 +26,7 @@ var ErrSpoolCapacity=errors.New("sender: producer release spool capacity exhaust
 type ReleaseSpool struct{
  root,sensor,stream,version string
  limit int64
+ budget *VolumeBudget
 }
 type Release struct{
  SensorID string `json:"sensor_id"`
@@ -59,14 +60,16 @@ func releaseFacts(sensor,stream,version,id string,raw []byte)(Release,error){
  }
  return r,nil
 }
-func OpenReleaseSpool(root,sensor,stream,version string,limit int64)(*ReleaseSpool,error){
+func OpenReleaseSpool(root,sensor,stream,version string,limit int64)(*ReleaseSpool,error){return OpenReleaseSpoolWithBudget(root,sensor,stream,version,limit,nil)}
+func OpenReleaseSpoolWithBudget(root,sensor,stream,version string,limit int64,budget *VolumeBudget)(*ReleaseSpool,error){
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||!identity.MatchString(sensor)||!supported(stream,version)||limit<=poolMetaLimit{
   return nil,errors.New("sender: invalid release spool configuration")
  }
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
  info,err:=os.Lstat(root);if err!=nil{return nil,err}
  if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("sender: release spool requires private real directory")}
- s:=&ReleaseSpool{root,sensor,stream,version,limit}
+ if err:=budget.checkRoot(root);err!=nil{return nil,err}
+ s:=&ReleaseSpool{root:root,sensor:sensor,stream:stream,version:version,limit:limit,budget:budget}
  lock,err:=s.lock(".release-lock",false);if err!=nil{return nil,err}
  defer lock.Close()
  // Bind the lane configuration durably; a different stream or sensor may
@@ -148,7 +151,7 @@ func(s *ReleaseSpool) Publish(id string,raw []byte)(Release,error){
  }else if !errors.Is(e,os.ErrNotExist){return Release{},e}
  _,used,err:=s.keysAndUsed();if err!=nil{return Release{},err}
  if used>s.limit||int64(len(artifact))>s.limit-used{return Release{},ErrSpoolCapacity}
- if err=(&Pool{root:s.root}).publish(s.path(key),artifact);err!=nil{return Release{},err}
+ if err=s.budget.write(s.root,uint64(len(artifact)),false,func()error{return (&Pool{root:s.root}).publish(s.path(key),artifact)});err!=nil{return Release{},err}
  return r,nil
 }
 // existingRelease proves an earlier durable stage or settlement before any
@@ -174,6 +177,7 @@ func(p *Pool) existingRelease(r Release)(bool,error){
 func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){
  if p==nil||max<1{return 0,errors.New("sender: invalid handoff")}
  if s.root==p.root{return 0,errors.New("sender: release and delivery roots must differ")}
+ if (s.budget==nil)!=(p.budget==nil)||s.budget!=nil&&s.budget.dev==p.budget.dev&&!sameBudget(s.budget,p.budget){return 0,errors.New("sender: inconsistent handoff volume authority")}
  lane,err:=s.lock(".handoff-lock",true);if err!=nil{return 0,err};defer lane.Close()
  lock,err:=s.lock(".release-lock",false);if err!=nil{return 0,err}
  keys,_,err:=s.keysAndUsed();lock.Close();if err!=nil{return 0,err}

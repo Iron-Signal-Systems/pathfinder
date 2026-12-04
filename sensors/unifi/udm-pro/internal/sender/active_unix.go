@@ -27,6 +27,7 @@ type ActiveConfig struct{
  MaxRecords int
  RolloverInterval time.Duration
  SyncInterval time.Duration
+ Budget *VolumeBudget
 }
 type ActiveStats struct{
  Bytes int
@@ -51,6 +52,7 @@ type ActiveWriter struct{
  size,count int
  sealed,poisoned,running bool
  written,released,syncs uint64
+ reservation *VolumeReservation
 }
 
 func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
@@ -63,6 +65,8 @@ func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  real,err=filepath.EvalSymlinks(s.root);if err!=nil||real!=s.root{return nil,errors.New("sender: unsafe release root")}
  info,err:=os.Lstat(c.Root);if err!=nil{return nil,err}
  if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("sender: active root must be private real directory")}
+ if err:=c.Budget.checkRoot(c.Root);err!=nil{return nil,err}
+ if !sameBudget(c.Budget,s.budget){return nil,errors.New("sender: active and release budget mismatch")}
  f,err:=os.OpenFile(filepath.Join(c.Root,".writer-lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600)
  if err!=nil{return nil,err}
  info,err=f.Stat();if err!=nil||!info.Mode().IsRegular(){f.Close();return nil,errors.New("sender: invalid writer lock")}
@@ -118,7 +122,9 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
  if _,err:=rand.Read(id[:]);err!=nil{return err}
  key:=hex.EncodeToString(id[:])
  path:=filepath.Join(w.cfg.Root,key+".active")
- f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{return err}
+ reservation,err:=w.cfg.Budget.reserve(w.cfg.Root,uint64(w.cfg.MaxBytes),false);if err!=nil{return err}
+ f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{return errors.Join(err,reservation.Release())}
+ w.reservation=reservation
  w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now
  if err=w.dirSync();err!=nil{w.poisoned=true;return err}
  return nil
@@ -142,6 +148,8 @@ func(w *ActiveWriter) sealLocked()error{
  if err:=os.Rename(w.path,destination);err!=nil{w.poisoned=true;return err}
  w.path=destination;w.sealed=true
  if err:=w.dirSync();err!=nil{w.poisoned=true;return err}
+ err:=w.reservation.Release();w.reservation=nil
+ if err!=nil{w.poisoned=true;return err}
  return nil
 }
 func(w *ActiveWriter) flushLocked()error{
@@ -201,7 +209,7 @@ func(w *ActiveWriter) RunMaintenance(ctx context.Context,report func(error))erro
   if ctx.Err()!=nil{return nil}
   if err:=w.Maintain(time.Now());err!=nil{
    if report!=nil{report(err)}
-   if !errors.Is(err,ErrSpoolCapacity){return err}
+   if !errors.Is(err,ErrSpoolCapacity)&&!errors.Is(err,ErrVolumeCapacity){return err}
   }
   select{case <-ctx.Done():return nil;case <-tick.C:}
  }
@@ -218,6 +226,7 @@ func(w *ActiveWriter) Close()error{
  if w.running{return errors.New("sender: stop maintenance before close")}
  err:=w.flushLocked()
  if w.file!=nil{err=errors.Join(err,w.file.Sync(),w.file.Close());w.file=nil}
+ err=errors.Join(err,w.reservation.Release());w.reservation=nil
  err=errors.Join(err,w.lock.Close());w.lock=nil
  return err
 }

@@ -144,3 +144,10 @@ func(b *VolumeBudget) write(root string,n uint64,settlement bool,fn func()error)
  r,err:=b.reserve(root,n,settlement);if err!=nil{return err}
  return errors.Join(fn(),r.Release())
 }
+
+// Separate handles may share an authority; two independent authorities on
+// one volume are not interchangeable.
+func sameBudget(a,b *VolumeBudget)bool{
+ if a==nil||b==nil{return a==b}
+ return a.root==b.root&&a.dev==b.dev&&a.minFree==b.minFree&&a.settlementReserve==b.settlementReserve
+}

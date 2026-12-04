@@ -32,6 +32,7 @@ type Pool struct{
  lock *os.File
  delivering bool
  rolling bool
+ budget *VolumeBudget
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -41,16 +42,18 @@ func batchKey(d Descriptor)string{
  h:=sha256.Sum256([]byte(d.SensorID+"\x00"+d.Stream+"\x00"+d.BatchID))
  return hex.EncodeToString(h[:])
 }
-func OpenPool(root string,limit int64)(*Pool,error){
+func OpenPool(root string,limit int64)(*Pool,error){return OpenPoolWithBudget(root,limit,nil)}
+func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,error){
  if !filepath.IsAbs(root)||limit<=poolMetaLimit{return nil,errors.New("sender: invalid pool configuration")}
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
  info,err:=os.Lstat(root)
  if err!=nil{return nil,err}
  if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("sender: pool requires private real directory")}
+ if err:=budget.checkRoot(root);err!=nil{return nil,err}
  f,err:=os.OpenFile(filepath.Join(root,".lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600)
  if err!=nil{return nil,err}
  if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
- p:=&Pool{root:root,limit:limit,lock:f}
+ p:=&Pool{root:root,limit:limit,lock:f,budget:budget}
  if err=p.recover();err!=nil{p.Close();return nil,err}
  return p,nil
 }
@@ -169,7 +172,7 @@ func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
  used,err:=p.used();if err!=nil{return false,err}
  if int64(len(b))+poolMetaLimit>p.limit-used{return false,ErrPoolCapacity}
- return false,p.publish(p.path(key,".batch"),b)
+ return false,p.budget.write(p.root,uint64(len(b)),false,func()error{return p.publish(p.path(key,".batch"),b)})
 }
 // Pending verifies all immutable pending artifacts and returns descriptors.
 // It never acknowledges or removes an unacknowledged artifact.
@@ -213,7 +216,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)error{
   if old!=d{return ErrConflict}
   b,err:=json.Marshal(settlement{d,r});if err!=nil{return err}
   if len(b)>poolMetaLimit{return ErrReceipt}
-  if err=p.publish(p.path(key,".ack"),b);err!=nil{return err}
+  if err=p.budget.write(p.root,uint64(len(b)),true,func()error{return p.publish(p.path(key,".ack"),b)});err!=nil{return err}
  }
  if err=p.syncDir();err!=nil{return err}
  if old,_,err:=p.readArtifact(key);err==nil{
