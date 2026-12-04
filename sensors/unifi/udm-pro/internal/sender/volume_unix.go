@@ -77,8 +77,9 @@ func(b *VolumeBudget) checkRoot(root string)error{
 func(b *VolumeBudget) free() (uint64,error){
  var st syscall.Statfs_t
  if err:=syscall.Statfs(b.root,&st);err!=nil{return 0,err}
- if st.Bavail<=0||st.Bsize<=0{return 0,nil}
- blocks,size:=uint64(st.Bavail),uint64(st.Bsize)
+ size:=allocationBlockSize(&st)
+ if st.Bavail<=0||size==0{return 0,nil}
+ blocks:=uint64(st.Bavail)
  if blocks>math.MaxUint64/size{return math.MaxUint64,nil}
  return blocks*size,nil
 }
