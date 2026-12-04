@@ -35,9 +35,9 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
                 busy(true)
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
                 if e==nil{
-                    e=readLocalFrozenSegmentWithAdmission(ctx,root,s,stream,func(j localRawBatch)error{
+                    e=readLocalFrozenSegmentOwned(ctx,root,s,stream,func(j localRawBatch)error{
                         version:=map[sensoringest.Stream]string{sensoringest.Observations:"5",sensoringest.Conntrack:"1",sensoringest.Identity:"1",sensoringest.Health:"2"}[stream]
-                        receipt,e:=store.Preserve(sensoringest.Batch{SensorID:r.SensorID,Stream:stream,SchemaVersion:version,BatchID:j.batch.WireID,Payload:j.payload})
+                        receipt,e:=store.PreservePinned(sensoringest.Batch{SensorID:r.SensorID,Stream:stream,SchemaVersion:version,BatchID:j.batch.WireID,Payload:j.payload},j.batch.SHA256,j.batch.Records)
                         if e!=nil{return e}
                         if receipt.SHA256!=j.batch.SHA256||receipt.RecordCount!=j.batch.Records{return errors.New("receiver replay: receipt differs from independent source pin")}
                         mu.Lock()
@@ -45,7 +45,7 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
                         if onReady!=nil{onReady(receipt)}
                         mu.Unlock()
                         return nil
-                    },admission.acquire)
+                    },admission.acquire,false)
                 }
                 busy(false)
                 if e!=nil{fail(fmt.Errorf("receiver replay %s: %w",s.RelativePath,e));return}
