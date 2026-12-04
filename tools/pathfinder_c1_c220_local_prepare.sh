@@ -29,13 +29,28 @@ case "$profile" in
         partial=${PATHFINDER_C1_PRESERVE_AS:-pathfinder_c1_bench8_20261203}
         printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_20261203$' || fail "invalid preservation name"
         ;;
+    full)
+        source=/work/pathfinder/udm-pro-20261203-full/sealed
+        archive=/mnt/udm-pro-20261203-full-sealed
+        partial=${PATHFINDER_C1_PRESERVE_AS:-pathfinder_c1_bench14_20261203}
+        printf '%s\n' "$partial" | grep -Eq '^pathfinder_c1_bench[0-9]+_20261203$' || fail "invalid preservation name"
+        [ -d "$source" ] && [ ! -L "$source" ] || fail "full sealed source missing"
+        [ "${PATHFINDER_C1_SOURCE_MODE:-}" = receiver ] || fail "full archive requires receiver mode"
+        ;;
     *) fail "unsupported test profile";;
 esac
 runtime=/usr/local/libexec/pathfinder-c1-local-"$(printf %.12s "$sha")"
 [ ! -e "$root$runtime" ] && [ ! -L "$root$runtime" ] || fail "runtime exists; reconcile, do not overwrite"
 sh "$stage/tools/pathfinder_c1_verify_stage.sh" "$stage"
 grep -Fx "source_commit=$sha" "$stage/BUILD-INFO" >/dev/null || fail "wrong stage SHA"
-mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+roster_root="$root$archive"
+if [ "$profile" = full ]; then
+    roster_root="$source"
+    # The host reads the sealed inventory only; it is never mounted into SoR.
+    if mount -p | awk -v src="$source" -v root="$root/" '$1==src && index($2,root)==1 {found=1} END{exit !found}'; then fail "full source already mounted in SoR"; fi
+else
+    mount -p | awk -v dst="$root$archive" -v src="$source" '$2==dst && $1==src && $3=="nullfs" && (","$4",") ~ /,ro,/ {n++} END {exit n!=1}' || fail "source mount not exact read-only nullfs"
+fi
 if ps axww -o command | awk '$1 ~ /(^|\/)pathfinder-c1-(ingest|sor|verifier|local)-dev$/ {found=1} END {exit !found}'; then
     fail "native C1 worker still active"
 fi
@@ -73,12 +88,17 @@ if [ "$profile" = 5m ] && [ -n "${PATHFINDER_C1_REUSE_ROSTER_SHA:-}" ]; then
     echo "===== REUSE PINNED 5M SOURCE ROSTER ====="
     cat "$run/development-pin"
     echo "ROSTER_SHA256=$old_sha"
-elif [ "$profile" = 5m ]; then
+elif [ "$profile" = 5m ] || [ "$profile" = full ]; then
+    if [ "$profile" = 5m ]; then
     [ "$(sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;")" = '281|685218' ] || fail "benchmark 8 not complete"
-    echo "===== PIN 5M SEALED DEVELOPMENT ARCHIVE ====="
+    expected_files=8; expected_records=5008675
+    else
+        expected_files=77; expected_records=41651490
+    fi
+    echo "===== PIN $profile SEALED DEVELOPMENT ARCHIVE ====="
     "$stage/bin/pathfinder-c1-frozen-check" -development-roster -roster-workers 8 \
-        -root "$root$archive" -sensor-id Gateway -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
-        -expect-files 8 -expect-records 5008675 > "$run/accepted-roster.json" 2> "$run/roster-progress.log" &
+        -root "$roster_root" -sensor-id Gateway -sensor-uuid 01a20308-5a77-7af7-8d07-79c7b1b34f6b \
+        -expect-files "$expected_files" -expect-records "$expected_records" > "$run/accepted-roster.json" 2> "$run/roster-progress.log" &
     rp=$!
     trap 'kill -TERM "$rp" 2>/dev/null || :; wait "$rp" 2>/dev/null || :' INT HUP TERM
     while kill -0 "$rp" 2>/dev/null; do
@@ -125,7 +145,7 @@ sql postgres "ALTER ROLE \"pf-c1-sor\" IN DATABASE $candidate SET default_transa
 install -d -o root -g wheel -m 0755 "$root$runtime"
 install -o root -g wheel -m 0555 "$stage/bin/pathfinder-c1-local-dev" "$root$runtime/pathfinder-c1-local-dev"
 install -o root -g wheel -m 0444 "$run/accepted-roster.json" "$root$runtime/accepted-roster.json"
-if [ "$profile" = 5m ]; then
+if [ "$profile" = 5m ] || [ "$profile" = full ]; then
     install -o root -g wheel -m 0444 "$run/development-pin" "$root$runtime/development-pin"
 fi
 [ "$(sha256 -q "$root$runtime/pathfinder-c1-local-dev")" = "$(sha256 -q "$stage/bin/pathfinder-c1-local-dev")" ] || fail "installed binary mismatch"
