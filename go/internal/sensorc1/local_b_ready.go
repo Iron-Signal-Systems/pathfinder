@@ -358,6 +358,7 @@ func localReadyCoverageSQL(table string)(string,error){
                 (d.sensor_id=$4::text::uuid AND d.stream=$5 AND d.segment_record_ordinal IS NOT NULL
                     AND d.segment_record_ordinal=e.start+d.record_ordinal-1) IS TRUE AS valid`+extra+`
             FROM pathfinder.`+table+` d JOIN e ON d.batch_id=e.id::uuid
+            WHERE d.batch_id=ANY($1::text[]::uuid[])
         ), parent_counts AS (
             SELECT batch_id,count(*) AS n,count(DISTINCT record_ordinal) AS distinct_n,
                 min(record_ordinal) AS lo,max(record_ordinal) AS hi,min(observed_at) AS first_seen,max(observed_at) AS last_seen,
