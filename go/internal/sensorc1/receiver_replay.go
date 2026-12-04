@@ -40,7 +40,7 @@ func ReplayFrozenToReceiver(parent context.Context,root string,r LocalFrozenRost
                 stream,e:=frozenStream(root,filepath.Join(root,s.RelativePath))
                 if e==nil{
                     e=readLocalFrozenSegmentOwned(ctx,root,s,stream,func(j localRawBatch)error{
-                        version:=map[sensoringest.Stream]string{sensoringest.Observations:"5",sensoringest.Conntrack:"1",sensoringest.Identity:"1",sensoringest.Health:"2"}[stream]
+                        version,e:=localSegmentVersion(stream,s.SchemaVersion);if e!=nil{return e}
                         receipt,e:=store.PreservePinned(sensoringest.Batch{SensorID:r.SensorID,Stream:stream,SchemaVersion:version,BatchID:j.batch.WireID,Payload:j.payload},j.batch.SHA256,j.batch.Records)
                         if e!=nil{return e}
                         if receipt.SHA256!=j.batch.SHA256||receipt.RecordCount!=j.batch.Records{return errors.New("receiver replay: receipt differs from independent source pin")}

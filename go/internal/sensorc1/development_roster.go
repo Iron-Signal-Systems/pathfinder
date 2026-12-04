@@ -9,6 +9,8 @@ import (
     "context"
     "crypto/sha256"
     "encoding/hex"
+    "encoding/json"
+    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
     "errors"
     "fmt"
     "io"
@@ -112,6 +114,12 @@ func pinDevelopmentSegment(ctx context.Context,root,path,sensorUUID string)(Loca
         if e==bufio.ErrBufferFull{continue}
         if e==io.EOF&&len(line)==0{break}
         if e!=nil{return LocalFrozenSegment{},fmt.Errorf("C1 development roster: incomplete or invalid gzip record %s: %w",path,e)}
+        // Pin the declared observation profile at the first source record.
+        // Full record validation and mixed-version rejection remain at admission.
+        if s.Records==0&&stream==sensoringest.Observations{
+            var header struct{SchemaVersion string `json:"schema_version"`}
+            if json.Unmarshal(line,&header)==nil&&header.SchemaVersion=="6"{s.SchemaVersion="6"}
+        }
         if rows>0&&(size+len(line)>FrozenChunkBytes||rows>=FrozenChunkRecords){flush()}
         if len(s.Batches)>=100000{return LocalFrozenSegment{},errors.New("C1 development roster: segment original count limit")}
         batchHash.Write(line);size+=len(line);rows++;s.Records++

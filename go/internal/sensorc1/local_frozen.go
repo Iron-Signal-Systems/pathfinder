@@ -30,6 +30,7 @@ type LocalFrozenBatch struct {
 }
 type LocalFrozenSegment struct {
     RelativePath, SHA256 string
+    SchemaVersion string `json:"SchemaVersion,omitempty"` // absent means historical profile
     StoredBytes, Records int64
     Batches []LocalFrozenBatch // original ordinal order, not SQL worker order
 }
@@ -199,10 +200,7 @@ type localRawBatch struct {
 func prepareLocalRawBatch(r LocalFrozenRoster,j localRawBatch,native bool)(sensorsor.BatchSQL,error){
     var zero sensorsor.BatchSQL
     b,s:=j.batch,j.segment
-    version:=map[sensoringest.Stream]string{
-        sensoringest.Observations:"5",sensoringest.Conntrack:"1",
-        sensoringest.Identity:"1",sensoringest.Health:"2",
-    }[j.stream]
+    version,err:=localSegmentVersion(j.stream,s.SchemaVersion);if err!=nil{return zero,err}
     prepared,err:=prepareWithVerifiedDigest(Input{SensorID:r.SensorID,SensorUUID:r.SensorUUID,Stream:j.stream,
         SchemaVersion:version,WireBatchID:b.WireID,BatchUUID:b.UUID,
         SegmentOrdinalStart:j.ordinal,Payload:j.payload},native,j.verifiedDigest)
@@ -307,6 +305,7 @@ func validateLocalFrozenRoster(ctx context.Context,root string,roster LocalFroze
         if _,exists:=files[rel];exists{return summary,errors.New("C1 local frozen: duplicate segment")}
         stream,err:=frozenStream(root,filepath.Join(root,rel))
         if err!=nil{return summary,err}
+        if _,err=localSegmentVersion(stream,s.SchemaVersion);err!=nil{return summary,err}
         if !strings.HasSuffix(rel,".jsonl.gz") && !strings.HasSuffix(rel,".jsonl.active"){
             return summary,errors.New("C1 local frozen: unsupported source extension")
         }

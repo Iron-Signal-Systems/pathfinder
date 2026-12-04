@@ -38,7 +38,7 @@ func localReadySegments(root string,r LocalFrozenRoster)([]*localReadySegment,er
     for _,s:=range r.Segments{
         path:=filepath.Join(root,s.RelativePath)
         stream,err:=frozenStream(root,path);if err!=nil{return nil,err}
-        version:=map[sensoringest.Stream]string{sensoringest.Observations:"5",sensoringest.Conntrack:"1",sensoringest.Identity:"1",sensoringest.Health:"2"}[stream]
+        version,err:=localSegmentVersion(stream,s.SchemaVersion);if err!=nil{return nil,err}
         if version==""{return nil,errors.New("C1 ready B: unsupported stream")}
         v:=&localReadySegment{LocalFrozenSegment:s,stream:stream,id:sensorsor.ID("frozen-import-segment-v1",r.SensorUUID,string(stream),s.SHA256),path:path,version:version,pending:map[string]localReadyBatch{}}
         ordinal:=int64(1)
