@@ -70,6 +70,9 @@ case "$profile" in
         [ "$batches" -gt 0 ] && [ "$batches" -le 100000 ] || fail "batch count out of range"
         case "$manifest" in ""|*[!0-9a-f]*) fail "invalid manifest";; esac
         [ "${#manifest}" = 64 ] || fail "invalid manifest length"
+        if [ "$profile" = full ]; then
+            [ "$batches $manifest" = "16706 0f7e96e580178056b60dd20ff3788f6b9f2e53ef11894ac6766893ae3a358245" ] || fail "full source pin differs from benchmark 15 inventory"
+        fi
         ;;
     *) fail "unsupported test profile";;
 esac
@@ -198,7 +201,14 @@ if [ "$source_mode" = receiver ]; then
     [ -z "$(ls -A "$ingest_root$archive")" ] || fail "nonempty ingest archive target"
     mount -t nullfs -o ro "$source" "$ingest_root$archive"
     ingest_archive_mounted=1
-    jexec -U "$receiver_user" "$ingest" test -r "$archive" || fail "receiver archive inaccessible"
+    if ! jexec -U "$receiver_user" "$ingest" test -r "$archive" ||
+       ! jexec -U "$receiver_user" "$ingest" test -x "$archive"; then
+        echo "RECEIVER_ARCHIVE_ACCESS_DIAGNOSTIC source=$source mounted=$archive uid=$uid gid=$gid" >&2
+        jexec -U "$receiver_user" "$ingest" id >&2 || :
+        jexec "$ingest" stat -f '%Su:%Sg %Lp %N' /mnt "$archive" >&2 || :
+        stat -f '%Su:%Sg %Lp %N' "$source" >&2 || :
+        fail "receiver archive inaccessible; preserve source permissions, inspect custody access before retry"
+    fi
     if [ "$profile" != full ]; then
         umount "$root$archive"
         sor_archive_removed=1

@@ -66,6 +66,18 @@ sql(){ db=$1; shift; printf '%s\n' "$*" | admin "$db"; }
 for role in pf-c1-sor pf-c1-verifier; do
     jexec -U "$role" "$jail" /usr/bin/id -un | grep -Fx "$role" >/dev/null || fail "unexpected OS identity"
 done
+if [ "$profile" = full ]; then
+    ingest=pathfinder-ingest
+    ingest_root=/fast/jails/roots/pathfinder-ingest
+    [ "$(jls -j "$ingest" path)" = "$ingest_root" ] || fail "unexpected ingest jail root"
+    pgdata=$(sql postgres "SHOW data_directory;")
+    case "$pgdata" in /*) ;; *) fail "invalid PostgreSQL data directory";; esac
+    avail=$(df -Pk "$ingest_root/var/db" | awk 'NR==2{print $4}')
+    pgavail=$(df -Pk "$root$pgdata" | awk 'NR==2{print $4}')
+    # Check before CREATE DATABASE, not only after preparing a clone.
+    echo "FULL_PREPARATION_STORAGE_PREFLIGHT receiver_available_KiB=$avail postgres_available_KiB=$pgavail"
+    [ "$avail" -ge 230686720 ] && [ "$pgavail" -ge 230686720 ] || fail "full run needs conservative 220 GiB free headroom on receiver and PostgreSQL filesystems before preparation"
+fi
 echo "===== EXISTING DATABASES (NO MUTATION YET) ====="
 sql postgres "SELECT datname,datallowconn,pg_size_pretty(pg_database_size(datname)) FROM pg_database WHERE datname IN ('pathfinder','$accepted','$clone') ORDER BY datname;"
 sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;"
@@ -117,6 +129,12 @@ elif [ "$profile" = 5m ] || [ "$profile" = full ]; then
     }' "$run/roster-progress.log" > "$run/development-pin"
     [ "$(wc -l < "$run/development-pin" | tr -d ' ')" = 1 ] || fail "invalid development pin"
     echo "Source-only roster; independent B required, not historical acceptance."
+fi
+# Both newly generated and reused full rosters must match the same
+# independently established inventory. No alternate dataset can silently
+# become the full performance baseline merely by matching record counts.
+if [ "$profile" = full ]; then
+    [ "$(cat "$run/development-pin")" = "16706 0f7e96e580178056b60dd20ff3788f6b9f2e53ef11894ac6766893ae3a358245" ] || fail "full source pin differs from benchmark 15 inventory"
 fi
 echo "Create isolated copy of $accepted; empty ONLY that copy; preserve and lock $clone as $partial (profile=$profile)."
 printf 'Type PREPARE_LOCAL_C1 to approve: '
