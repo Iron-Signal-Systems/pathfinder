@@ -183,14 +183,44 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
     raw,e:=io.ReadAll(io.LimitReader(resp.Body,maxReceiptBytes+1))
     if e!=nil{return zero,e}
     if len(raw)>maxReceiptBytes{return zero,ErrReceipt}
-    dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
-    var r response
-    if e=dec.Decode(&r);e!=nil{return zero,ErrReceipt}
-    var extra any
-    if e=dec.Decode(&extra);e!=io.EOF{return zero,ErrReceipt}
+    r,e:=decodeReceipt(raw)
+    if e!=nil{return zero,ErrReceipt}
     expected:=Receipt{SensorID:d.SensorID,Stream:d.Stream,BatchID:d.BatchID,
         SHA256:d.PayloadSHA256,RecordCount:d.RecordCount,AlreadyPreserved:resp.StatusCode==http.StatusOK}
     status:="preserved";if expected.AlreadyPreserved{status="already_preserved"}
     if r.Indexed||r.Status!=status||r.Receipt!=expected{return zero,ErrReceipt}
     return r.Receipt,nil
+}
+
+// exactObject rejects unknown, missing, duplicated and null members.
+// JSON's ordinary struct decoder accepts duplicate keys and zero-valued
+// missing booleans; neither is acceptable at a custody release boundary.
+func exactObject(raw []byte,names ...string)(map[string]json.RawMessage,error){
+    allowed:=make(map[string]bool,len(names))
+    for _,name:=range names{allowed[name]=true}
+    dec:=json.NewDecoder(bytes.NewReader(raw))
+    tok,err:=dec.Token()
+    if err!=nil||tok!=json.Delim('{'){return nil,ErrReceipt}
+    fields:=make(map[string]json.RawMessage,len(names))
+    for dec.More(){
+        tok,err=dec.Token();if err!=nil{return nil,ErrReceipt}
+        key,ok:=tok.(string)
+        if !ok||!allowed[key]||fields[key]!=nil{return nil,ErrReceipt}
+        var value json.RawMessage
+        if err=dec.Decode(&value);err!=nil||bytes.Equal(bytes.TrimSpace(value),[]byte("null")){return nil,ErrReceipt}
+        fields[key]=value
+    }
+    tok,err=dec.Token()
+    if err!=nil||tok!=json.Delim('}')||len(fields)!=len(names){return nil,ErrReceipt}
+    var extra any
+    if err=dec.Decode(&extra);err!=io.EOF{return nil,ErrReceipt}
+    return fields,nil
+}
+func decodeReceipt(raw []byte)(response,error){
+    var r response
+    fields,err:=exactObject(raw,"status","receipt","indexed")
+    if err!=nil{return r,err}
+    if _,err=exactObject(fields["receipt"],"sensor_id","stream","batch_id","sha256","record_count","already_preserved");err!=nil{return r,err}
+    if err=json.Unmarshal(raw,&r);err!=nil{return response{},ErrReceipt}
+    return r,nil
 }
