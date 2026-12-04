@@ -46,6 +46,7 @@ type localBulkDispatcher struct{
     cancel context.CancelFunc
     factory localBulkFactory
     limits localBulkLimits
+    sourceCredits *localSourceCredits
     input chan localBulkMeasured
     ready chan *localBulkGroup
     completed chan *localBulkGroup
@@ -261,6 +262,7 @@ func(p *localBulkDispatcher)dispatch()error{
                 targetRecords[familyIndex]=max(min(FrozenChunkRecords,p.limits.Records),min(p.limits.Records,next))
             }
             budget.release(done)
+            if p.sourceCredits!=nil{if err:=p.sourceCredits.release(done.records,done.sourceBytes);err!=nil{return err}}
             if budget.records<0||budget.source<0||budget.projected<0{return errors.New("C1 bulk: negative credit ledger")}
         }
     }
@@ -311,12 +313,17 @@ func(p *localBulkDispatcher)worker(retire <-chan struct{},busy func(bool)){
 
 func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulkLimits,factory localBulkFactory,
     source func(context.Context,func(sensorsor.BatchSQL)error,func()int)error)(LocalPoolMetrics,error){
+    return runLocalBulkPoolWithCredits(parent,o,limits,factory,source,nil)
+}
+
+func runLocalBulkPoolWithCredits(parent context.Context,o LocalPoolOptions,limits localBulkLimits,factory localBulkFactory,
+    source func(context.Context,func(sensorsor.BatchSQL)error,func()int)error,credits *localSourceCredits)(LocalPoolMetrics,error){
     if parent==nil||factory==nil||source==nil{return LocalPoolMetrics{},errors.New("C1 bulk: incomplete configuration")}
     if err:=o.validate();err!=nil{return LocalPoolMetrics{},err}
     if err:=limits.validate();err!=nil{return LocalPoolMetrics{},err}
     ctx,cancel:=context.WithCancel(parent);defer cancel()
     start:=time.Now()
-    p:=&localBulkDispatcher{ctx:ctx,cancel:cancel,factory:factory,limits:limits,
+    p:=&localBulkDispatcher{ctx:ctx,cancel:cancel,factory:factory,limits:limits,sourceCredits:credits,
         input:make(chan localBulkMeasured),ready:make(chan *localBulkGroup),completed:make(chan *localBulkGroup,o.MaxWorkers),
         metrics:LocalPoolMetrics{Families:map[string]LocalFamilyMetrics{}}}
     for _,name:=range localFamilyNames{p.metrics.Families[name]=LocalFamilyMetrics{}}
@@ -334,6 +341,11 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
     p.metrics.Elapsed=time.Since(start)
     if p.failure!=nil{return p.metrics,p.failure}
     if err:=parent.Err();err!=nil{return p.metrics,err}
+    if credits!=nil{
+        records,bytes,peakRecords,peakBytes:=credits.snapshot()
+        if records!=0||bytes!=0{return p.metrics,errors.New("C1 bulk: undrained preparation-to-commit credits")}
+        p.metrics.BulkPeakRecords=int64(peakRecords);p.metrics.BulkPeakSourceBytes=int64(peakBytes)
+    }
     for name,f:=range p.metrics.Families{
         if f.AdmittedBatches!=f.CommittedBatches+f.ReplayedBatches||f.AdmittedRecords!=f.CommittedRecords+f.ReplayedRecords{
             return p.metrics,fmt.Errorf("C1 bulk: undrained family %s",name)
