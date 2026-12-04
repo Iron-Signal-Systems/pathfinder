@@ -171,11 +171,10 @@ func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.C
         leaf,e:=x509.ParseCertificate(certificate.Certificate[0]);if e!=nil{return nil,e}
         expires=policy.ExpiresAt();if leaf.NotAfter.Before(expires){expires=leaf.NotAfter}
         if !time.Now().Before(expires){return nil,ErrRevocation}
-        tr.TLSClientConfig.VerifyConnection=func(state tls.ConnectionState)error{return policy.VerifyConnection(state,time.Now())}
-        // Fresh verification before every request in strict mode. Until a
-        // verified connection lifetime cache exists, do not reuse a TLS
-        // channel across certificate or revocation validity boundaries.
-        tr.DisableKeepAlives=true
+        tr.DialTLSContext=verifiedTLSDial(tr.TLSClientConfig,policy,expires,timeout)
+        // The custom dialer negotiates HTTP/1.1 only. Reuse remains within
+        // the lifetime of a verified certificate/CRL generation.
+        tr.MaxIdleConns=16;tr.MaxIdleConnsPerHost=16
     }
     return &Client{endpoint:u.String(),expires:expires,http:&http.Client{Transport:tr,Timeout:timeout,
         CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}},nil
