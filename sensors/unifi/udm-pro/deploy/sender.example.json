@@ -1,0 +1,33 @@
+{
+  "sensor_id": "Gateway",
+  "root": "/data/pathfinder-managed/custody",
+  "min_free_bytes": 1073741824,
+  "settlement_reserve_bytes": 16777216,
+  "release_bytes": {
+    "observations": 1610612736,
+    "conntrack": 67108864,
+    "identity": 33554432,
+    "health": 33554432
+  },
+  "pool_bytes": 8589934592,
+  "workers": 4,
+  "rollover_seconds": 300,
+  "poll_seconds": 1,
+  "retry_seconds": 5,
+  "timeout_seconds": 60,
+  "health_seconds": 60,
+  "max_releases_per_iteration": 512,
+  "max_receipts_per_iteration": 1024,
+  "endpoint": "https://receiver.example.invalid:8443/v1/sensor/batches",
+  "server_name": "receiver.example.invalid",
+  "client_uri": "spiffe://example.invalid/sensors/Gateway",
+  "certificate": "/data/pathfinder-managed/pki/client.pem",
+  "private_key": "/data/pathfinder-managed/pki/client.key",
+  "trust_ca": "/data/pathfinder-managed/pki/receiver-ca.pem",
+  "receiver_crl": "/data/pathfinder-managed/pki/receiver-crl.pem",
+  "crl_checkpoint": "/data/pathfinder-managed/pki-state/receiver-crl.checkpoint.pem",
+  "receiver_intermediates": "",
+  "crl_source_url": "",
+  "crl_source_ca": "",
+  "crl_refresh_seconds": 0
+}

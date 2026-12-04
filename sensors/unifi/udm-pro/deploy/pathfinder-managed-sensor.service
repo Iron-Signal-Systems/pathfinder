@@ -1,0 +1,24 @@
+[Unit]
+Description=Pathfinder managed sensor producers
+After=local-fs.target
+RequiresMountsFor=/data/pathfinder-managed
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStartPre=/data/pathfinder-managed/bin/pathfinder-sensor observe-managed --config /data/pathfinder-managed/config/producer.json --check-config
+ExecStart=/data/pathfinder-managed/bin/pathfinder-sensor observe-managed --config /data/pathfinder-managed/config/producer.json
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN CAP_DAC_READ_SEARCH
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

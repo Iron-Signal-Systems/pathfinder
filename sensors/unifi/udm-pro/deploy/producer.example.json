@@ -1,0 +1,47 @@
+{
+  "sensor_id": "Gateway",
+  "root": "/data/pathfinder-managed/custody",
+  "min_free_bytes": 1073741824,
+  "settlement_reserve_bytes": 16777216,
+  "interfaces": [
+    "br0",
+    "eth8"
+  ],
+  "observation_queue": 8192,
+  "packet_socket_bytes": 8388608,
+  "conntrack_socket_bytes": 8388608,
+  "identity_interval_seconds": 60,
+  "health_interval_seconds": 60,
+  "lease_path": "/REPLACE/WITH/VERIFIED/DHCP/LEASE/PATH",
+  "hosts_path": "",
+  "lanes": {
+    "observations": {
+      "batch_bytes": 4194304,
+      "batch_records": 2500,
+      "release_bytes": 1610612736,
+      "rollover_seconds": 300,
+      "sync_seconds": 1
+    },
+    "conntrack": {
+      "batch_bytes": 4194304,
+      "batch_records": 2500,
+      "release_bytes": 67108864,
+      "rollover_seconds": 300,
+      "sync_seconds": 1
+    },
+    "identity": {
+      "batch_bytes": 4194304,
+      "batch_records": 2500,
+      "release_bytes": 33554432,
+      "rollover_seconds": 300,
+      "sync_seconds": 1
+    },
+    "health": {
+      "batch_bytes": 4194304,
+      "batch_records": 2500,
+      "release_bytes": 33554432,
+      "rollover_seconds": 300,
+      "sync_seconds": 1
+    }
+  }
+}
