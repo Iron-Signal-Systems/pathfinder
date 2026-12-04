@@ -68,6 +68,7 @@ jobs:
           stage="$(mktemp -d)"
           sh -n deploy/build-package.sh
           sh -n deploy/install-services.sh
+          sh -n deploy/discover-target.sh
           git worktree add --detach "$stage/source" "$GITHUB_SHA"
           cd "$stage/source/sensors/unifi/udm-pro"
           sh deploy/build-package.sh "$stage/package"

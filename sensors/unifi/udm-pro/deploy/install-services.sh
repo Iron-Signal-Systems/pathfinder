@@ -37,10 +37,10 @@ regular "$package/SHA256SUMS"
 actual=$(sha256sum "$package/SHA256SUMS")
 [ "${actual%% *}" = "$expected" ] || fail "manifest digest mismatch"
 # Exact manifest membership; never interpret arbitrary paths from manifest.
-members='BUILD-INFO INSTALL.md install-services.sh bin/pathfinder-sensor bin/pathfinder-sender config/producer.example.json config/sender.example.json units/pathfinder-managed-sensor.service units/pathfinder-managed-sender.service'
+members='BUILD-INFO INSTALL.md install-services.sh discover-target.sh bin/pathfinder-sensor bin/pathfinder-sender config/producer.example.json config/sender.example.json units/pathfinder-managed-sensor.service units/pathfinder-managed-sender.service'
 for member in $members; do regular "$package/$member"; done
 count=$(wc -l < "$package/SHA256SUMS" | tr -d ' ')
-[ "$count" = 9 ] || fail "unexpected manifest membership"
+[ "$count" = 10 ] || fail "unexpected manifest membership"
 for member in $members; do
  [ "$(awk -v p="$member" '$2==p && length($1)==64 && $1 !~ /[^0-9a-f]/ {n++} END{print n+0}' "$package/SHA256SUMS")" = 1 ] || fail "manifest member mismatch: $member"
 done

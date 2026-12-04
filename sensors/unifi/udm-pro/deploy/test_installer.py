@@ -57,6 +57,7 @@ class InstallerTest(unittest.TestCase):
         (self.package / "BUILD-INFO").write_text("TARGET=linux/arm64\n")
         (self.package / "INSTALL.md").write_text("fixture")
         (self.package / "install-services.sh").write_bytes((HERE/"install-services.sh").read_bytes())
+        (self.package / "discover-target.sh").write_bytes((HERE/"discover-target.sh").read_bytes())
         for name in (SENSOR,SENDER):
             (self.package / "units" / name).write_bytes((HERE/name).read_bytes())
         self.reseal()
