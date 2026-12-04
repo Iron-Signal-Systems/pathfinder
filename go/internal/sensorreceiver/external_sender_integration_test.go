@@ -91,7 +91,7 @@ func TestExternalSenderIntegration(t *testing.T){
  t.Log("EXTERNAL_SENDER_READY_PASS records=100 ready_batches=1 SQL_writes=0")
  // Separate subprocesses ensure independent writer/custody state and
  // comparable process CPU measurements. Same receiver and wire schema.
- for _,mode:=range []string{"serial","pipeline"}{
+ for _,mode:=range []string{"serial","linked","pipeline"}{
   runCtx,stop:=context.WithTimeout(context.Background(),60*time.Second)
   started:=time.Now()
   run:=exec.CommandContext(runCtx,binary,"-test.run=^TestActualReceiverFourLanes$","-test.v","-test.count=1")
@@ -101,12 +101,12 @@ func TestExternalSenderIntegration(t *testing.T){
   t.Log(string(out))
   t.Logf("FOUR_LANE_PROCESS mode=%s wall_seconds=%.6f user_cpu_seconds=%.6f system_cpu_seconds=%.6f",mode,time.Since(started).Seconds(),run.ProcessState.UserTime().Seconds(),run.ProcessState.SystemTime().Seconds())
  }
- // Independently prove every unique numbered source record across both
+ // Independently prove every unique numbered source record across all three
  // modes from actual receiver custody, including exact raw bytes. Do not
  // trust the sender's own counters or record hashes as the only proof.
  expected:=map[string]int{"observations":8192,"conntrack":2048,"identity":128,"health":128}
  seen:=map[string]map[string]map[int]bool{}
- for _,mode:=range []string{"serial","pipeline"}{seen[mode]=map[string]map[int]bool{};for stream:=range expected{seen[mode][stream]=map[int]bool{}}}
+ for _,mode:=range []string{"serial","linked","pipeline"}{seen[mode]=map[string]map[int]bool{};for stream:=range expected{seen[mode][stream]=map[int]bool{}}}
  entries,err=os.ReadDir(ready);if err!=nil{t.Fatal(err)}
  batches:=0
  for _,entry:=range entries{
@@ -130,7 +130,7 @@ func TestExternalSenderIntegration(t *testing.T){
   batches++
  }
  for mode,streams:=range seen{for stream,ids:=range streams{if len(ids)!=expected[stream]{t.Fatal("missing records",mode,stream,len(ids),expected[stream])}}}
- t.Logf("FOUR_LANE_EXACT_READY_PASS records=20992 ready_batches=%d duplicates=0 missing=0 changed=0 SQL_writes=0",batches)
+ t.Logf("FOUR_LANE_EXACT_READY_PASS records=31488 ready_batches=%d duplicates=0 missing=0 changed=0 SQL_writes=0",batches)
 }
 func expectedIntegrationRow(mode,stream string,i int)[]byte{
  var fields string

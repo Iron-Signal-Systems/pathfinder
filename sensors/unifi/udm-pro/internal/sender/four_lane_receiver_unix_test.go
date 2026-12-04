@@ -38,7 +38,7 @@ func integrationRow(mode,stream string,i int)[]byte{
 func TestActualReceiverFourLanes(t *testing.T){
  endpoint,mode:=os.Getenv("PATHFINDER_TEST_RECEIVER"),os.Getenv("PATHFINDER_TEST_WRITER_MODE")
  if endpoint==""||mode==""{t.Skip("isolated backend harness only")}
- if mode!="serial"&&mode!="pipeline"{t.Fatal("unknown mode")}
+ if mode!="serial"&&mode!="linked"&&mode!="pipeline"{t.Fatal("unknown mode")}
  pair,err:=tls.LoadX509KeyPair(os.Getenv("PATHFINDER_TEST_CERT"),os.Getenv("PATHFINDER_TEST_KEY"));if err!=nil{t.Fatal(err)}
  ca,err:=os.ReadFile(os.Getenv("PATHFINDER_TEST_CA"));if err!=nil{t.Fatal(err)}
  roots:=x509.NewCertPool();if !roots.AppendCertsFromPEM(ca){t.Fatal("test CA")}
@@ -56,7 +56,7 @@ func TestActualReceiverFourLanes(t *testing.T){
  for i:=range specs{
   l:=&specs[i]
   l.spool,err=OpenReleaseSpoolWithBudget(filepath.Join(root,"release",l.stream),"sensor-a",l.stream,l.version,4<<20,budget);if err!=nil{t.Fatal(err)}
-  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:1<<20,MaxRecords:256,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode=="pipeline",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
+  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:1<<20,MaxRecords:256,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode!="serial",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
   defer l.writer.Close()
   l.store,err=NewRetryingProducerStore(l.writer,collect,10*time.Second,5*time.Millisecond);if err!=nil{t.Fatal(err)}
   spools=append(spools,l.spool);want[l.stream]=uint64(l.count)
