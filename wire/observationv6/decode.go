@@ -15,14 +15,20 @@ import(
 // is an equivalence oracle, not a native backend projection fast path.
 // No transport identity authentication is performed here.
 func DecodeCanonical(raw []byte,expectedSensorID string)(Record,v5.Observation,error){
- var r Record
- if len(raw)==0||len(raw)>MaxArchiveRecordBytes{return r,v5.Observation{},errors.New("v6 invalid wire record size")}
- if err:=json.Unmarshal(raw,&r);err!=nil{return Record{},v5.Observation{},fmt.Errorf("v6 wire decode: %w",err)}
- if r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord{return Record{},v5.Observation{},errors.New("v6 invalid sensor identity")}
- if expectedSensorID!=""&&r.SensorID!=expectedSensorID{return Record{},v5.Observation{},errors.New("v6 sensor identity mismatch")}
- canonical,err:=json.Marshal(r);if err!=nil{return Record{},v5.Observation{},err}
- var compact bytes.Buffer
- if err=json.Compact(&compact,raw);err!=nil||!bytes.Equal(compact.Bytes(),canonical){return Record{},v5.Observation{},errors.New("v6 noncanonical complete wire record")}
+ r,err:=decodeWire(raw,expectedSensorID)
+ if err!=nil{return Record{},v5.Observation{},err}
  restored,err:=ToV5(r);if err!=nil{return Record{},v5.Observation{},err}
  return r,restored,nil
+}
+func decodeWire(raw []byte,expectedSensorID string)(Record,error){
+ var r Record
+ if len(raw)==0||len(raw)>MaxArchiveRecordBytes{return r,errors.New("v6 invalid wire record size")}
+ if err:=json.Unmarshal(raw,&r);err!=nil{return Record{},fmt.Errorf("v6 wire decode: %w",err)}
+ if r.SchemaVersion!=Version{return Record{},errors.New("v6 unsupported schema")}
+ if r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord{return Record{},errors.New("v6 invalid sensor identity")}
+ if expectedSensorID!=""&&r.SensorID!=expectedSensorID{return Record{},errors.New("v6 sensor identity mismatch")}
+ canonical,err:=json.Marshal(r);if err!=nil{return Record{},err}
+ var compact bytes.Buffer
+ if err=json.Compact(&compact,raw);err!=nil||!bytes.Equal(compact.Bytes(),canonical){return Record{},errors.New("v6 noncanonical complete wire record")}
+ return r,nil
 }
