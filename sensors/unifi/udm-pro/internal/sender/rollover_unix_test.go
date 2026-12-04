@@ -36,7 +36,7 @@ func TestReducedSpoolLimitStillAllowsDrain(t *testing.T){
  root:=t.TempDir()
  s,err:=OpenReleaseSpool(filepath.Join(root,"spool"),"Gateway","health","2",1<<20);if err!=nil{t.Fatal(err)}
  raw:=append([]byte("{\"x\":\""),make([]byte,20000)...)
- for i:=8;i<len(raw);i++{raw[i]='a'}
+ for i:=len("{\"x\":\"");i<len(raw);i++{raw[i]='a'}
  raw=append(raw,[]byte("\"}\n")...)
  if _,err=s.Publish("old",raw);err!=nil{t.Fatal(err)}
  s,err=OpenReleaseSpool(s.root,s.sensor,s.stream,s.version,poolMetaLimit+1);if err!=nil{t.Fatal(err)}
