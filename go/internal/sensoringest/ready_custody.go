@@ -13,6 +13,7 @@ import (
     "io"
     "os"
     "path/filepath"
+    "sync"
     "time"
 )
 
@@ -26,7 +27,16 @@ type ReadyReceipt struct {
     PreservedAt time.Time `json:"preserved_at"`
 }
 
-type ReadyCustody struct { directory string }
+// ReadyHintFilename is an advisory append-only publication index. It is
+// never a custody record or acceptance proof; readers reconcile READY
+// objects even if this file is absent, incomplete, or unavailable.
+const ReadyHintFilename = "ready-hints.log"
+
+type ReadyCustody struct {
+    directory string
+    hintMu sync.Mutex
+    hintFailed bool
+}
 
 // Provision the directory with receiver ownership and a dedicated reader
 // group. Do not create or change permissions on an existing trust root.
@@ -124,7 +134,8 @@ func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int
         if !bytes.Equal(prior,previous){return zero,ErrCustodyCorrupt}
     }
     if err=syncDirectory(s.directory);err!=nil{return zero,err}
-    p.AlreadyPreserved=!created
+    if !created{p.AlreadyPreserved=true}
+    s.publishHint(key)
     return p.CustodyReceipt,nil
 }
 
@@ -152,4 +163,31 @@ func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
     h:=sha256.Sum256(body)
     if len(body)!=r.PayloadBytes||hex.EncodeToString(h[:])!=r.SHA256||body[len(body)-1]!='\n'{return r,nil,fmt.Errorf("%w: READY payload mismatch",ErrCustodyCorrupt)}
     return r,body,nil
+}
+
+
+// Hints occur AFTER both durability barriers. No additional fsync is
+// necessary: loss of a hint cannot lose evidence or authorize a commit.
+// Serialize only the tiny append, never payload validation or custody I/O.
+func(s *ReadyCustody)publishHint(key string){
+    s.hintMu.Lock();defer s.hintMu.Unlock()
+    if s.hintFailed{return}
+    path:=filepath.Join(s.directory,ReadyHintFilename)
+    f,err:=os.OpenFile(path,os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL,0640)
+    if err==nil{
+        err=f.Chmod(0640)
+    }else if errors.Is(err,os.ErrExist){
+        info,e:=os.Lstat(path)
+        if e!=nil||!info.Mode().IsRegular()||info.Mode().Perm()!=0640{err=ErrCustodyCorrupt}else{
+            f,err=os.OpenFile(path,os.O_WRONLY|os.O_APPEND,0)
+            if err==nil{opened,e:=f.Stat();if e!=nil||!os.SameFile(info,opened){err=ErrCustodyCorrupt}}
+        }
+    }
+    if err==nil{var n int;n,err=io.WriteString(f,key+"\n");if err==nil&&n!=65{err=io.ErrShortWrite}}
+    if f!=nil{if e:=f.Close();err==nil{err=e}}
+    if err!=nil{
+        s.hintFailed=true
+        // Custody remains successful; A falls back to durable discovery.
+        fmt.Fprintf(os.Stderr,"PATHFINDER_RECEIVER_HINT_UNAVAILABLE err=%v\n",err)
+    }
 }
