@@ -47,7 +47,7 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  srv:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){requests.Add(1);w.WriteHeader(503)}))
  srv.TLS=&tls.Config{MinVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{pair}}
  srv.StartTLS();defer srv.Close()
- c:=Config{Endpoint:srv.URL+sender.BatchPath,ServerName:"127.0.0.1",ClientURI:"spiffe://test/sensor/Gateway",TimeoutSeconds:3,Certificate:filepath.Join(root,"client.pem"),PrivateKey:filepath.Join(root,"client.key"),TrustCA:filepath.Join(root,"ca.pem"),ReceiverCRL:filepath.Join(root,"crl.pem")}
+ c:=Config{Endpoint:srv.URL+sender.BatchPath,ServerName:"127.0.0.1",ClientURI:"spiffe://test/sensor/Gateway",TimeoutSeconds:3,Certificate:filepath.Join(root,"client.pem"),PrivateKey:filepath.Join(root,"client.key"),TrustCA:filepath.Join(root,"ca.pem"),ReceiverCRL:filepath.Join(root,"crl.pem"),CRLCheckpoint:filepath.Join(root,"checkpoint.pem")}
  uri,_:=url.Parse(c.ClientURI)
  clientTemplate:=func(n int64)*x509.Certificate{return &x509.Certificate{SerialNumber:big.NewInt(n),NotBefore:now.Add(-time.Minute),NotAfter:now.Add(time.Hour),URIs:[]*url.URL{uri},ExtKeyUsage:[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},KeyUsage:x509.KeyUsageDigitalSignature}}
  cert1,key1:=issue(clientTemplate(10));cert2,key2:=issue(clientTemplate(11))
@@ -78,4 +78,8 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  write(c.ReceiverCRL,clean)
  if err=m.refresh();err==nil||m.status().State!="delivery_suspended"{t.Fatal("CRL rollback accepted",err)}
  send();if requests.Load()!=2{t.Fatal("rollback permitted transmission")}
+ m.Close()
+ restarted:=&credentialManager{config:c};defer restarted.Close()
+ if err=restarted.refresh();err==nil{t.Fatal("restart accepted rolled-back CRL")}
+ if restarted.status().State!="delivery_suspended"{t.Fatal(restarted.status())}
 }

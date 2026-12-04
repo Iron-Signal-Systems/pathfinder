@@ -55,7 +55,7 @@ func run(args []string)error{
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
- client:=&credentialManager{config:c}
+ client:=&credentialManager{config:c,checkOnly:*check}
  if err=client.refresh();err!=nil{return err};defer client.Close()
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_CONFIG_PASS network=false custody=false");return nil}
  // Existing managed producer directories must be initialized first. No

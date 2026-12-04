@@ -19,7 +19,11 @@ type RevocationPolicy struct{
  lists []*x509.RevocationList
  expires time.Time
 }
-func ParseRevocationPolicy(raw []byte,now time.Time)(*RevocationPolicy,error){
+func ParseRevocationPolicy(raw []byte,now time.Time)(*RevocationPolicy,error){return parseRevocationPolicy(raw,now,false)}
+// ParseHistoricalRevocationPolicy is for rollback comparisons only. An
+// expired signed checkpoint must never be used to authenticate delivery.
+func ParseHistoricalRevocationPolicy(raw []byte)(*RevocationPolicy,error){return parseRevocationPolicy(raw,time.Time{},true)}
+func parseRevocationPolicy(raw []byte,now time.Time,historical bool)(*RevocationPolicy,error){
  p:=&RevocationPolicy{}
  for len(bytes.TrimSpace(raw))>0{
   raw=bytes.TrimSpace(raw)
@@ -28,7 +32,7 @@ func ParseRevocationPolicy(raw []byte,now time.Time)(*RevocationPolicy,error){
   if block==nil||block.Type!="X509 CRL"||len(block.Headers)!=0{return nil,ErrRevocation}
   list,err:=x509.ParseRevocationList(block.Bytes);if err!=nil{return nil,ErrRevocation}
   if list.Number==nil||list.Number.Sign()<0||len(list.AuthorityKeyId)==0||
-   list.ThisUpdate.IsZero()||list.ThisUpdate.After(now)||!list.NextUpdate.After(now)||!list.NextUpdate.After(list.ThisUpdate){
+   list.ThisUpdate.IsZero()||!list.NextUpdate.After(list.ThisUpdate)||!historical&&(list.ThisUpdate.After(now)||!list.NextUpdate.After(now)){
    return nil,ErrRevocation
   }
   for _,ext:=range list.Extensions{
@@ -96,4 +100,30 @@ func(p *RevocationPolicy) VerifyConnection(state tls.ConnectionState,now time.Ti
   if valid{return nil}
  }
  return ErrRevocation
+}
+
+// VerifyIssuerSignatures authenticates checkpoint material independently
+// of a live server connection. Only explicit trusted direct CA issuers
+// are accepted in this initial persisted checkpoint contract.
+func(p *RevocationPolicy) VerifyIssuerSignatures(caPEM []byte)error{
+ var issuers []*x509.Certificate
+ for len(bytes.TrimSpace(caPEM))>0{
+  caPEM=bytes.TrimSpace(caPEM)
+  if !bytes.HasPrefix(caPEM,[]byte("-----BEGIN CERTIFICATE-----")){return ErrRevocation}
+  block,rest:=pem.Decode(caPEM)
+  if block==nil||block.Type!="CERTIFICATE"||len(block.Headers)!=0{return ErrRevocation}
+  cert,err:=x509.ParseCertificate(block.Bytes)
+  if err!=nil||!cert.IsCA{return ErrRevocation}
+  issuers=append(issuers,cert);caPEM=rest
+ }
+ if len(issuers)==0{return ErrRevocation}
+ for _,list:=range p.lists{
+  valid:=false
+  for _,issuer:=range issuers{
+   if bytes.Equal(list.RawIssuer,issuer.RawSubject)&&bytes.Equal(list.AuthorityKeyId,issuer.SubjectKeyId)&&
+    issuer.KeyUsage&x509.KeyUsageCRLSign!=0&&list.CheckSignatureFrom(issuer)==nil{valid=true;break}
+  }
+  if !valid{return ErrRevocation}
+ }
+ return nil
 }

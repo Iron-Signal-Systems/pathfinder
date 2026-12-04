@@ -37,6 +37,7 @@ type Config struct{
  PrivateKey string `json:"private_key"`
  TrustCA string `json:"trust_ca"`
  ReceiverCRL string `json:"receiver_crl"`
+ CRLCheckpoint string `json:"crl_checkpoint"`
 }
 var streams=[]string{"observations","conntrack","identity","health"}
 var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -49,7 +50,7 @@ func(c Config) validate()error{
  c.PoolBytes<=16<<10||c.Workers<1||c.Workers>16||
  !validInterval(c.RolloverSeconds)||!validInterval(c.PollSeconds)||!validInterval(c.RetrySeconds)||!validInterval(c.TimeoutSeconds)||!validInterval(c.HealthSeconds)||
  c.MaxReleases<1||c.MaxReleases>65536||c.MaxReceipts<1||c.MaxReceipts>65536||len(c.ReleaseBytes)!=4||
- !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
+ !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||!validPath(c.CRLCheckpoint)||c.CRLCheckpoint==c.ReceiverCRL||c.CRLCheckpoint==c.Certificate||c.CRLCheckpoint==c.PrivateKey||c.CRLCheckpoint==c.TrustCA||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
   return errors.New("invalid sender configuration")
  }
  for _,s:=range streams{if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}

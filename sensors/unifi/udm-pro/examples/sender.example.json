@@ -24,5 +24,6 @@
   "certificate": "/etc/pathfinder/client.pem",
   "private_key": "/etc/pathfinder/client.key",
   "trust_ca": "/etc/pathfinder/receiver-ca.pem",
-  "receiver_crl": "/etc/pathfinder/receiver-crl.pem"
+  "receiver_crl": "/etc/pathfinder/receiver-crl.pem",
+  "crl_checkpoint": "/var/lib/pathfinder-pki/receiver-crl.checkpoint.pem"
 }
