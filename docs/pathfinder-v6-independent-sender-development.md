@@ -27,3 +27,11 @@ The sender is a separate process per physical sensor, independent of all four pr
 5. Isolated sensor resource and coverage tests; measure live demand, CPU, drops, bytes per record, compressed staging, end-to-end capacity and outage recovery before operational deployment.
 
 The first sender package provides bounded encoding, staged artifact proof and exact receipt matching on the existing authenticated endpoint. It is not a running sender, scheduler, durable queue, retention change, certificate installer or deployment. No V5/V6 capture or backend schema behavior changes in this slice.
+
+## Sensor branch implementation status (2026-12-04)
+
+Development branch: dev/sensor-v6-sender-20261204; RP1 exact backend remains pinned to 566e3cc7ac2b47ad580c895111bd45915e5fc337. No new backend source or schema changes in this branch.
+
+- observationv6 prototype: independent protocol blocks (TCP, UDP, ICMP, ARP, other IP/L2) with additive DNS/TLS evidence, nanosecond timestamps, absent default blocks, empty text with fixed reversible sentinel masks, residual transport facts for atypical observations. Typed V5 round-trip oracle; no live activation. Existing DNS derived fields, protocol names, nested DNS/name strings and per-record identity intentionally retained for now. Benchmark representative TCP fixture 1514 -> 738 bytes uncompressed; this is not an archive or CPU measurement. Reflection and V5 intermediate allocations are prototype-only, not the target hot path.
+- sender Pool prototype: private exclusive process lock, bounded staged encoded artifacts, exact descriptor/digest checks, fsync before publication, no-overwrite identity, persistent ACK before unlink, restart reconciliation and receipt retention. Logical byte accounting reserves ACK space per pending batch. This is not yet a physical disk-free-space limit, producer ownership handoff, scheduler or deployable daemon. Receipt compaction, capacity/watermark policy, config and retention interlock remain mandatory. No producer data is deleted by this package.
+- CI: existing interface-discovery tests require native Linux VLAN read permissions. Run those tests under sudo in the isolated runner; do not suppress discovery errors or alter live runtime permissions. Other packages run unprivileged.

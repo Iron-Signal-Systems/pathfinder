@@ -22,7 +22,17 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - run: go test -v ./internal/observationv6
-      - run: go test ./...
-      - run: go test -race ./...
+      - name: Unprivileged unit and race tests
+        run: |
+          set -euo pipefail
+          packages="$(go list ./... | grep -v '/internal/interfaces      - run: go vet ./...
+      - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/pathfinder-sensor
+)"
+          go test $packages
+          go test -race $packages
+      - name: Interface discovery and VLAN tests with native read permissions
+        run: |
+          sudo -n "$(command -v go)" test ./internal/interfaces
+          sudo -n "$(command -v go)" test -race ./internal/interfaces
       - run: go vet ./...
       - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/pathfinder-sensor
