@@ -13,7 +13,7 @@ case "$expected" in *[!0-9a-f]*) fail "invalid digest";; esac
 [ "${#expected}" -eq 64 ] || fail "invalid digest length"
 [ "$(id -u)" -eq 0 ] || fail "root required"
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] || fail "Linux ARM64 target required"
-for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt; do
+for cmd in systemctl systemd-analyze sha256sum flock stat readlink cmp install mktemp findmnt ln awk wc tr grep; do
  command -v "$cmd" >/dev/null || fail "missing $cmd"
 done
 [ "$(cat /proc/1/comm)" = systemd ] || fail "systemd is not PID 1"
@@ -77,9 +77,13 @@ inactive(){
  [ "$(systemctl show -p MainPID --value "$1")" = 0 ] || fail "unit still has main process: $1"
 }
 preflight(){
- "$root/bin/pathfinder-sensor" observe-managed --config "$root/config/producer.json" --check-config
- "$root/bin/pathfinder-sender" --config "$root/config/sender.json" --producer-config "$root/config/producer.json" --check-config
+ "$root/bin/pathfinder-sensor" observe-managed --config "$root/config/producer.json" --expected-root "$root/custody" --check-config
+ "$root/bin/pathfinder-sender" --config "$root/config/sender.json" --producer-config "$root/config/producer.json" --expected-root "$root/custody" --check-config
  systemd-analyze verify "$package/units/$sensor" "$package/units/$sender"
+}
+disabled(){
+ state=$(systemctl is-enabled "$1" 2>/dev/null || :)
+ [ "$state" = disabled ] || fail "unit is not disabled: $1 ($state)"
 }
 approve(){
  printf '%s\n' "Approval required: $1" "Type $1 to continue:" >&2
@@ -119,14 +123,15 @@ case "$action" in
   done
   systemctl daemon-reload
   unit_exact "$sensor"; unit_exact "$sender"
-  inactive "$sensor"; inactive "$sender"
+  inactive "$sensor"; inactive "$sender"; disabled "$sensor"; disabled "$sender"
   printf '%s\n' "PATHFINDER_REGISTRATION_PASS activation=false enabled=false"
   ;;
  activate)
   unit_exact "$sensor"; unit_exact "$sender"
-  inactive "$sensor"; inactive "$sender"; preflight
+  inactive "$sensor"; inactive "$sender"; disabled "$sensor"; disabled "$sender"; preflight
   printf '%s\n' "Operator must independently verify legacy collector stopped and observation scope is not duplicated." >&2
   approve ACTIVATE_ISOLATED_PATHFINDER_TEST
+  unit_exact "$sensor"; unit_exact "$sender"; disabled "$sensor"; disabled "$sender"
   # Never enable at boot here. Failure stops only the two verified units.
   systemctl start "$sensor" || { systemctl stop "$sensor"; fail "sensor start failed"; }
   if ! systemctl start "$sender"; then
