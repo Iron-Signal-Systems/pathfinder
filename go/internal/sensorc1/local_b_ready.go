@@ -249,17 +249,27 @@ func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor stri
     tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
     defer tx.Rollback(context.Background())
     var ok bool
-    if err=tx.QueryRow(ctx,`SELECT count(*)=1 AND COALESCE(bool_and(segment_id=$1::text::uuid AND sensor_id=$2::text::uuid AND stream=$3 AND source_filename=$4 AND stored_sha256=$5 AND stored_bytes=$6 AND record_count=$7 AND custody_reference=$8),false) FROM pathfinder.sensor_segment WHERE segment_id=$1::text::uuid OR (sensor_id=$2::text::uuid AND stream=$3 AND stored_sha256=$5)`,s.id,sensor,string(s.stream),filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,segmentRef).Scan(&ok);err!=nil{return err}
-    if !ok{return errors.New("C1 ready B: segment custody mismatch")}
-    if err=tx.QueryRow(ctx,`WITH e AS (SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::bigint[],$11::timestamptz[]) AS x(id,wire,hash,ref,n,bytes,stamp))
+    // Check immutable segment identity and all original completion
+    // metadata in one statement on the same independent snapshot.
+    var segmentOK bool
+    if err=tx.QueryRow(ctx,`WITH e AS (
+        SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::bigint[],$6::bigint[],$11::timestamptz[]) AS x(id,wire,hash,ref,n,bytes,stamp)
+    ), segment_check AS (
+        SELECT count(*)=1 AND COALESCE(bool_and(segment_id=$10::text::uuid AND sensor_id=$7::text::uuid AND stream=$8
+            AND source_filename=$12 AND stored_sha256=$13 AND stored_bytes=$14 AND record_count=$15 AND custody_reference=$16),false) AS ok
+        FROM pathfinder.sensor_segment WHERE segment_id=$10::text::uuid OR (sensor_id=$7::text::uuid AND stream=$8 AND stored_sha256=$13)
+    ), batch_check AS (
         SELECT count(*)=cardinality($1::text[]) AND COALESCE(bool_and(
             b.batch_id=e.id::uuid AND b.sensor_id=$7::text::uuid AND b.stream=$8 AND b.wire_batch_id=e.wire
             AND b.schema_version=$9 AND b.payload_sha256=e.hash AND b.custody_reference=e.ref
             AND b.record_count=e.n AND b.payload_bytes=e.bytes AND b.segment_id=$10::text::uuid
-            AND b.preserved_at=e.stamp AND c.indexed_record_count=e.n AND c.indexer_version='sensorsor-copy-v1'),false)
+            AND b.preserved_at=e.stamp AND c.indexed_record_count=e.n AND c.indexer_version='sensorsor-copy-v1'),false) AS ok
         FROM e JOIN pathfinder.sensor_batch b ON b.batch_id=e.id::uuid
-        JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id`,
-        ids,wires,hashes,refs,counts,sizes,sensor,string(s.stream),s.version,s.id,timestamps).Scan(&ok);err!=nil{return err}
+        JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
+    ) SELECT segment_check.ok,batch_check.ok FROM segment_check CROSS JOIN batch_check`,
+        ids,wires,hashes,refs,counts,sizes,sensor,string(s.stream),s.version,s.id,timestamps,
+        filepath.Base(s.path),s.SHA256,s.StoredBytes,s.Records,segmentRef).Scan(&segmentOK,&ok);err!=nil{return err}
+    if !segmentOK{return errors.New("C1 ready B: segment custody mismatch")}
     if !ok{return errors.New("C1 ready B: original batch or completion metadata mismatch")}
     table,err:=readbackBase(string(s.stream));if err!=nil{return err}
     // A single bounded parent scan supplies both the ordinal proof and
