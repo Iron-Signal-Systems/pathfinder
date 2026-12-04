@@ -70,13 +70,28 @@ func readReadyFile(path string,max int64)([]byte,error){
 }
 
 func (s *ReadyCustody) Preserve(batch Batch)(CustodyReceipt,error){
+    return s.preserve(batch,"",0)
+}
+
+// PreservePinned verifies the independently pinned original before publishing
+// any custody object. The receiver owns the payload throughout this call.
+// No caller-supplied digest can bypass hashing or wire validation.
+func (s *ReadyCustody) PreservePinned(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
+    decoded,err:=hex.DecodeString(expectedSHA)
+    if err!=nil||len(decoded)!=sha256.Size||hex.EncodeToString(decoded)!=expectedSHA||expectedCount<1||expectedCount>MaxBatchRecords{return CustodyReceipt{},ErrInvalidBatch}
+    return s.preserve(batch,expectedSHA,expectedCount)
+}
+
+func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
     var zero CustodyReceipt
     if s==nil{return zero,errors.New("ready custody not configured")}
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
     count,err:=validateBatch(batch);if err!=nil{return zero,err}
     sum:=sha256.Sum256(batch.Payload)
-    r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:hex.EncodeToString(sum[:]),RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
+    digest:=hex.EncodeToString(sum[:])
+    if expectedSHA!=""&&(digest!=expectedSHA||count!=expectedCount){return zero,fmt.Errorf("%w: original differs from source pin",ErrInvalidBatch)}
+    r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:digest,RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
     payload:=filepath.Join(s.directory,key+".ndjson")
     receipt:=filepath.Join(s.directory,key+".receipt.json")
     ready:=filepath.Join(s.directory,key+".ready.json")
@@ -86,11 +101,14 @@ func (s *ReadyCustody) Preserve(batch Batch)(CustodyReceipt,error){
         if !bytes.Equal(prior,batch.Payload){return zero,ErrBatchConflict}
     }
     data,err:=json.Marshal(r);if err!=nil{return zero,err}
-    _,err=readyLink(s.directory,receipt,data);if err!=nil{return zero,err}
-    // Read the winning receipt, preserving its timestamp across retries.
-    previous,err:=readReadyFile(receipt,64<<10);if err!=nil{return zero,err}
-    var p ReadyReceipt
-    if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
+    receiptCreated,err:=readyLink(s.directory,receipt,data);if err!=nil{return zero,err}
+    // The fresh path already owns the synced receipt. Only replay/races
+    // require a second metadata read to reconcile the winning receipt.
+    previous,p:=data,r
+    if !receiptCreated{
+        previous,err=readReadyFile(receipt,64<<10);if err!=nil{return zero,err}
+        if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
+    }
     if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved{return zero,ErrCustodyCorrupt}
     // Payload and receipt are durable before the READY link is visible.
     if err=syncDirectory(s.directory);err!=nil{return zero,err}
