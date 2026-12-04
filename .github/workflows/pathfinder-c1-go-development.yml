@@ -4,6 +4,7 @@ on:
     branches:
       - dev/c1-ingest-sor-20261122
     paths:
+      - 'sensors/unifi/udm-pro/**'
       - 'go/go.mod'
       - 'go/go.sum'
       - 'go/internal/sensorc1/**'
@@ -58,6 +59,11 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - name: Sensor sender contract tests
+        working-directory: sensors/unifi/udm-pro
+        run: |
+          go test -race ./internal/sender
+          go vet ./internal/sender
       - name: Format in isolated CI checkout
         working-directory: go
         run: gofmt -w internal/sensorc1/*.go cmd/pathfinder-c1-frozen-check/*.go cmd/pathfinder-c1-local-dev/*.go
