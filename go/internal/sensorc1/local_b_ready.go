@@ -297,7 +297,7 @@ func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor stri
     }
     coverageStart:=time.Now()
     if err=tx.QueryRow(ctx,q,args...).Scan(&ok);err!=nil{return err}
-    if explain!=nil{n:=0;for _,b:=range group{n+=b.Records};fmt.Printf("PATHFINDER_C1_B_COVERAGE_TIMING table=%s records=%d elapsed_seconds=%.6f\\n",table,n,time.Since(coverageStart).Seconds())}
+    if explain!=nil{n:=0;for _,b:=range group{n+=b.Records};fmt.Printf("PATHFINDER_C1_B_COVERAGE_TIMING table=%s records=%d elapsed_seconds=%.6f\n",table,n,time.Since(coverageStart).Seconds())}
     if !ok{return errors.New("C1 ready B: parent ordinal, timestamp or child coverage mismatch")}
     return tx.Commit(ctx)
 }
