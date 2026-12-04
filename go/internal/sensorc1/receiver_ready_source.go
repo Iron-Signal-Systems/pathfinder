@@ -89,9 +89,12 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
                 began:=time.Now()
                 plan,e:=prepareReceiverReady(r,j)
                 prep:=time.Since(began)
-                release()
                 began=time.Now()
+                // Admission includes typed SQL normalization. Hold the
+                // per-original preparation permit through that work and
+                // transfer; a blocked admission must not start more work.
                 if e==nil{e=emit(plan)}
+                release()
                 busy(false)
                 if e!=nil{if credits!=nil{_ = credits.release(j.batch.Records,j.batch.Bytes)};fail(fmt.Errorf("C1 READY %s: %w",j.key,e));return}
                 mu.Lock()
