@@ -25,9 +25,7 @@ jobs:
       - name: Unprivileged unit and race tests
         run: |
           set -euo pipefail
-          packages="$(go list ./... | grep -v '/internal/interfaces      - run: go vet ./...
-      - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/pathfinder-sensor
-)"
+          packages="$(go list ./... | grep -v '/internal/interfaces$')"
           go test $packages
           go test -race $packages
       - name: Interface discovery and VLAN tests with native read permissions
