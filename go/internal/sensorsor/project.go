@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -26,6 +25,8 @@ type Evidence struct {
 	Count       int
 	native bool
     borrowedRaw bool
+    ipCache map[string]netip.Addr
+    macCache map[string]net.HardwareAddr
 }
 type Context struct {
 	SensorUUID, BatchUUID string
@@ -43,11 +44,33 @@ var Schema = map[string][]string{
 }
 
 func ID(parts ...string) string {
-	d := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	d[6] = (d[6] & 0x0f) | 0x40 // deterministic UUIDv4 form, not random UUID
-	d[8] = (d[8] & 0x3f) | 0x80
-	s := hex.EncodeToString(d[:16])
-	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:]
+    // Common deterministic IDs fit in a stack buffer. Preserve the exact
+    // historical NUL-delimited preimage and UUID version/variant bits.
+    var scratch [256]byte
+    raw:=scratch[:0]
+    for i,p:=range parts{if i>0{raw=append(raw,0)};raw=append(raw,p...)}
+    return digestID(sha256.Sum256(raw))
+}
+
+func digestID(d [32]byte)string{
+    d[6]=(d[6]&0x0f)|0x40
+    d[8]=(d[8]&0x3f)|0x80
+    var out [36]byte
+    hex.Encode(out[0:8],d[0:4]);out[8]='-'
+    hex.Encode(out[9:13],d[4:6]);out[13]='-'
+    hex.Encode(out[14:18],d[6:8]);out[18]='-'
+    hex.Encode(out[19:23],d[8:10]);out[23]='-'
+    hex.Encode(out[24:36],d[10:16])
+    return string(out[:])
+}
+
+func sourceRecordID(batch string,ordinal int)string{
+    var scratch [128]byte
+    raw:=append(scratch[:0],"sensor-source-record-v1\x00"...)
+    raw=append(raw,batch...)
+    raw=append(raw,0)
+    raw=strconv.AppendInt(raw,int64(ordinal),10)
+    return digestID(sha256.Sum256(raw))
 }
 
 func New() *Evidence { return &Evidence{Tables: map[string]*Columns{}} }
@@ -112,6 +135,30 @@ func projectMAC(s string)(any,error){
     if len(mac)!=6{return nil,fmt.Errorf("macaddr requires 6 bytes")}
     return mac,nil
 }
+// Native evidence owns a bounded per-original endpoint cache. Never
+// cache malformed inputs or unbounded high-cardinality data. Shared MAC
+// slices are immutable until the SQL ownership boundary drains.
+func(e *Evidence) projectIP(s string)(any,error){
+    if !e.native{return projectIP(s)}
+    if v,ok:=e.ipCache[s];ok{return v,nil}
+    v,err:=projectIP(s)
+    if err==nil&&v!=nil&&len(e.ipCache)<512{
+        if e.ipCache==nil{e.ipCache=make(map[string]netip.Addr)}
+        e.ipCache[s]=v.(netip.Addr)
+    }
+    return v,err
+}
+func(e *Evidence) projectMAC(s string)(any,error){
+    if !e.native{return projectMAC(s)}
+    if v,ok:=e.macCache[s];ok{return v,nil}
+    v,err:=projectMAC(s)
+    if err==nil&&v!=nil&&len(e.macCache)<256{
+        if e.macCache==nil{e.macCache=make(map[string]net.HardwareAddr)}
+        e.macCache[s]=v.(net.HardwareAddr)
+    }
+    return v,err
+}
+
 func projectOptionalTime(s string)(any,error){
     if null(s)=="\\N"{return nil,nil}
     t,err:=time.Parse(time.RFC3339Nano,s)
@@ -224,7 +271,7 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 		if e.Count == 0 || observed.Before(e.First) { e.First = observed }
 		if e.Count == 0 || observed.After(e.Last) { e.Last = observed }
 		order := ordinal
-		id := ID("sensor-source-record-v1", ctx.BatchUUID, strconv.Itoa(order))
+		id := sourceRecordID(ctx.BatchUUID,order)
 		segOrd := segmentOrdinal
 		common := make([]any,8,34)
 		copy(common,[]any{at,id,ctx.SensorUUID,ctx.BatchUUID,order,segOrd,observed.UnixNano(),requiredText(base.TimestampSource)})
@@ -292,19 +339,19 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 		o := r.Observed
 		c := r.Context
 		n := o.Network
-		sip, err := projectIP(n.SourceIP)
+		sip, err := e.projectIP(n.SourceIP)
 		if err != nil {
 			return err
 		}
-		dip, err := projectIP(n.DestinationIP)
+		dip, err := e.projectIP(n.DestinationIP)
 		if err != nil {
 			return err
 		}
-		sm, err := projectMAC(o.Ethernet.SourceMAC)
+		sm, err := e.projectMAC(o.Ethernet.SourceMAC)
 		if err != nil {
 			return err
 		}
-		dm, err := projectMAC(o.Ethernet.DestinationMAC)
+		dm, err := e.projectMAC(o.Ethernet.DestinationMAC)
 		if err != nil {
 			return err
 		}
@@ -391,19 +438,19 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 		if validate {if err:=validateNativeEnvelope(stream,raw,expectedSensor,r.projectionHeader,"",r.EventType);err!=nil{return err}}
 		_, _, _, _, _, common, err := commonFields(r.projectionHeader)
 		if err != nil { return err }
-		oi, err := projectIP(r.Original.SourceIP)
+		oi, err := e.projectIP(r.Original.SourceIP)
 		if err != nil {
 			return err
 		}
-		od, err := projectIP(r.Original.DestinationIP)
+		od, err := e.projectIP(r.Original.DestinationIP)
 		if err != nil {
 			return err
 		}
-		ri, err := projectIP(r.Reply.SourceIP)
+		ri, err := e.projectIP(r.Reply.SourceIP)
 		if err != nil {
 			return err
 		}
-		rd, err := projectIP(r.Reply.DestinationIP)
+		rd, err := e.projectIP(r.Reply.DestinationIP)
 		if err != nil {
 			return err
 		}
@@ -455,11 +502,11 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			return err
 		}
 		for i, ep := range r.Endpoints {
-			ip, err := projectIP(ep.IP)
+			ip, err := e.projectIP(ep.IP)
 			if err != nil {
 				return err
 			}
-			mac, err := projectMAC(ep.MAC)
+			mac, err := e.projectMAC(ep.MAC)
 			if err != nil {
 				return err
 			}
