@@ -33,7 +33,7 @@ func(g *receiverReplayAdmission)signalLocked(){
 // backs off before it consumes that downstream growth headroom.
 // Reduce admission, NOT active work. Existing batches release naturally.
 func(g *receiverReplayAdmission)observeLocked(s localCPUSample){
-    if g.seen&&g.sequence==s.sequence{return}
+    if g.seen&&s.sequence<=g.sequence{return}
     g.seen=true;g.sequence=s.sequence
     old:=g.limit
     switch {
