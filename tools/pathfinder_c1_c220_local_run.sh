@@ -321,8 +321,12 @@ family_counts=$(query "$clone" "$families")
 echo "FINAL_FAMILY_COUNTS=$family_counts"
 case "$profile" in
     small) [ "$family_counts" = '569671|111842|2446|1259|6592|11860|48947' ] || fail "final family mismatch";;
-    5m)
-        printf '%s\n' "$family_counts" | awk -F '|' 'NF==7 && $1==4937740 && $2==70935 && $3==0 && $4==0 && $7==0 {ok=1} END{exit !ok}' || fail "final family mismatch"
+    5m|full)
+        if [ "$profile" = 5m ]; then
+            printf '%s\n' "$family_counts" | awk -F '|' 'NF==7 && $1==4937740 && $2==70935 && $3==0 && $4==0 && $7==0 {ok=1} END{exit !ok}' || fail "final family mismatch"
+        else
+            printf '%s\n' "$family_counts" | awk -F '|' -v want="$records" 'NF==7 && $1+$2==want && $3==0 && $4==0 && $7==0 {ok=1} END{exit !ok}' || fail "full archive parent family mismatch"
+        fi
         # B checks parent and child coverage; reconcile
         # the overall row count too, without inventing DNS child totals.
         expected_rows=$(awk '/^PATHFINDER_C1_LOCAL_WRITER_COMMITTED /{for(i=1;i<=NF;i++)if($i~/^evidence_rows=/){split($i,a,"=");print a[2]}}' "$run/writer.log")
