@@ -71,6 +71,10 @@ func main() {
 			}
 			return
 
+		case "observe-managed":
+			if err := managedObserve(os.Args[2:]); err != nil { fatal(err) }
+			return
+
 		case "observe":
 			if err := observe(os.Args[2:]); err != nil {
 				fatal(err)

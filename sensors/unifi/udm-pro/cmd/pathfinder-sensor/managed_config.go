@@ -1,0 +1,69 @@
+package main
+
+import(
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "os"
+ "path/filepath"
+ "regexp"
+ "time"
+)
+
+type managedLaneConfig struct{
+ BatchBytes int `json:"batch_bytes"`
+ BatchRecords int `json:"batch_records"`
+ ReleaseBytes int64 `json:"release_bytes"`
+ RolloverSeconds int64 `json:"rollover_seconds"`
+ SyncSeconds int64 `json:"sync_seconds"`
+}
+type managedConfig struct{
+ SensorID string `json:"sensor_id"`
+ Root string `json:"root"`
+ MinFreeBytes uint64 `json:"min_free_bytes"`
+ SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
+ Interfaces []string `json:"interfaces"`
+ ObservationQueue int `json:"observation_queue"`
+ PacketSocketBytes int `json:"packet_socket_bytes"`
+ ConntrackSocketBytes int `json:"conntrack_socket_bytes"`
+ IdentityIntervalSeconds int64 `json:"identity_interval_seconds"`
+ HealthIntervalSeconds int64 `json:"health_interval_seconds"`
+ LeasePath string `json:"lease_path"`
+ HostsPath string `json:"hosts_path"`
+ Lanes map[string]managedLaneConfig `json:"lanes"`
+}
+var managedStreams=[]string{"observations","conntrack","identity","health"}
+var managedSensorID=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+func managedDuration(n int64)bool{return n>=1&&n<=86400}
+func(c managedConfig) validate()error{
+ if !managedSensorID.MatchString(c.SensorID)||c.SensorID=="not_known"||c.SensorID=="no_record"||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||c.Root=="/"||
+ c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
+ len(c.Interfaces)==0||c.ObservationQueue<1||c.ObservationQueue>262144||c.PacketSocketBytes<1||c.PacketSocketBytes>128<<20||
+ c.ConntrackSocketBytes<1||c.ConntrackSocketBytes>128<<20||!managedDuration(c.IdentityIntervalSeconds)||!managedDuration(c.HealthIntervalSeconds)||
+ !filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath)||len(c.Lanes)!=4{
+  return errors.New("invalid managed sensor configuration")
+ }
+ seen:=map[string]bool{}
+ for _,name:=range c.Interfaces{if name==""||seen[name]{return errors.New("invalid or duplicate capture interface")};seen[name]=true}
+ for _,name:=range managedStreams{
+  l,ok:=c.Lanes[name]
+  if !ok||l.BatchBytes<1||l.BatchBytes>8<<20||l.BatchRecords<1||l.BatchRecords>25000||
+   l.ReleaseBytes<int64(l.BatchBytes)+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds{
+   return fmt.Errorf("invalid managed lane %s",name)
+  }
+ }
+ return nil
+}
+func loadManagedConfig(path string)(managedConfig,error){
+ var c managedConfig
+ f,err:=os.Open(path);if err!=nil{return c,err};defer f.Close()
+ info,err:=f.Stat();if err!=nil{return c,err}
+ if !info.Mode().IsRegular()||info.Size()>256<<10{return c,errors.New("invalid managed configuration file")}
+ dec:=json.NewDecoder(io.LimitReader(f,256<<10));dec.DisallowUnknownFields()
+ if err=dec.Decode(&c);err!=nil{return c,err}
+ var extra any
+ if err=dec.Decode(&extra);err!=io.EOF{return c,errors.New("trailing managed configuration")}
+ return c,c.validate()
+}
+func seconds(n int64)time.Duration{return time.Duration(n)*time.Second}

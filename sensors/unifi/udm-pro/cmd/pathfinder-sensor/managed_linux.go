@@ -1,0 +1,140 @@
+//go:build linux
+
+package main
+
+import(
+ "context"
+ "errors"
+ "flag"
+ "fmt"
+ "io"
+ "os"
+ "os/signal"
+ "path/filepath"
+ "sync"
+ "syscall"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/capture"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/conntrackhistory"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/healthhistory"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/identityhistory"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/sender"
+)
+
+type managedLane struct{
+ writer *sender.ActiveWriter
+ store *sender.ProducerStore
+}
+func openManagedLanes(c managedConfig)(map[string]managedLane,error){
+ // Never reuse the legacy rolling output directory. The dedicated root
+ // must be private, and all custody subdirectories are fixed by contract.
+ if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
+ info,err:=os.Lstat(c.Root);if err!=nil{return nil,err}
+ real,err:=filepath.EvalSymlinks(c.Root);if err!=nil||real!=c.Root||!info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("managed root must be a private real directory")}
+ entries,err:=os.ReadDir(c.Root);if err!=nil{return nil,err}
+ for _,e:=range entries{
+  switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return nil,errors.New("unsafe managed root entry")}
+  default:return nil,fmt.Errorf("unexpected managed root entry %q; use a dedicated root",e.Name())}
+ }
+ budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return nil,err}
+ lanes:=map[string]managedLane{}
+ fail:=func(err error)(map[string]managedLane,error){
+  for _,l:=range lanes{err=errors.Join(err,l.writer.Close())};return nil,err
+ }
+ for _,stream:=range managedStreams{
+  version:="1";if stream=="observations"{version="5"}else if stream=="health"{version="2"}
+  l:=c.Lanes[stream]
+  spool,err:=sender.OpenReleaseSpoolWithBudget(filepath.Join(c.Root,"release",stream),c.SensorID,stream,version,l.ReleaseBytes,budget)
+  if err!=nil{return fail(err)}
+  w,err:=sender.OpenActiveWriter(sender.ActiveConfig{Root:filepath.Join(c.Root,"active",stream),MaxBytes:l.BatchBytes,MaxRecords:l.BatchRecords,RolloverInterval:seconds(l.RolloverSeconds),SyncInterval:seconds(l.SyncSeconds),Budget:budget,ManagedReceipts:true},spool)
+  if err!=nil{return fail(err)}
+  store,err:=sender.NewProducerStore(w);if err!=nil{w.Close();return fail(err)}
+  lanes[stream]=managedLane{w,store}
+ }
+ return lanes,nil
+}
+func managedObserve(args []string)error{
+ flags:=flag.NewFlagSet("observe-managed",flag.ContinueOnError)
+ path:=flags.String("config","","managed producer JSON configuration")
+ if err:=flags.Parse(args);err!=nil{return err}
+ if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
+ c,err:=loadManagedConfig(*path);if err!=nil{return err}
+ host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
+ lanes,err:=openManagedLanes(c);if err!=nil{return err}
+ diagnostics:=&lockedWriter{writer:os.Stderr}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ return runManagedCollection(ctx,c,lanes,diagnostics)
+}
+
+// A startup validation failure stops the attempt. Once running, one
+// producer's failure stops only that producer; peers and health remain
+// active until operator shutdown. No sender or network delivery here.
+func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]managedLane,diagnostics io.Writer)error{
+ var allErr error
+ var errMu sync.Mutex
+ report:=func(stream string,err error){
+  if err==nil{return}
+  errMu.Lock();allErr=errors.Join(allErr,fmt.Errorf("%s: %w",stream,err));errMu.Unlock()
+  fmt.Fprintf(diagnostics,"managed producer %s: %v\n",stream,err)
+ }
+ // Periodic identity/health errors are reported by their native counters
+ // and diagnostics; do not grow an in-memory error chain each interval.
+ warning:=func(stream string,err error){fmt.Fprintf(diagnostics,"managed producer %s warning: %v\n",stream,err)}
+ cleanup:=func()error{
+  var e error;for _,l:=range lanes{e=errors.Join(e,l.writer.Close())};return e
+ }
+ conn,err:=conntrackhistory.NewRecorder(conntrackhistory.RecorderOptions{Store:lanes["conntrack"].store,SocketBufferBytes:c.ConntrackSocketBytes})
+ if err!=nil{return errors.Join(err,cleanup())}
+ ident,err:=identityhistory.NewRecorder(identityhistory.RecorderOptions{Store:lanes["identity"].store,LeasePath:c.LeasePath,HostsPath:c.HostsPath,Interval:seconds(c.IdentityIntervalSeconds),OnError:func(err error){warning("identity",err)}})
+ if err!=nil{return errors.Join(err,conn.Close(),cleanup())}
+ health,err:=healthhistory.NewRecorder(healthhistory.RecorderOptions{Store:lanes["health"].store,Interval:seconds(c.HealthIntervalSeconds)})
+ if err!=nil{return errors.Join(err,conn.Close(),ident.Close(),cleanup())}
+ metrics:=capture.NewMetrics(c.Interfaces)
+ contexts:=map[string]context.Context{}
+ stops:=map[string]context.CancelFunc{}
+ var maintenance sync.WaitGroup
+ for _,stream:=range managedStreams{
+  name:=stream
+  laneCtx,cancel:=context.WithCancel(ctx);contexts[name]=laneCtx;stops[name]=cancel
+  maintenance.Add(1)
+  go func(){
+   defer maintenance.Done()
+   err:=lanes[name].writer.RunMaintenance(laneCtx,func(err error){warning(name,err)})
+   if err!=nil{report(name,err);cancel()}
+  }()
+ }
+ var producers sync.WaitGroup
+ launch:=func(name string,fn func(context.Context)error){
+  producers.Add(1)
+  go func(){defer producers.Done();if err:=fn(contexts[name]);err!=nil{report(name,err);stops[name]()}}()
+ }
+ launch("observations",func(cctx context.Context)error{
+  return capture.Observe(cctx,capture.Options{ObservationSchema:"5",Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+ })
+ launch("conntrack",conn.Run)
+ launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})
+ // Health owns its own writer. It never substitutes rolling-store
+ // statistics for the sender pool, and it records the final snapshot
+ // after the other producers have stopped.
+ writeHealth:=func(final bool)error{
+  return health.Write(healthhistory.Report{Capture:metrics.Snapshot(),Conntrack:conn.Stats(),Identity:ident.Stats(),
+   ExpectedIntervalSeconds:c.HealthIntervalSeconds,Final:final,ObservedAt:time.Now().UTC(),RecordType:healthhistory.RecordType,SchemaVersion:healthhistory.SchemaVersion,
+   Storage:healthhistory.Storage{Enabled:true,Stats:lanes["observations"].store.Stats()}})
+ }
+ healthDone:=make(chan struct{})
+ go func(){
+  defer close(healthDone)
+  tick:=time.NewTicker(seconds(c.HealthIntervalSeconds));defer tick.Stop()
+  if err:=writeHealth(false);err!=nil{warning("health",err)}
+  for{select{
+  case <-contexts["health"].Done():return
+  case <-tick.C:if err:=writeHealth(false);err!=nil{warning("health",err)}
+  }}
+ }()
+ <-ctx.Done()
+ for _,cancel:=range stops{cancel()}
+ producers.Wait();<-healthDone;maintenance.Wait()
+ report("health final",writeHealth(true))
+ return errors.Join(allErr,conn.Close(),ident.Close(),health.Close(),cleanup())
+}
