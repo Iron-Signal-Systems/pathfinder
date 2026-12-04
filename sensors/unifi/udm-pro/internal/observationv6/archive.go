@@ -53,9 +53,7 @@ func ConvertArchive(input io.Reader,output io.Writer)(ConversionStats,error){
   r,err:=FromV5(original);if err!=nil{return stats,fmt.Errorf("record %d: %w",stats.Records+1,err)}
   encoded,err:=json.Marshal(r);if err!=nil{return stats,err}
   // Verify serialized wire, not only the intermediate Go structure.
-  var readback Record
-  if err=json.Unmarshal(encoded,&readback);err!=nil{return stats,err}
-  restored,err:=ToV5(readback);if err!=nil{return stats,fmt.Errorf("record %d: %w",stats.Records+1,err)}
+  _,restored,err:=DecodeCanonical(encoded,original.SensorID);if err!=nil{return stats,fmt.Errorf("record %d: %w",stats.Records+1,err)}
   restoredBytes,err:=json.Marshal(restored);if err!=nil{return stats,err}
   if !bytes.Equal(canonical,restoredBytes){return stats,fmt.Errorf("record %d: restored V5 evidence differs",stats.Records+1)}
   encoded=append(encoded,'\n')
