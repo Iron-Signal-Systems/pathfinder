@@ -22,10 +22,12 @@ done
 cp deploy/pathfinder-managed-sensor.service deploy/pathfinder-managed-sender.service "$out/units/"
 cp deploy/producer.example.json deploy/sender.example.json "$out/config/"
 cp deploy/INSTALL.md "$out/INSTALL.md"
+cp deploy/install-services.sh "$out/install-services.sh"
+chmod 0700 "$out/install-services.sh"
 printf 'SOURCE_COMMIT=%s\nTARGET=linux/arm64\nGO_VERSION=%s\n' "$sha" "$(go version)" > "$out/BUILD-INFO"
 (
  cd "$out"
- sha256sum BUILD-INFO INSTALL.md bin/pathfinder-sensor bin/pathfinder-sender config/producer.example.json config/sender.example.json units/pathfinder-managed-sensor.service units/pathfinder-managed-sender.service > SHA256SUMS
+ sha256sum BUILD-INFO INSTALL.md install-services.sh bin/pathfinder-sensor bin/pathfinder-sender config/producer.example.json config/sender.example.json units/pathfinder-managed-sensor.service units/pathfinder-managed-sender.service > SHA256SUMS
  sha256sum -c SHA256SUMS
 )
 printf '%s\n' "PATHFINDER_PACKAGE_PASS source=$sha directory=$out activation=false"
