@@ -121,7 +121,19 @@ func RunLocalCommitReadyBAdaptive(parent context.Context,root string,r LocalFroz
                 busy(true)
                 proofCtx,stop:=context.WithTimeout(ctx,o.MaxWait)
                 var explain func(string,int,string)
-                if o.Explain!=nil{if _,seen:=explained.LoadOrStore(j.segment.stream,true);!seen{explain=o.Explain}}
+                if o.Explain!=nil{
+                    // A plan on an empty clone does not represent a
+                    // populated full-archive run. Sample each family at
+                    // startup and later growth milestones, without a
+                    // second execution of the verification query.
+                    phase:=0
+                    if r.Records>=1000000{
+                        mu.Lock();verified:=result.VerifiedRecords;mu.Unlock()
+                        if verified>=r.Records*9/10{phase=2}else if verified>=r.Records/2{phase=1}
+                    }
+                    key:=struct{stream sensoringest.Stream;phase int}{j.segment.stream,phase}
+                    if _,seen:=explained.LoadOrStore(key,true);!seen{explain=o.Explain}
+                }
                 e=w.verifyReadyGroupWithPlan(proofCtx,r.SensorUUID,j.segment,j.batches,explain)
                 stop();busy(false)
                 if e!=nil{fail(fmt.Errorf("C1 ready B: segment %s group: %w",j.segment.id,e));return}
@@ -283,7 +295,9 @@ func(v *LocalPGVerifier)verifyReadyGroupWithPlan(ctx context.Context,sensor stri
         n:=0;for _,b:=range group{n+=b.Records}
         explain(table,n,plan)
     }
+    coverageStart:=time.Now()
     if err=tx.QueryRow(ctx,q,args...).Scan(&ok);err!=nil{return err}
+    if explain!=nil{n:=0;for _,b:=range group{n+=b.Records};fmt.Printf("PATHFINDER_C1_B_COVERAGE_TIMING table=%s records=%d elapsed_seconds=%.6f\\n",table,n,time.Since(coverageStart).Seconds())}
     if !ok{return errors.New("C1 ready B: parent ordinal, timestamp or child coverage mismatch")}
     return tx.Commit(ctx)
 }
