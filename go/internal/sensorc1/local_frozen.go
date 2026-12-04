@@ -227,6 +227,13 @@ func readLocalFrozenSegment(ctx context.Context,root string,s LocalFrozenSegment
 
 func readLocalFrozenSegmentWithAdmission(ctx context.Context,root string,s LocalFrozenSegment,
     stream sensoringest.Stream,emit func(localRawBatch)error,admit func(context.Context)(func(),error))error{
+    return readLocalFrozenSegmentOwned(ctx,root,s,stream,emit,admit,true)
+}
+
+// Receiver custody verifies the pinned digest itself before publishing.
+// Legacy A source reads still verify before handing an owned raw batch off.
+func readLocalFrozenSegmentOwned(ctx context.Context,root string,s LocalFrozenSegment,
+    stream sensoringest.Stream,emit func(localRawBatch)error,admit func(context.Context)(func(),error),verifyBeforeEmit bool)error{
     path:=filepath.Join(root,s.RelativePath)
     before,err:=os.Lstat(path);if err!=nil{return err}
     if !before.Mode().IsRegular() || before.Size()!=s.StoredBytes{return errors.New("source changed before open")}
@@ -250,9 +257,12 @@ func readLocalFrozenSegmentWithAdmission(ctx context.Context,root string,s Local
             began:=time.Now()
             raw:=make([]byte,b.Bytes)
             if _,err:=io.ReadFull(input,raw);err!=nil{return err}
-            h:=sha256.Sum256(raw)
-            digest:=hex.EncodeToString(h[:])
-            if digest!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
+            digest:=""
+            if verifyBeforeEmit{
+                h:=sha256.Sum256(raw)
+                digest=hex.EncodeToString(h[:])
+                if digest!=b.SHA256{return errors.New("original batch digest mismatch before admission")}
+            }
             if err:=emit(localRawBatch{segment:s,batch:b,stream:stream,path:path,preservedAt:info.ModTime().UTC(),
                 ordinal:ordinal,payload:raw,verifiedDigest:digest,readTime:time.Since(began)});err!=nil{return err}
             return nil
