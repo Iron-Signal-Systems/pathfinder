@@ -46,6 +46,42 @@ jobs:
           go test -race -c -o "$build_dir/sender.test" ./internal/sender
           cd ../../../go
           PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -race -count=1 -v ./internal/sensorreceiver -run '^TestExternalSenderIntegration$'
+      - name: Non-race isolated sender comparison
+        run: |
+          set -euo pipefail
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          go test -c -o "$build_dir/sender.test" ./internal/sender
+          cd ../../../go
+          PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -count=1 -v ./internal/sensorreceiver -run '^TestExternalSenderIntegration
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          sh -n deploy/build-package.sh
+          sh -n deploy/install-services.sh
+          git worktree add --detach "$stage/source" "$GITHUB_SHA"
+          cd "$stage/source/sensors/unifi/udm-pro"
+          sh deploy/build-package.sh "$stage/package"
+          cd "$stage/package"
+          sha256sum -c SHA256SUMS
+          file bin/pathfinder-sensor bin/pathfinder-sender
+          grep -Fx "SOURCE_COMMIT=$GITHUB_SHA" BUILD-INFO
+          grep -Fx "TARGET=linux/arm64" BUILD-INFO
+      - name: Verify paired deployment example configuration
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = json.loads(Path("deploy/producer.example.json").read_text())
+          s = json.loads(Path("deploy/sender.example.json").read_text())
+          for key in ("sensor_id", "root", "min_free_bytes", "settlement_reserve_bytes"):
+              assert p[key] == s[key], key
+          assert {k: v["release_bytes"] for k, v in p["lanes"].items()} == s["release_bytes"]
+          assert len(p["lanes"]) == 4
+          PY
+      - name: Isolated installer failure injection
+        run: python3 deploy/test_installer.py
+
       - name: Build isolated ARM64 deployment package
         run: |
           set -euo pipefail

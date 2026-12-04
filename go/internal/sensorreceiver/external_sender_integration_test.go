@@ -7,6 +7,8 @@ import(
  "crypto/x509"
  "crypto/x509/pkix"
  "encoding/pem"
+ "encoding/json"
+ "fmt"
  "math/big"
  "net"
  "net/http"
@@ -87,4 +89,55 @@ func TestExternalSenderIntegration(t *testing.T){
  for _,e:=range entries{if strings.HasSuffix(e.Name(),".ready.json"){count++}}
  if count!=1{t.Fatal("duplicate receiver READY publication",count)}
  t.Log("EXTERNAL_SENDER_READY_PASS records=100 ready_batches=1 SQL_writes=0")
+ // Separate subprocesses ensure independent writer/custody state and
+ // comparable process CPU measurements. Same receiver and wire schema.
+ for _,mode:=range []string{"serial","pipeline"}{
+  runCtx,stop:=context.WithTimeout(context.Background(),60*time.Second)
+  started:=time.Now()
+  run:=exec.CommandContext(runCtx,binary,"-test.run=^TestActualReceiverFourLanes$","-test.v","-test.count=1")
+  run.Env=append(os.Environ(),"PATHFINDER_TEST_RECEIVER="+srv.URL,"PATHFINDER_TEST_CERT="+certPath,"PATHFINDER_TEST_KEY="+keyPath,"PATHFINDER_TEST_CA="+caPath,"PATHFINDER_TEST_WRITER_MODE="+mode)
+  out,e:=run.CombinedOutput();stop()
+  if e!=nil||!strings.Contains(string(out),"FOUR_LANE_RECEIVER_PASS mode="+mode){t.Fatalf("four-lane %s: %v\n%s",mode,e,out)}
+  t.Log(string(out))
+  t.Logf("FOUR_LANE_PROCESS mode=%s wall_seconds=%.6f user_cpu_seconds=%.6f system_cpu_seconds=%.6f",mode,time.Since(started).Seconds(),run.ProcessState.UserTime().Seconds(),run.ProcessState.SystemTime().Seconds())
+ }
+ // Independently prove every unique numbered source record across both
+ // modes from actual receiver custody, including exact raw bytes. Do not
+ // trust the sender's own counters or record hashes as the only proof.
+ expected:=map[string]int{"observations":8192,"conntrack":2048,"identity":128,"health":128}
+ seen:=map[string]map[string]map[int]bool{}
+ for _,mode:=range []string{"serial","pipeline"}{seen[mode]=map[string]map[int]bool{};for stream:=range expected{seen[mode][stream]=map[int]bool{}}}
+ entries,err=os.ReadDir(ready);if err!=nil{t.Fatal(err)}
+ batches:=0
+ for _,entry:=range entries{
+  if !strings.HasSuffix(entry.Name(),".ready.json"){continue}
+  name:=strings.TrimSuffix(entry.Name(),".ready.json")
+  if name==keyName{continue}
+  receipt,raw,e:=sensoringest.ReadReady(ready,name);if e!=nil{t.Fatal(e)}
+  rows:=bytes.Split(raw,[]byte{'\n'})
+  if len(rows)!=receipt.RecordCount+1||len(rows[len(rows)-1])!=0{t.Fatal("invalid READY record boundary",name)}
+  stream:=string(receipt.Stream)
+  for _,row:=range rows[:len(rows)-1]{
+   var tag struct{Mode string `json:"test_mode"`;Seq int `json:"test_seq"`}
+   if e=json.Unmarshal(row,&tag);e!=nil{t.Fatal(e)}
+   byStream,ok:=seen[tag.Mode];if !ok{t.Fatal("unknown fixture mode",tag)}
+   ids,ok:=byStream[stream]
+   if !ok||tag.Seq<0||tag.Seq>=expected[stream]||ids[tag.Seq]{t.Fatal("duplicate/unexpected record",stream,tag)}
+   if !bytes.Equal(row,expectedIntegrationRow(tag.Mode,stream,tag.Seq)){t.Fatal("source bytes changed",stream,tag)}
+   ids[tag.Seq]=true
+  }
+  batches++
+ }
+ for mode,streams:=range seen{for stream,ids:=range streams{if len(ids)!=expected[stream]{t.Fatal("missing records",mode,stream,len(ids),expected[stream])}}}
+ t.Logf("FOUR_LANE_EXACT_READY_PASS records=20992 ready_batches=%d duplicates=0 missing=0 changed=0 SQL_writes=0",batches)
+}
+func expectedIntegrationRow(mode,stream string,i int)[]byte{
+ var fields string
+ switch stream{
+ case "observations":fields=`"schema_version":"5","sensor_id":"sensor-a","observed":{},"context":{},"enrichment":{}`
+ case "conntrack":fields=`"schema_version":"1","record_type":"conntrack_event","event_type":"new","original":{},"reply":{},"original_counters":{},"reply_counters":{}`
+ case "identity":fields=`"schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]`
+ case "health":fields=`"schema_version":"2","record_type":"sensor_health","capture":{},"conntrack":{},"identity":{},"storage":{},"producer_lifecycle":[{"stream":"observations","state":"running","since":"2026-11-20T10:45:25Z","pressure_retries":0,"pressure_expired":0}]`
+ }
+ return []byte(fmt.Sprintf(`{"observed_at":"2026-11-20T10:45:25Z",%s,"test_mode":%q,"test_seq":%d}`,fields,mode,i))
 }
