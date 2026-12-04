@@ -74,6 +74,8 @@ type Tuple struct {
 
 // RecorderOptions configures conntrack history.
 type RecorderOptions struct {
+	// Store transfers ownership on successful construction. Mutually exclusive with rolling storage options.
+	Store storage.RecordStore
 	Compression       string
 	Directory         string
 	MaxBytes          uint64
@@ -131,7 +133,7 @@ func newMetrics() *metrics {
 	}
 }
 
-func (m *metrics) snapshot(ring *storage.Ring) Stats {
+func (m *metrics) snapshot(ring storage.RecordStore) Stats {
 	if m == nil {
 		return DisabledStats()
 	}

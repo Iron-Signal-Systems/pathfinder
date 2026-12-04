@@ -57,6 +57,8 @@ type Report struct {
 
 // RecorderOptions configures persisted health history.
 type RecorderOptions struct {
+	// Store transfers ownership on successful construction. Mutually exclusive with rolling storage options.
+	Store storage.RecordStore
 	Compression  string
 	Directory    string
 	Interval     time.Duration
@@ -69,7 +71,7 @@ type RecorderOptions struct {
 // Recorder writes reports to a separate bounded immutable rolling store.
 type Recorder struct {
 	interval  time.Duration
-	ring      *storage.Ring
+	ring storage.RecordStore
 	writeErrs atomic.Uint64
 	writes    atomic.Uint64
 }
@@ -125,20 +127,23 @@ type Index struct {
 
 // NewRecorder creates a health-history recorder.
 func NewRecorder(options RecorderOptions) (*Recorder, error) {
-	if options.Directory == "" {
+	if options.Store != nil && (options.Directory != "" || options.Compression != "" || options.SegmentBytes != 0 || options.MaxBytes != 0 || options.MinFreeBytes != 0) {
+		return nil, fmt.Errorf("record store and rolling storage options are mutually exclusive")
+	}
+	if options.Store == nil && options.Directory == "" {
 		return nil, fmt.Errorf("health history directory is required")
 	}
 	if options.Interval < time.Second {
 		return nil, fmt.Errorf("health interval must be at least one second")
 	}
-	if options.SegmentBytes == 0 {
+	if options.Store == nil && options.SegmentBytes == 0 {
 		return nil, fmt.Errorf("health segment size must be greater than zero")
 	}
-	if options.MaxBytes < options.SegmentBytes {
+	if options.Store == nil && options.MaxBytes < options.SegmentBytes {
 		return nil, fmt.Errorf("health max size must be at least one segment")
 	}
 
-	ring, err := storage.NewRing(storage.RingOptions{
+	ring, err := storage.SelectRecordStore(options.Store, storage.RingOptions{
 		Compression:  options.Compression,
 		Directory:    options.Directory,
 		MaxBytes:     options.MaxBytes,
