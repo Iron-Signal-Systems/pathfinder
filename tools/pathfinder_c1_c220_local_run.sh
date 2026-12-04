@@ -85,9 +85,9 @@ else
     echo "writer_readers=1..32 writer_prepare=1..32 writer_sql=1..32 queue_per_family=4"
 fi
 if [ "$b_proof" = relational ]; then
-    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=2..8 verifier_coordinator=1 exact_field_audit=false"
+    echo "verifier_proof=relational verifier_readers=0 verifier_prepare=0 verifier_sql=1..32 verifier_coordinator=1 exact_field_audit=false"
 else
-    echo "verifier_proof=exact verifier_readers=1..8 verifier_prepare=1..8 verifier_sql=2..8"
+    echo "verifier_proof=exact verifier_readers=1..32 verifier_prepare=1..32 verifier_sql=1..32"
 fi
 echo "bulk_group_records=$bulk (zero selects original path; bulk uses shared credits, not family slots)"
 echo "Target 50k source records/sec; stretch 100k; final B lag <=60s (preferred <=30s)."
@@ -226,7 +226,7 @@ else
     source_flag=-frozen-root; source_arg=$archive
 fi
 jexec -U pf-c1-verifier "$jail" /usr/bin/env -u PATHFINDER_C1_SQL_CLONE_APPROVED PATHFINDER_C1_B_EXPLAIN=1 \
-    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 8 -preparation-workers 8 -sql-workers-min 2 -sql-workers 8 \
+    "$bin" -mode verifier -b-proof "$b_proof" -postgres-role pf-c1-verifier -reader-workers 32 -preparation-workers 32 -sql-workers-min 1 -sql-workers 32 \
     -poll 100ms -max-wait-per-batch 15m -postgres-socket /tmp "$source_flag" "$source_arg" "$@" > "$run/verifier.log" 2>&1 &
 bp=$!
 jexec -U pf-c1-sor "$jail" /usr/bin/env \
