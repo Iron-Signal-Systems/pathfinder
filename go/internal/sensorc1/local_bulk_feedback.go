@@ -15,6 +15,7 @@ type localBulkSQLFeedback struct {
     previousRate float64
     previousWorkers int
     nextProbe time.Time
+    lastDemand time.Time
 }
 
 const (
@@ -33,10 +34,16 @@ func(f *localBulkSQLFeedback)observeWithHeadroom(now time.Time,workers,busy,pend
 }
 
 func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,records,units int64)(grow,retire bool){
-    if workers<1 || pending<1 {
-        *f=localBulkSQLFeedback{}
+    if workers<1{return false,false}
+    if pending<1{
+        // An empty runnable queue between dispatches is not a new
+        // operating regime. Retain the sampled rate and probe clock.
+        if !f.lastDemand.IsZero()&&now.Sub(f.lastDemand)>=localAdaptiveIdleRetire{
+            *f=localBulkSQLFeedback{}
+        }
         return false,false
     }
+    f.lastDemand=now
     if f.at.IsZero() || workers!=f.workers {
         f.at=now;f.workers=workers;f.records=records;f.units=units
         // Let each changed population run for at least one sample.
@@ -50,10 +57,17 @@ func(f *localBulkSQLFeedback)observe(now time.Time,workers,busy,pending int,reco
     elapsed:=now.Sub(f.at)
     if elapsed<localBulkSQLProbeInterval{return false,false}
     if units-f.units<2 {
-        // Long transactions do not establish a reliable rate; retry at
-        // bounded intervals rather than start more connections blindly.
-        f.nextProbe=now.Add(localBulkSQLProbeInterval)
-        return false,false
+        // A slow first transaction cannot prove throughput. But waiting
+        // for two completions can starve an otherwise idle host. Permit
+        // one bounded probe after sustained eligible demand; the outer
+        // controller still requires known CPU headroom and queue pressure.
+        if elapsed<localBulkSQLSlowProbeInterval{
+            f.nextProbe=now.Add(localBulkSQLProbeInterval)
+            return false,false
+        }
+        f.at=now;f.records=records;f.units=units
+        f.nextProbe=now.Add(localBulkSQLSlowProbeInterval)
+        return true,false
     }
     rate:=float64(records-f.records)/elapsed.Seconds()
     if rate<=0 {
