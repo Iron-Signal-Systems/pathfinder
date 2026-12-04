@@ -60,7 +60,7 @@ func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,raw []byte,ad
  lock,err:=s.lock(".release-lock",false);if err!=nil{return err};defer lock.Close()
  o,err:=s.readOrigin();if err!=nil{return err}
  if err=o.verifyRoot(filepath.Dir(source));err!=nil{return err}
- if r.BatchID!=o.id()||o.Closed==o.Allocated||r.SensorID!=s.sensor||r.Stream!=s.stream||r.SchemaVersion!=s.version{return ErrConflict}
+ if !o.outstanding(r.BatchID)||r.SensorID!=s.sensor||r.Stream!=s.stream||r.SchemaVersion!=s.version{return ErrConflict}
  key:=batchKey(r.descriptor())
  if prior,b,e:=s.readRelease(key);e==nil{
   if prior!=r||!bytes.Equal(b,raw){return ErrConflict}

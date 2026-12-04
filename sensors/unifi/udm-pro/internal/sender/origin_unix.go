@@ -31,6 +31,8 @@ type originState struct{
  Allocated,Closed uint64
 }
 const originName=".origin-state"
+const originV1="pathfinder-producer-origin/1"
+const originV2="pathfinder-producer-origin/2"
 func originIdentity(root string)(uint64,uint64,error){
  info,err:=os.Lstat(root);if err!=nil{return 0,0,err}
  st,ok:=info.Sys().(*syscall.Stat_t)
@@ -41,13 +43,18 @@ func(s *ReleaseSpool) readOrigin()(originState,error){
  var o originState
  b,err:=readBounded(filepath.Join(s.root,originName),poolMetaLimit);if err!=nil{return o,err}
  if err=strictJSON(b,&o);err!=nil{return o,err}
- if o.Format!="pathfinder-producer-origin/1"||o.Sensor!=s.sensor||o.Stream!=s.stream||o.Version!=s.version||
- len(o.Epoch)!=16||!isHexID(o.Epoch)||o.Closed>o.Allocated||!filepath.IsAbs(o.ActiveRoot)||overlaps(o.ActiveRoot,s.root){
+ if (o.Format!=originV1&&o.Format!=originV2)||o.Sensor!=s.sensor||o.Stream!=s.stream||o.Version!=s.version||
+ len(o.Epoch)!=16||!isHexID(o.Epoch)||o.Closed>o.Allocated||o.Allocated-o.Closed>o.window()||!filepath.IsAbs(o.ActiveRoot)||overlaps(o.ActiveRoot,s.root){
   return o,ErrConflict
  }
  return o,nil
 }
-func(o originState) id()string{return fmt.Sprintf("%s%016x",o.Epoch,o.Allocated)}
+func(o originState) idAt(seq uint64)string{return fmt.Sprintf("%s%016x",o.Epoch,seq)}
+func(o originState) id()string{return o.idAt(o.Allocated)}
+func(o originState) window()uint64{if o.Format==originV2{return 2};return 1}
+func(o originState) outstanding(id string)bool{
+ n,ok:=o.sequence(id);return ok&&n>o.Closed&&n<=o.Allocated
+}
 func(o originState) sequence(id string)(uint64,bool){
  if len(id)!=32||!strings.HasPrefix(id,o.Epoch)||!isHexID(id){return 0,false}
  n,err:=strconv.ParseUint(id[16:],16,64)
@@ -85,7 +92,17 @@ func(w *ActiveWriter) initOrigin()error{
   if err!=nil{return err}
   return errors.New("sender: managed origin requires managed writer")
  }
- if err==nil{return o.verifyRoot(w.cfg.Root)}
+ if err==nil{
+  if err=o.verifyRoot(w.cfg.Root);err!=nil{return err}
+  if o.Format==originV2&&!w.cfg.PipelineReleases{return errors.New("sender: pipelined origin requires pipelined writer")}
+  // An existing origin may advance formats only when no active IDs are
+  // outstanding; retain its epoch and exact high-water marks.
+  if w.cfg.PipelineReleases&&o.Format==originV1{
+   if o.Allocated!=o.Closed{return errors.New("sender: drain legacy active source before pipeline upgrade")}
+   o.Format=originV2;return s.writeOrigin(o)
+  }
+  return nil
+ }
  if !errors.Is(err,os.ErrNotExist){return err}
  keys,used,err:=s.keysAndUsed();if err!=nil{return err}
  if len(keys)!=0||used!=0{return errors.New("sender: managed origin requires fresh release lane")}
@@ -96,7 +113,8 @@ func(w *ActiveWriter) initOrigin()error{
  dev,ino,err:=originIdentity(w.cfg.Root);if err!=nil{return err}
  var epoch [8]byte
  if _,err=rand.Read(epoch[:]);err!=nil{return err}
- o=originState{Format:"pathfinder-producer-origin/1",Sensor:s.sensor,Stream:s.stream,Version:s.version,
+ format:=originV1;if w.cfg.PipelineReleases{format=originV2}
+ o=originState{Format:format,Sensor:s.sensor,Stream:s.stream,Version:s.version,
  ActiveRoot:w.cfg.Root,Device:dev,Inode:ino,Epoch:hex.EncodeToString(epoch[:])}
  return s.writeOrigin(o)
 }
@@ -105,7 +123,7 @@ func(w *ActiveWriter) checkOriginID(id string)error{
  lock,err:=w.spool.lock(".release-lock",false);if err!=nil{return err};defer lock.Close()
  o,err:=w.spool.readOrigin();if err!=nil{return err}
  if err=o.verifyRoot(w.cfg.Root);err!=nil{return err}
- if id!=o.id()||o.Closed==o.Allocated{return ErrConflict}
+ if !o.outstanding(id){return ErrConflict}
  return nil
 }
 func(w *ActiveWriter) allocateOrigin() (string,error){
@@ -113,13 +131,20 @@ func(w *ActiveWriter) allocateOrigin() (string,error){
  lock,err:=s.lock(".release-lock",false);if err!=nil{return "",err};defer lock.Close()
  o,err:=s.readOrigin();if err!=nil{return "",err}
  if err=o.verifyRoot(w.cfg.Root);err!=nil{return "",err}
- if o.Allocated!=o.Closed||o.Allocated==math.MaxUint64{return "",errors.New("sender: outstanding or exhausted origin sequence")}
+ if o.Allocated-o.Closed>=o.window()||o.Allocated==math.MaxUint64{return "",errors.New("sender: outstanding or exhausted origin sequence")}
+ if o.Allocated>o.Closed{
+  // The older identity must already be sealed, never concurrently open.
+  path:=filepath.Join(w.cfg.Root,o.id()+".sealed2")
+  info,e:=os.Lstat(path);if e!=nil{return "",e}
+  if !info.Mode().IsRegular(){return "",ErrConflict}
+  if err=w.dirSync();err!=nil{return "",err}
+ }
  o.Allocated++
  if err=s.writeOrigin(o);err!=nil{return "",err}
  return o.id(),nil
 }
-// Called only after syncing the active namespace and proving the single
-// active identity is absent. Empty allocation after restart is also safe.
+// Advance only the oldest outstanding sequence after proving its source
+// absent. Never close a newer sequence over an older replayable artifact.
 func(w *ActiveWriter) closeOrigin(id string)error{
  if !w.cfg.ManagedReceipts{return nil}
  s:=w.spool
@@ -127,14 +152,20 @@ func(w *ActiveWriter) closeOrigin(id string)error{
  o,err:=s.readOrigin();if err!=nil{return err}
  if err=o.verifyRoot(w.cfg.Root);err!=nil{return err}
  if o.Allocated==o.Closed{return nil}
- if id!=""&&id!=o.id(){return ErrConflict}
+ if id==""{
+  // Legacy recovery convenience only. Pipeline recovery explicitly
+  // closes each proven-absent sequence in order.
+  if o.Allocated-o.Closed!=1{return ErrConflict}
+  id=o.id()
+ }
+ if id!=o.idAt(o.Closed+1){return ErrConflict}
  for _,ext:=range []string{".active",".sealed",".active2",".sealed2"}{
-  if _,err=os.Lstat(filepath.Join(w.cfg.Root,o.id()+ext));!errors.Is(err,os.ErrNotExist){
+  if _,err=os.Lstat(filepath.Join(w.cfg.Root,id+ext));!errors.Is(err,os.ErrNotExist){
    if err==nil{return errors.New("sender: origin still replayable")};return err
   }
  }
  if err=w.dirSync();err!=nil{return err}
- o.Closed=o.Allocated
+ o.Closed++
  return s.writeOrigin(o)
 }
 

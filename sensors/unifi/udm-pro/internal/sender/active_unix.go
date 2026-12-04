@@ -31,6 +31,8 @@ type ActiveConfig struct{
  ManagedReceipts bool
  // LinkReleases uses a reserved header and same-filesystem publication.
  LinkReleases bool
+ // Reserved for the bounded two-artifact writer; not enabled by the runtime.
+ PipelineReleases bool
 }
 type ActiveStats struct{
  Bytes int
@@ -63,7 +65,7 @@ func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  if s==nil||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||
  c.MaxBytes<1||c.MaxBytes>MaxBatchBytes||c.MaxRecords<1||c.MaxRecords>MaxBatchRecords||
  c.RolloverInterval<=0||c.SyncInterval<=0||c.SyncInterval>c.RolloverInterval||
- overlaps(c.Root,s.root)||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
+ overlaps(c.Root,s.root)||c.PipelineReleases||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
  if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
  real,err:=filepath.EvalSymlinks(c.Root);if err!=nil||real!=c.Root{return nil,errors.New("sender: unsafe active root")}
  real,err=filepath.EvalSymlinks(s.root);if err!=nil||real!=s.root{return nil,errors.New("sender: unsafe release root")}
