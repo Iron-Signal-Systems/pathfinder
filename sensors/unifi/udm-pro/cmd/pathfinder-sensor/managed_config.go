@@ -17,6 +17,8 @@ type managedLaneConfig struct{
  ReleaseBytes int64 `json:"release_bytes"`
  RolloverSeconds int64 `json:"rollover_seconds"`
  SyncSeconds int64 `json:"sync_seconds"`
+ AdmissionWaitMS int64 `json:"admission_wait_ms,omitempty"`
+ AdmissionRetryMS int64 `json:"admission_retry_ms,omitempty"`
 }
 type managedConfig struct{
  SensorID string `json:"sensor_id"`
@@ -49,11 +51,15 @@ func(c managedConfig) validate()error{
  for _,name:=range managedStreams{
   l,ok:=c.Lanes[name]
   if !ok||l.BatchBytes<1||l.BatchBytes>8<<20||l.BatchRecords<1||l.BatchRecords>25000||
-   l.ReleaseBytes<int64(l.BatchBytes)+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds{
+   l.ReleaseBytes<int64(l.BatchBytes)+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds||!validAdmissionPolicy(l){
    return fmt.Errorf("invalid managed lane %s",name)
   }
  }
  return nil
+}
+func validAdmissionPolicy(l managedLaneConfig)bool{
+ if l.AdmissionWaitMS==0{return l.AdmissionRetryMS==0}
+ return l.AdmissionWaitMS>=1&&l.AdmissionWaitMS<=30000&&l.AdmissionRetryMS>=1&&l.AdmissionRetryMS<=l.AdmissionWaitMS
 }
 func loadManagedConfig(path string)(managedConfig,error){
  var c managedConfig

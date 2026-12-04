@@ -88,6 +88,20 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  cleanup:=func()error{
   var e error;for _,l:=range lanes{e=errors.Join(e,l.writer.Close())};return e
  }
+ contexts:=map[string]context.Context{}
+ stops:=map[string]context.CancelFunc{}
+ defer func(){for _,cancel:=range stops{cancel()}}()
+ for _,name:=range managedStreams{
+  laneCtx,cancel:=context.WithCancel(ctx)
+  contexts[name]=laneCtx;stops[name]=cancel
+  l:=c.Lanes[name]
+  if l.AdmissionWaitMS>0{
+   lane:=lanes[name]
+   store,err:=sender.NewRetryingProducerStore(lane.writer,laneCtx,time.Duration(l.AdmissionWaitMS)*time.Millisecond,time.Duration(l.AdmissionRetryMS)*time.Millisecond)
+   if err!=nil{return errors.Join(err,cleanup())}
+   lane.store=store;lanes[name]=lane
+  }
+ }
  conn,err:=conntrackhistory.NewRecorder(conntrackhistory.RecorderOptions{Store:lanes["conntrack"].store,SocketBufferBytes:c.ConntrackSocketBytes})
  if err!=nil{return errors.Join(err,cleanup())}
  ident,err:=identityhistory.NewRecorder(identityhistory.RecorderOptions{Store:lanes["identity"].store,LeasePath:c.LeasePath,HostsPath:c.HostsPath,Interval:seconds(c.IdentityIntervalSeconds),OnError:func(err error){warning("identity",err)}})
@@ -95,12 +109,10 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  health,err:=healthhistory.NewRecorder(healthhistory.RecorderOptions{Store:lanes["health"].store,Interval:seconds(c.HealthIntervalSeconds)})
  if err!=nil{return errors.Join(err,conn.Close(),ident.Close(),cleanup())}
  metrics:=capture.NewMetrics(c.Interfaces)
- contexts:=map[string]context.Context{}
- stops:=map[string]context.CancelFunc{}
  var maintenance sync.WaitGroup
  for _,stream:=range managedStreams{
   name:=stream
-  laneCtx,cancel:=context.WithCancel(ctx);contexts[name]=laneCtx;stops[name]=cancel
+  laneCtx,cancel:=contexts[name],stops[name]
   maintenance.Add(1)
   go func(){
    defer maintenance.Done()
@@ -140,5 +152,9 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  for _,cancel:=range stops{cancel()}
  producers.Wait();<-healthDone;maintenance.Wait()
  report("health final",writeHealth(true))
+ for _,name:=range managedStreams{
+  st:=lanes[name].store.PressureStats()
+  fmt.Fprintf(diagnostics,"PATHFINDER_PRODUCER_PRESSURE stream=%s retries=%d expired=%d\n",name,st.Retries,st.Expired)
+ }
  return errors.Join(allErr,conn.Close(),ident.Close(),health.Close(),cleanup())
 }
