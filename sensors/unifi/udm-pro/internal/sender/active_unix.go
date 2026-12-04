@@ -54,6 +54,7 @@ type ActiveWriter struct{
  sealed,poisoned,running bool
  written,released,syncs uint64
  reservation *VolumeReservation
+ releaseAdmission releaseAdmission
 }
 
 func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
@@ -171,7 +172,7 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.dirSync();err!=nil{return err}
  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
  if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
- if _,err=w.spool.publishRelease(w.id,raw,w.cfg.ManagedReceipts);err!=nil{return err}
+ if _,err=w.spool.publishReleaseWithAdmission(w.id,raw,w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
  if err=os.Remove(w.path);err!=nil{return err}
  // Clear only after unlink; failure to sync is terminal so an uncertain
  // directory transaction cannot permit a new active batch.

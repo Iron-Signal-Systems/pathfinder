@@ -145,7 +145,14 @@ func(s *ReleaseSpool) scanReleases(ordered bool)([]string,int64,error){
 // original batch ID across restart. Identical content with distinct batch IDs
 // remains distinct evidence. A successful call proves durable publication.
 func(s *ReleaseSpool) Publish(id string,raw []byte)(Release,error){return s.publishRelease(id,raw,false)}
-func(s *ReleaseSpool) publishRelease(id string,raw []byte,managed bool)(Release,error){
+func(s *ReleaseSpool) publishRelease(id string,raw []byte,managed bool)(Release,error){return s.publishReleaseWithAdmission(id,raw,managed,nil)}
+
+// releaseAdmission belongs only to an exclusive managed ActiveWriter, not
+// a shared ReleaseSpool or arbitrary-ID caller. While that writer owns the
+// origin, peers may retire releases but cannot publish new ones. The bound
+// may overestimate usage; it never grants credit for unobserved deletion.
+type releaseAdmission struct{upper int64;valid bool}
+func(s *ReleaseSpool) publishReleaseWithAdmission(id string,raw []byte,managed bool,admission *releaseAdmission)(Release,error){
  r,err:=releaseFacts(s.sensor,s.stream,s.version,id,raw);if err!=nil{return Release{},err}
  header,err:=json.Marshal(r);if err!=nil{return Release{},err}
  if len(header)>poolMetaLimit{return Release{},errors.New("sender: oversized release metadata")}
@@ -161,9 +168,21 @@ func(s *ReleaseSpool) publishRelease(id string,raw []byte,managed bool)(Release,
   if old!=r||!bytes.Equal(b,raw){return Release{},ErrConflict}
   return r,(&Pool{root:s.root}).syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return Release{},e}
- _,used,err:=s.scanReleases(false);if err!=nil{return Release{},err}
- if used>s.limit||int64(len(artifact))>s.limit-used{return Release{},ErrSpoolCapacity}
- if err=s.budget.write(s.root,uint64(len(artifact)),false,func()error{return (&Pool{root:s.root}).publish(s.path(key),artifact)});err!=nil{return Release{},err}
+ if !managed{admission=nil}
+ need:=int64(len(artifact))
+ var used int64
+ if admission!=nil&&admission.valid&&admission.upper<=s.limit&&need<=s.limit-admission.upper{
+  used=admission.upper
+ }else{
+  _,used,err=s.scanReleases(false);if err!=nil{if admission!=nil{admission.valid=false};return Release{},err}
+  if admission!=nil{admission.upper=used;admission.valid=true}
+ }
+ if used>s.limit||need>s.limit-used{return Release{},ErrSpoolCapacity}
+ if err=s.budget.write(s.root,uint64(len(artifact)),false,func()error{return (&Pool{root:s.root}).publish(s.path(key),artifact)});err!=nil{
+  if admission!=nil{admission.valid=false}
+  return Release{},err
+ }
+ if admission!=nil{admission.upper=used+need}
  return r,nil
 }
 // existingRelease proves an earlier durable stage or settlement before any
