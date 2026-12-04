@@ -19,3 +19,14 @@ func TestLocalBulkSQLFeedbackRequiresSustainedWork(t *testing.T){
     if grow,retire:=f.observe(now.Add(14*time.Second),2,2,8,200000,6);grow||retire{t.Fatal("retirement starts a fresh window")}
     if grow,retire:=f.observe(now.Add(17*time.Second),2,2,8,300000,8);grow||retire{t.Fatal("cooldown before retry")}
 }
+
+func TestLocalBulkSQLFeedbackRebasesOnHostRecovery(t *testing.T){
+    var f localBulkSQLFeedback
+    now:=time.Unix(1000,0)
+    f.observeWithHeadroom(now,8,8,20,0,0,true)
+    f.observeWithHeadroom(now.Add(3*time.Second),8,8,20,90000,12,true)
+    if grow,retire:=f.observeWithHeadroom(now.Add(4*time.Second),8,8,20,120000,16,false);grow||retire{t.Fatal("CPU pressure must stop growth without retirement")}
+    if grow,retire:=f.observeWithHeadroom(now.Add(10*time.Second),8,8,20,300000,40,true);grow||retire{t.Fatal("recovery must measure fresh baseline")}
+    if grow,retire:=f.observeWithHeadroom(now.Add(13*time.Second),8,8,20,420000,56,true);!grow||retire{t.Fatal("fresh saturated baseline must permit controlled probe")}
+    if f.baselineRate!=40000||f.baselineWorkers!=8{t.Fatalf("stale baseline: %+v",f)}
+}
