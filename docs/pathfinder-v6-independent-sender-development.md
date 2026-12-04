@@ -1,6 +1,6 @@
 # Pathfinder V6 and independent sensor sender — development contract
 
-Baseline: benchmark 20, 566e3cc7ac2b47ad580c895111bd45915e5fc337. Preserve the 16-worker A ceiling, 85% A growth threshold, receiver 1–8 and B 1–16. 50k sustained receiver-to-B is the minimum development performance objective; 100k is a backlog recovery stretch objective. Do not mutate accepted SoR or deploy this work before explicit gates.
+Baseline: [RP1 (Reference Point 1)](pathfinder-rp1.md), formerly benchmark 20, 566e3cc7ac2b47ad580c895111bd45915e5fc337. Preserve the 16-worker A ceiling, 85% A growth threshold, receiver 1–8 and B 1–16. 50k sustained receiver-to-B is the minimum development performance objective; 100k is a backlog recovery stretch objective. Do not mutate accepted SoR or deploy this work before explicit gates.
 
 ## Two independent changes
 
