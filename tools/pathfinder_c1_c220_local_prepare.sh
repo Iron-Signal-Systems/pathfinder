@@ -71,7 +71,7 @@ sql postgres "SELECT datname,datallowconn,pg_size_pretty(pg_database_size(datnam
 sql "$clone" "SELECT count(*),coalesce(sum(indexed_record_count),0) FROM pathfinder.sensor_batch_index_completion;"
 run=$(mktemp -d /var/tmp/pathfinder-c1-local-prep.XXXXXXXX)
 echo "PREPARATION_LOG_DIR=$run"
-if [ "$profile" = 5m ] && [ -n "${PATHFINDER_C1_REUSE_ROSTER_SHA:-}" ]; then
+if { [ "$profile" = 5m ] || [ "$profile" = full ]; } && [ -n "${PATHFINDER_C1_REUSE_ROSTER_SHA:-}" ]; then
     old_sha=$PATHFINDER_C1_REUSE_ROSTER_SHA
     old_source=${PATHFINDER_C1_REUSE_SOURCE_COMMIT:-}
     printf '%s\n' "$old_sha" | grep -Eq '^[0-9a-f]{64}$' || fail "invalid prior roster hash"
@@ -85,7 +85,10 @@ if [ "$profile" = 5m ] && [ -n "${PATHFINDER_C1_REUSE_ROSTER_SHA:-}" ]; then
     cp "$old/accepted-roster.json" "$run/accepted-roster.json"
     cp "$old/development-pin" "$run/development-pin"
     [ "$(sha256 -q "$run/accepted-roster.json")" = "$old_sha" ] || fail "copied roster hash mismatch"
-    echo "===== REUSE PINNED 5M SOURCE ROSTER ====="
+    if [ "$profile" = full ]; then
+        [ "$(cat "$run/development-pin")" = "16706 0f7e96e580178056b60dd20ff3788f6b9f2e53ef11894ac6766893ae3a358245" ] || fail "full source pin differs from benchmark 15 inventory"
+    fi
+    echo "===== REUSE PINNED $profile SOURCE ROSTER ====="
     cat "$run/development-pin"
     echo "ROSTER_SHA256=$old_sha"
 elif [ "$profile" = 5m ] || [ "$profile" = full ]; then
