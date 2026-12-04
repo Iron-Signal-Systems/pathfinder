@@ -1,0 +1,163 @@
+//go:build linux || freebsd || darwin
+
+package sender
+
+import (
+ "context"
+ "encoding/binary"
+ "errors"
+ "fmt"
+ "io"
+ "os"
+ "sort"
+ "strings"
+ "syscall"
+ "time"
+)
+
+type pendingHeader struct {
+ d Descriptor
+ staged time.Time
+}
+
+// readHeader checks descriptor identity and on-disk size without reading or
+// decompressing the payload. Admission is advisory; Load still verifies the
+// full immutable artifact before any transmission.
+func(p *Pool) readHeader(key string)(pendingHeader,error){
+ var h pendingHeader
+ if !validDigest(key){return h,ErrConflict}
+ f,err:=os.OpenFile(p.path(key,".batch"),os.O_RDONLY|syscall.O_NOFOLLOW,0)
+ if err!=nil{return h,err}
+ defer f.Close()
+ info,err:=f.Stat();if err!=nil{return h,err}
+ if !info.Mode().IsRegular()||info.Size()<5||info.Size()>MaxBatchBytes+poolMetaLimit+4{return h,errors.New("sender: invalid pending file")}
+ var prefix [4]byte
+ if _,err=io.ReadFull(f,prefix[:]);err!=nil{return h,err}
+ n:=int(binary.BigEndian.Uint32(prefix[:]))
+ if n<1||n>poolMetaLimit||int64(n)>info.Size()-4{return h,errors.New("sender: invalid pending descriptor length")}
+ raw:=make([]byte,n)
+ if _,err=io.ReadFull(f,raw);err!=nil{return h,err}
+ if err=strictJSON(raw,&h.d);err!=nil{return h,err}
+ if err=h.d.validate();err!=nil{return h,err}
+ if batchKey(h.d)!=key||info.Size()!=int64(4+n+h.d.EncodedBytes){return h,ErrConflict}
+ h.staged=info.ModTime()
+ return h,nil
+}
+
+func(p *Pool) pendingHeaders()([]pendingHeader,error){
+ p.mu.Lock();defer p.mu.Unlock()
+ if p.lock==nil{return nil,errors.New("sender: closed pool")}
+ entries,err:=os.ReadDir(p.root);if err!=nil{return nil,err}
+ out:=make([]pendingHeader,0)
+ for _,e:=range entries{
+  if !strings.HasSuffix(e.Name(),".batch"){continue}
+  h,err:=p.readHeader(strings.TrimSuffix(e.Name(),".batch"));if err!=nil{return nil,err}
+  out=append(out,h)
+ }
+ sort.Slice(out,func(i,j int)bool{
+  if out[i].staged.Equal(out[j].staged){return batchKey(out[i].d)<batchKey(out[j].d)}
+  return out[i].staged.Before(out[j].staged)
+ })
+ return out,nil
+}
+
+type DeliveryTransport interface{
+ Deliver(context.Context,Descriptor,[]byte)(Receipt,error)
+}
+type DeliveryEvent struct{
+ Descriptor Descriptor
+ Receipt Receipt
+ Err error
+}
+type DeliveryConfig struct{
+ Workers int
+ PollInterval time.Duration
+ RetryBackoff time.Duration
+ TransferTimeout time.Duration
+ // Report runs on the scheduler coordinator, not delivery workers. It
+ // must return promptly. A nil error means durable local settlement.
+ Report func(DeliveryEvent)
+}
+
+var deliveryStreams=[]string{"observations","conntrack","identity","health"}
+
+// RunDelivery uses one shared bounded worker budget, round-robin admission
+// across independent streams, and per-batch retry deadlines. An idle stream
+// does not reserve workers; observation backlog can use the whole budget.
+// Every retry uses the same durable descriptor and encoded bytes. No producer
+// file is touched. On stop no new work is admitted and in-flight operations
+// finish or time out. Only an authenticated receipt can settle an artifact.
+func(p *Pool) RunDelivery(ctx context.Context,c DeliveryConfig,transport DeliveryTransport)error{
+ if ctx==nil||transport==nil||c.Workers<1||c.Workers>16||c.PollInterval<=0||c.RetryBackoff<=0||c.TransferTimeout<=0{
+  return errors.New("sender: invalid delivery schedule")
+ }
+ p.mu.Lock()
+ if p.lock==nil||p.delivering{p.mu.Unlock();return errors.New("sender: delivery pool not available")}
+ p.delivering=true;p.mu.Unlock()
+ defer func(){p.mu.Lock();p.delivering=false;p.mu.Unlock()}()
+ results:=make(chan DeliveryEvent,c.Workers)
+ active:=map[string]bool{}
+ retry:=map[string]time.Time{}
+ lanes:=make(map[string][]Descriptor,4)
+ cursor:=0
+ ticker:=time.NewTicker(c.PollInterval);defer ticker.Stop()
+ // Use a separate transfer context so operator shutdown drains already
+ // admitted work, bounded by each configured transfer timeout.
+ launch:=func(d Descriptor){
+  key:=batchKey(d);active[key]=true
+  go func(){
+   e:=DeliveryEvent{Descriptor:d}
+   transfer,cancel:=context.WithTimeout(context.WithoutCancel(ctx),c.TransferTimeout)
+   defer cancel()
+   b,err:=p.Load(d)
+   if err==nil{e.Receipt,err=transport.Deliver(transfer,d,b)}
+   if err==nil{err=p.Settle(d,e.Receipt)}
+   e.Err=err
+   results<-e
+  }()
+ }
+ refresh:=func()error{
+  headers,err:=p.pendingHeaders();if err!=nil{return err}
+  lanes=make(map[string][]Descriptor,4)
+  live:=make(map[string]bool,len(headers))
+  for _,h:=range headers{
+   key:=batchKey(h.d);live[key]=true
+   if !active[key]{lanes[h.d.Stream]=append(lanes[h.d.Stream],h.d)}
+  }
+  for key:=range retry{if !live[key]&&!active[key]{delete(retry,key)}}
+  return nil
+ }
+ finish:=func(e DeliveryEvent){
+  key:=batchKey(e.Descriptor);delete(active,key)
+  if e.Err!=nil{retry[key]=time.Now().Add(c.RetryBackoff)}else{delete(retry,key)}
+  if c.Report!=nil{c.Report(e)}
+ }
+ drain:=func(){for len(active)>0{finish(<-results)}}
+ if err:=refresh();err!=nil{return err}
+ for {
+  if ctx.Err()!=nil{drain();return nil}
+  for len(active)<c.Workers&&ctx.Err()==nil{
+   found:=false
+   now:=time.Now()
+   for n:=0;n<len(deliveryStreams);n++{
+    i:=(cursor+n)%len(deliveryStreams);stream:=deliveryStreams[i]
+    queue:=lanes[stream]
+    for j,d:=range queue{
+     key:=batchKey(d)
+     if active[key]||now.Before(retry[key]){continue}
+     lanes[stream]=append(queue[:j],queue[j+1:]...)
+     cursor=(i+1)%len(deliveryStreams)
+     launch(d);found=true;break
+    }
+    if found{break}
+   }
+   if !found{break}
+  }
+  select{
+  case <-ctx.Done():drain();return nil
+  case e:=<-results:finish(e)
+  case <-ticker.C:
+   if err:=refresh();err!=nil{drain();return fmt.Errorf("sender: pending admission: %w",err)}
+  }
+ }
+}

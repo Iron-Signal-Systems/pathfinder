@@ -30,6 +30,7 @@ type Pool struct{
  root string
  limit int64
  lock *os.File
+ delivering bool
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -55,6 +56,7 @@ func OpenPool(root string,limit int64)(*Pool,error){
 func(p *Pool) Close()error{
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return nil}
+ if p.delivering{return errors.New("sender: stop delivery before closing pool")}
  f:=p.lock;p.lock=nil
  return f.Close()
 }
@@ -144,9 +146,9 @@ func(p *Pool) used()(int64,error){
 // Stage returns true if the exact identity was already durably settled.
 // A successful unsettled stage transfers no producer ownership on its own.
 func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
+ b,err:=packArtifact(d,encoded);if err!=nil{return false,err}
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return false,errors.New("sender: closed pool")}
- b,err:=packArtifact(d,encoded);if err!=nil{return false,err}
  key:=batchKey(d)
  if s,e:=p.receipt(key);e==nil{
   if s.Descriptor!=d{return false,ErrConflict}
