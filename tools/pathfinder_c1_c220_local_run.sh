@@ -266,23 +266,25 @@ if [ "$source_mode" = receiver ]; then
     rp=$!
 fi
 sql_done=; writer_done=; b_done=; receiver_done=
+last_wait_sample=-5
 while :; do
     counts=$(query "$clone" "$completion")
     now=$(date +%s)
     elapsed=$((now-start))
     [ "$elapsed" -le "$deadline" ] || fail "${deadline}s acceptance deadline; evidence retained in $run"
     if [ "$counts" = "$expected_completion" ] && [ -z "$sql_done" ]; then sql_done=$now; fi
-    if [ $((elapsed % 5)) -eq 0 ]; then
+    if [ $((elapsed-last_wait_sample)) -ge 5 ]; then
+        last_wait_sample=$elapsed
         query "$clone" "SELECT coalesce(json_agg(row_to_json(s)),'[]'::json) FROM (SELECT application_name,state,wait_event_type,wait_event,count(*) AS sessions FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'pathfinder-c1-local-%' GROUP BY 1,2,3,4) s;" |
             awk -v t="$elapsed" '{print t "\t" $0}' >> "$run/pg-waits.tsv"
     fi
-    verified=$(awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^verified_records=/){split($i,a,"=");v=a[2]}} END{print v+0}' "$run/verifier.log")
+    verified=$(tail -r "$run/verifier.log" | awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^verified_records=/){split($i,a,"=");v=a[2];exit}} END{print v+0}')
     committed=${counts#*|}
     # SQL sample precedes log sample: B may advance between samples.
     pending=$((committed-verified)); [ "$pending" -ge 0 ] || pending=0
     printf 'T+%ss SQL=%s B_VERIFIED=%s B_PENDING=%s\n' "$elapsed" "$counts" "$verified" "$pending" | tee -a "$run/progress.log"
     if [ "$source_mode" = receiver ]; then
-        ready_count=$(awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2]}} END{print v+0}' "$run/receiver.log")
+        ready_count=$(tail -r "$run/receiver.log" | awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2];exit}} END{print v+0}')
         echo "T+${elapsed}s RECEIVER_READY=$ready_count SQL_COMMITTED=$committed B_VERIFIED=$verified"
         if [ -n "$rp" ] && ! kill -0 "$rp" 2>/dev/null; then
             if wait "$rp"; then rp=; receiver_done=$now; else rp=; tail -n 20 "$run/receiver.log"; fail "receiver exited nonzero"; fi
