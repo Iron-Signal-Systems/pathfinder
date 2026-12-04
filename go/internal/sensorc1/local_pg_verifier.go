@@ -69,32 +69,9 @@ func(v *LocalPGVerifier)catalog(ctx context.Context)(map[string][]uint32,error){
       )`).Scan(&db,&role,&safe)
     if err!=nil{return nil,err}
     if db!=CloneDatabase||role!=v.role||!safe{return nil,errors.New("C1 local B: unsafe clone or verifier privileges")}
-    for _,name:=range append([]string{"sensor","sensor_segment","sensor_batch","sensor_batch_index_completion"},localCopyOrder...){
-        var canRead bool
-        if err=v.conn.QueryRow(ctx,"SELECT has_table_privilege(current_user,$1,'SELECT')","pathfinder."+name).Scan(&canRead);err!=nil{return nil,err}
-        if !canRead{return nil,fmt.Errorf("C1 local B: SELECT denied for %s",name)}
-    }
-    types:=map[string][]uint32{}
-    for _,name:=range localCopyOrder{
-        rows,err:=v.conn.Query(ctx,`SELECT a.attname,a.atttypid
-           FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
-           JOIN pg_namespace n ON n.oid=c.relnamespace
-           WHERE n.nspname='pathfinder' AND c.relname=$1 AND a.attnum>0 AND NOT a.attisdropped`,name)
-        if err!=nil{return nil,err}
-        cols:=map[string]uint32{}
-        for rows.Next(){
-            var col string;var oid uint32
-            if err:=rows.Scan(&col,&oid);err!=nil{rows.Close();return nil,err}
-            cols[col]=oid
-        }
-        err=rows.Err();rows.Close();if err!=nil{return nil,err}
-        for _,col:=range sensorsor.Schema[name]{
-            oid:=cols[col]
-            if !localSupportedType(oid){return nil,fmt.Errorf("C1 local B: unexpected catalog %s.%s type %d",name,col,oid)}
-            types[name]=append(types[name],oid)
-        }
-    }
-    return types,nil
+    tables:=append([]string{"sensor","sensor_segment","sensor_batch","sensor_batch_index_completion"},localCopyOrder...)
+    if err=localCatalogPrivileges(ctx,v.conn,tables,false);err!=nil{return nil,err}
+    return localCatalogTypes(ctx,v.conn)
 }
 
 func(v *LocalPGVerifier)VerifyFinalCatalog(ctx context.Context)error{

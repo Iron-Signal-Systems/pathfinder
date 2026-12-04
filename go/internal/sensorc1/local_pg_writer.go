@@ -99,41 +99,9 @@ func(w *LocalPGWriter)preflight(ctx context.Context,role string)error{
     if err!=nil{return err}
     if db!=CloneDatabase||user!=role||!safe{return errors.New("C1 local SQL: unsafe clone/role/session")}
     tables:=append([]string{"sensor_segment","sensor_batch","sensor_batch_index_completion"},localCopyOrder...)
-    for _,table:=range tables{
-        var allowed bool
-        err=w.conn.QueryRow(ctx,`SELECT
-           has_table_privilege(current_user,$1,'SELECT') AND
-           has_table_privilege(current_user,$1,'INSERT') AND
-           NOT has_table_privilege(current_user,$1,'UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') AND
-           NOT has_any_column_privilege(current_user,$1,'UPDATE,REFERENCES')`,
-           "pathfinder."+table).Scan(&allowed)
-        if err!=nil{return err}
-        if !allowed{return fmt.Errorf("C1 local SQL: unsafe append-only privileges for %s",table)}
-    }
-    for _,table:=range localCopyOrder{
-        rows,err:=w.conn.Query(ctx,`
-            SELECT a.attname,a.atttypid FROM pg_attribute a
-            JOIN pg_class c ON c.oid=a.attrelid
-            JOIN pg_namespace n ON n.oid=c.relnamespace
-            WHERE n.nspname='pathfinder' AND c.relname=$1
-              AND a.attnum>0 AND NOT a.attisdropped`,table)
-        if err!=nil{return err}
-        catalog:=map[string]uint32{}
-        for rows.Next(){
-            var name string
-            var oid uint32
-            if err:=rows.Scan(&name,&oid);err!=nil{rows.Close();return err}
-            catalog[name]=oid
-        }
-        err=rows.Err()
-        rows.Close()
-        if err!=nil{return err}
-        for _,name:=range sensorsor.Schema[table]{
-            oid:=catalog[name]
-            if !localSupportedType(oid){return fmt.Errorf("C1 local SQL: unsupported %s.%s type %d",table,name,oid)}
-            w.types[table]=append(w.types[table],oid)
-        }
-    }
+    if err=localCatalogPrivileges(ctx,w.conn,tables,true);err!=nil{return err}
+    w.types,err=localCatalogTypes(ctx,w.conn)
+    if err!=nil{return err}
     return nil
 }
 
