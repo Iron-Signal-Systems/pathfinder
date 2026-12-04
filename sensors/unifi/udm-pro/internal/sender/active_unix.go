@@ -29,6 +29,8 @@ type ActiveConfig struct{
  SyncInterval time.Duration
  Budget *VolumeBudget
  ManagedReceipts bool
+ // LinkReleases uses a reserved header and same-filesystem publication.
+ LinkReleases bool
 }
 type ActiveStats struct{
  Bytes int
@@ -51,7 +53,7 @@ type ActiveWriter struct{
  id,path string
  started,lastSync time.Time
  size,count int
- sealed,poisoned,running bool
+ sealed,poisoned,running,linkedFormat bool
  written,released,syncs uint64
  reservation *VolumeReservation
  releaseAdmission releaseAdmission
@@ -61,13 +63,14 @@ func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  if s==nil||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||
  c.MaxBytes<1||c.MaxBytes>MaxBatchBytes||c.MaxRecords<1||c.MaxRecords>MaxBatchRecords||
  c.RolloverInterval<=0||c.SyncInterval<=0||c.SyncInterval>c.RolloverInterval||
- overlaps(c.Root,s.root){return nil,errors.New("sender: invalid active writer configuration")}
+ overlaps(c.Root,s.root)||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
  if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
  real,err:=filepath.EvalSymlinks(c.Root);if err!=nil||real!=c.Root{return nil,errors.New("sender: unsafe active root")}
  real,err=filepath.EvalSymlinks(s.root);if err!=nil||real!=s.root{return nil,errors.New("sender: unsafe release root")}
  info,err:=os.Lstat(c.Root);if err!=nil{return nil,err}
  if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,errors.New("sender: active root must be private real directory")}
  if err:=c.Budget.checkRoot(c.Root);err!=nil{return nil,err}
+ if c.LinkReleases{if err:=checkLinkVolume(c.Root,s.root);err!=nil{return nil,err}}
  if !sameBudget(c.Budget,s.budget){return nil,errors.New("sender: active and release budget mismatch")}
  f,err:=os.OpenFile(filepath.Join(c.Root,".writer-lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600)
  if err!=nil{return nil,err}
@@ -94,17 +97,18 @@ func(w *ActiveWriter) recover()error{
   if !info.Mode().IsRegular(){return errors.New("sender: unsafe active entry")}
   if strings.HasPrefix(name,".pending-"){if err=os.Remove(filepath.Join(w.cfg.Root,name));err!=nil{return err};continue}
   ext:=filepath.Ext(name);id:=strings.TrimSuffix(name,ext)
-  if (ext!=".active"&&ext!=".sealed")||len(id)!=32||!isHexID(id)||w.id!=""{
+  if (ext!=".active"&&ext!=".sealed"&&ext!=".active2"&&ext!=".sealed2")||len(id)!=32||!isHexID(id)||w.id!=""{
    return fmt.Errorf("sender: unexpected active artifact %q",name)
   }
   if err=w.checkOriginID(id);err!=nil{return err}
-  w.id=id;w.path=filepath.Join(w.cfg.Root,name);w.sealed=ext==".sealed"
-  if info.Size()==0&&!w.sealed{
+  w.id=id;w.path=filepath.Join(w.cfg.Root,name);w.sealed=ext==".sealed"||ext==".sealed2";w.linkedFormat=ext==".active2"||ext==".sealed2"
+  if w.linkedFormat{if !w.cfg.ManagedReceipts{return ErrConflict};if err=checkLinkVolume(w.cfg.Root,w.spool.root);err!=nil{return err}}
+  emptySize:=int64(0);if w.linkedFormat{emptySize=linkedPrefixBytes}
+  if info.Size()==emptySize&&!w.sealed{
    if err=os.Remove(w.path);err!=nil{return err}
-   w.id="";w.path="";continue
+   w.id="";w.path="";w.linkedFormat=false;continue
   }
-  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
-  facts,err:=releaseFacts(w.spool.sensor,w.spool.stream,w.spool.version,id,raw)
+  facts,_,err:=w.readActiveFacts()
   if err!=nil{return fmt.Errorf("sender: retained incomplete or corrupt active batch %s: %w",id,err)}
   w.size=facts.PayloadBytes;w.count=facts.RecordCount
   // Never append to a recovered artifact: the prior process might have
@@ -124,7 +128,8 @@ func isHexID(s string)bool{
  _,err:=hex.DecodeString(s);return err==nil&&s==strings.ToLower(s)
 }
 func(w *ActiveWriter) createLocked(now time.Time)error{
- reservation,err:=w.cfg.Budget.reserve(w.cfg.Root,uint64(w.cfg.MaxBytes),false);if err!=nil{return err}
+ bytesNeeded:=uint64(w.cfg.MaxBytes);if w.cfg.LinkReleases{bytesNeeded+=linkedPrefixBytes}
+ reservation,err:=w.cfg.Budget.reserve(w.cfg.Root,bytesNeeded,false);if err!=nil{return err}
  var key string
  if w.cfg.ManagedReceipts{
   key,err=w.allocateOrigin()
@@ -134,10 +139,15 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
   if _,err=rand.Read(id[:]);err!=nil{return errors.Join(err,reservation.Release())}
   key=hex.EncodeToString(id[:])
  }
- path:=filepath.Join(w.cfg.Root,key+".active")
+ ext:=".active";if w.cfg.LinkReleases{ext=".active2"}
+ path:=filepath.Join(w.cfg.Root,key+ext)
  f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{if w.cfg.ManagedReceipts{w.poisoned=true};return errors.Join(err,reservation.Release())}
  w.reservation=reservation
- w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now
+ w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now;w.linkedFormat=w.cfg.LinkReleases
+ if w.linkedFormat{
+  prefix:=make([]byte,linkedPrefixBytes)
+  n,e:=f.Write(prefix);if e!=nil||n!=len(prefix){w.poisoned=true;if e==nil{e=io.ErrShortWrite};return e}
+ }
  if err=w.dirSync();err!=nil{w.poisoned=true;return err}
  return nil
 }
@@ -150,10 +160,17 @@ func(w *ActiveWriter) syncLocked(now time.Time)error{
 func(w *ActiveWriter) sealLocked()error{
  if w.sealed||w.id==""{return nil}
  if w.poisoned||w.file==nil||w.count==0{return errors.New("sender: unsafe active seal")}
+ if w.linkedFormat{
+  facts,_,err:=w.readActiveFacts();if err!=nil{w.poisoned=true;return err}
+  if facts.PayloadBytes!=w.size||facts.RecordCount!=w.count{w.poisoned=true;return ErrConflict}
+  prefix,err:=linkedHeader(facts);if err!=nil{w.poisoned=true;return err}
+  n,err:=w.file.WriteAt(prefix,0);if err!=nil||n!=len(prefix){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return err}
+ }
  if err:=w.syncLocked(time.Now());err!=nil{return err}
  if err:=w.file.Close();err!=nil{w.file=nil;w.poisoned=true;return err}
  w.file=nil
- destination:=filepath.Join(w.cfg.Root,w.id+".sealed")
+ ext:=".sealed";if w.linkedFormat{ext=".sealed2"}
+ destination:=filepath.Join(w.cfg.Root,w.id+ext)
  // Only the exclusive writer owns this namespace. Reject a conflicting
  // destination instead of replacing a prior identity.
  if _,err:=os.Lstat(destination);!errors.Is(err,os.ErrNotExist){w.poisoned=true;return errors.New("sender: sealed destination exists or cannot be inspected")}
@@ -170,16 +187,22 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.sealLocked();err!=nil{return err}
  // Re-sync namespace before publication on every retry.
  if err:=w.dirSync();err!=nil{return err}
- raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
- if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
- if _,err=w.spool.publishReleaseWithAdmission(w.id,raw,w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
- if err=os.Remove(w.path);err!=nil{return err}
+ if w.linkedFormat{
+  facts,raw,err:=w.readActiveFacts();if err!=nil{return err}
+  if facts.PayloadBytes!=w.size||facts.RecordCount!=w.count{return ErrConflict}
+  if err=w.spool.publishLinkedRelease(w.path,facts,raw,&w.releaseAdmission);err!=nil{return err}
+ }else{
+  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
+  if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
+  if _,err=w.spool.publishReleaseWithAdmission(w.id,raw,w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
+ }
+ if err:=os.Remove(w.path);err!=nil{return err}
  // Clear only after unlink; failure to sync is terminal so an uncertain
  // directory transaction cannot permit a new active batch.
- if err=w.dirSync();err!=nil{w.poisoned=true;return err}
- if err=w.closeOrigin(w.id);err!=nil{w.poisoned=true;return err}
+ if err:=w.dirSync();err!=nil{w.poisoned=true;return err}
+ if err:=w.closeOrigin(w.id);err!=nil{w.poisoned=true;return err}
  w.released+=uint64(w.count)
- w.id="";w.path="";w.size=0;w.count=0;w.sealed=false
+ w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false
  return nil
 }
 func(w *ActiveWriter) Write(record []byte)(int,error){

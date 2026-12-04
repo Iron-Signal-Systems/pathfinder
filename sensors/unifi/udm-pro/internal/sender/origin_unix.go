@@ -128,7 +128,7 @@ func(w *ActiveWriter) closeOrigin(id string)error{
  if err=o.verifyRoot(w.cfg.Root);err!=nil{return err}
  if o.Allocated==o.Closed{return nil}
  if id!=""&&id!=o.id(){return ErrConflict}
- for _,ext:=range []string{".active",".sealed"}{
+ for _,ext:=range []string{".active",".sealed",".active2",".sealed2"}{
   if _,err=os.Lstat(filepath.Join(w.cfg.Root,o.id()+ext));!errors.Is(err,os.ErrNotExist){
    if err==nil{return errors.New("sender: origin still replayable")};return err
   }
