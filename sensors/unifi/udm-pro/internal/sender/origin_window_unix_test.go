@@ -11,9 +11,7 @@ import(
 func TestTwoOriginWindowCannotCloseAcrossReplayableSource(t *testing.T){
  c,s:=activeFixture(t,1<<20);c.ManagedReceipts=true;c.LinkReleases=true
  w,err:=OpenActiveWriter(c,s);if err!=nil{t.Fatal(err)};defer w.Close()
- // Test the origin state machine in isolation. The public single-batch
- // writer intentionally rejects pipeline configuration until recovery and
- // independent sealed publication are implemented.
+ // Test the origin state machine in isolation before exercising runtime.
  w.cfg.PipelineReleases=true
  if err=w.initOrigin();err!=nil{t.Fatal(err)}
  a,err:=w.allocateOrigin();if err!=nil{t.Fatal(err)}
@@ -40,5 +38,8 @@ func TestPipelineOriginUpgradeGate(t *testing.T){
  w.cfg.PipelineReleases=false
  if err=w.Close();err!=nil{t.Fatal(err)}
  c.PipelineReleases=true
- if _,err=OpenActiveWriter(c,s);err==nil{t.Fatal("unfinished pipeline enabled")}
+ w,err=OpenActiveWriter(c,s);if err!=nil{t.Fatal(err)}
+ if err=w.Close();err!=nil{t.Fatal(err)}
+ c.PipelineReleases=false
+ if _,err=OpenActiveWriter(c,s);err==nil{t.Fatal("single batch writer admitted pipeline origin")}
 }

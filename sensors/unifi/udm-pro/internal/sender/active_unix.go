@@ -31,7 +31,7 @@ type ActiveConfig struct{
  ManagedReceipts bool
  // LinkReleases uses a reserved header and same-filesystem publication.
  LinkReleases bool
- // Reserved for the bounded two-artifact writer; not enabled by the runtime.
+ // Optional bounded two-artifact pipeline; requires linked managed mode.
  PipelineReleases bool
 }
 type ActiveStats struct{
@@ -42,6 +42,7 @@ type ActiveStats struct{
  Written uint64
  Released uint64
  Syncs uint64
+ PendingBytes,PendingRecords,PendingBatches int
 }
 // ActiveWriter is an io.Writer for exactly one newline-terminated JSON
 // object per Write. Successful writes are OS-accepted, not fsync receipts;
@@ -59,13 +60,16 @@ type ActiveWriter struct{
  written,released,syncs uint64
  reservation *VolumeReservation
  releaseAdmission releaseAdmission
+ pending []sourceArtifact
+ publishing bool
+ wake chan struct{}
 }
 
 func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  if s==nil||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||
  c.MaxBytes<1||c.MaxBytes>MaxBatchBytes||c.MaxRecords<1||c.MaxRecords>MaxBatchRecords||
  c.RolloverInterval<=0||c.SyncInterval<=0||c.SyncInterval>c.RolloverInterval||
- overlaps(c.Root,s.root)||c.PipelineReleases||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
+ overlaps(c.Root,s.root)||c.PipelineReleases&&!c.LinkReleases||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
  if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
  real,err:=filepath.EvalSymlinks(c.Root);if err!=nil||real!=c.Root{return nil,errors.New("sender: unsafe active root")}
  real,err=filepath.EvalSymlinks(s.root);if err!=nil||real!=s.root{return nil,errors.New("sender: unsafe release root")}
@@ -78,9 +82,10 @@ func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  if err!=nil{return nil,err}
  info,err=f.Stat();if err!=nil||!info.Mode().IsRegular(){f.Close();return nil,errors.New("sender: invalid writer lock")}
  if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
- w:=&ActiveWriter{cfg:c,spool:s,lock:f}
+ w:=&ActiveWriter{cfg:c,spool:s,lock:f,wake:make(chan struct{},1)}
  if err=w.initOrigin();err!=nil{f.Close();return nil,err}
- if err=w.recover();err!=nil{if w.file!=nil{w.file.Close()};f.Close();return nil,err}
+ if c.PipelineReleases{err=w.recoverPipeline()}else{err=w.recover()}
+ if err!=nil{if w.file!=nil{w.file.Close()};f.Close();return nil,err}
  return w,nil
 }
 func(w *ActiveWriter) dirSync()error{return (&Pool{root:w.cfg.Root}).syncDir()}
@@ -207,6 +212,7 @@ func(w *ActiveWriter) Write(record []byte)(int,error){
  line:=bytes.TrimSpace(record)
  if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,errors.New("sender: invalid record JSON")}
  now:=time.Now()
+ if w.cfg.PipelineReleases{return w.writePipelineLocked(record,now)}
  if w.sealed||(w.count>0&&(w.size+len(record)>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){
   if err:=w.flushLocked();err!=nil{return 0,err}
  }
@@ -220,6 +226,7 @@ func(w *ActiveWriter) Write(record []byte)(int,error){
 }
 // Maintain is independently callable and never touches another producer.
 func(w *ActiveWriter) Maintain(now time.Time)error{
+ if w.cfg.PipelineReleases{return w.maintainPipeline(now)}
  w.mu.Lock();defer w.mu.Unlock()
  if w.lock==nil||w.poisoned{return errors.New("sender: active writer not available")}
  if w.sealed||(w.count>0&&(w.size>=w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){return w.flushLocked()}
@@ -241,20 +248,23 @@ func(w *ActiveWriter) RunMaintenance(ctx context.Context,report func(error))erro
    if report!=nil{report(err)}
    if !errors.Is(err,ErrSpoolCapacity)&&!errors.Is(err,ErrVolumeCapacity){return err}
   }
-  select{case <-ctx.Done():return nil;case <-tick.C:}
+  select{case <-ctx.Done():return nil;case <-tick.C:case <-w.wake:}
  }
 }
 func(w *ActiveWriter) Stats()ActiveStats{
  w.mu.Lock();defer w.mu.Unlock()
- return ActiveStats{w.size,w.count,w.id,w.sealed,w.written,w.released,w.syncs}
+ st:=ActiveStats{Bytes:w.size,Records:w.count,BatchID:w.id,Sealed:w.sealed,Written:w.written,Released:w.released,Syncs:w.syncs}
+ for _,src:=range w.pending{st.PendingBytes+=src.size;st.PendingRecords+=src.count;st.PendingBatches++}
+ return st
 }
 // Close flushes the exact current batch if possible. On capacity failure
 // the sealed source remains for recovery. Stop maintenance first.
 func(w *ActiveWriter) Close()error{
  w.mu.Lock();defer w.mu.Unlock()
  if w.lock==nil{return nil}
- if w.running{return errors.New("sender: stop maintenance before close")}
- err:=w.flushLocked()
+ if w.running||w.publishing{return errors.New("sender: stop maintenance and publication before close")}
+ var err error
+ if w.cfg.PipelineReleases{err=w.closePipelineLocked()}else{err=w.flushLocked()}
  if w.file!=nil{err=errors.Join(err,w.file.Sync(),w.file.Close());w.file=nil}
  err=errors.Join(err,w.reservation.Release());w.reservation=nil
  err=errors.Join(err,w.lock.Close());w.lock=nil

@@ -23,7 +23,7 @@ func(s *ProducerStore) Write(b []byte)(int,error){return s.writer.Write(b)}
 func(s *ProducerStore) Close()error{return s.writer.Close()}
 func(s *ProducerStore) Stats()storage.Stats{
  state:=s.writer.Stats()
- stats:=storage.Stats{ActiveBytes:uint64(state.Bytes),CompressionMode:"managed_release"}
+ stats:=storage.Stats{ActiveBytes:uint64(state.Bytes+state.PendingBytes),CompressionMode:"managed_release"}
  lane:=s.writer.spool
  lock,err:=lane.lock(".release-lock",false)
  if err!=nil{stats.CompressionMode="managed_release_stats_unavailable";return stats}
@@ -34,7 +34,7 @@ func(s *ProducerStore) Stats()storage.Stats{
   if !strings.HasSuffix(e.Name(),".release"){continue}
   info,err:=e.Info()
   if err!=nil||!info.Mode().IsRegular()||info.Size()<0||uint64(info.Size())>math.MaxUint64-stats.CompletedBytes{
-   return storage.Stats{ActiveBytes:uint64(state.Bytes),CompressionMode:"managed_release_stats_unavailable"}
+   return storage.Stats{ActiveBytes:uint64(state.Bytes+state.PendingBytes),CompressionMode:"managed_release_stats_unavailable"}
   }
   stats.CompletedBytes+=uint64(info.Size());stats.CompletedSegments++;stats.RawCompletedSegments++
  }
