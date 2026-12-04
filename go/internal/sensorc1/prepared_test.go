@@ -4,6 +4,8 @@ import (
     "bytes"
     "crypto/sha256"
     "encoding/hex"
+    "encoding/json"
+    "reflect"
     "strings"
     "testing"
 
@@ -95,4 +97,30 @@ func TestPreparedTamperRejected(t *testing.T) {
         q.Evidence=&ev
         if err:=ValidatePrepared(q);err==nil{t.Fatal("changed source ordinal accepted")}
     })
+}
+
+
+func TestVerifiedNativeBorrowsOnlyOwnedRawRows(t *testing.T){
+    for stream,c:=range cases{
+        in:=inputFor(stream)
+        in.Payload=append(in.Payload,[]byte(c.raw+"\n")...)
+        sum:=sha256.Sum256(in.Payload)
+        verified,err:=prepareWithVerifiedDigest(in,true,hex.EncodeToString(sum[:]))
+        if err!=nil{t.Fatal(err)}
+        copied,err:=prepare(in,true);if err!=nil{t.Fatal(err)}
+        if !reflect.DeepEqual(verified.Evidence.Tables,copied.Evidence.Tables){t.Fatalf("%s projection differs",stream)}
+        table:=verified.Evidence.Tables[c.table]
+        separate:=copied.Evidence.Tables[c.table]
+        rawIndex:=-1
+        for i,name:=range table.Names{if name=="raw_record"{rawIndex=i}}
+        if rawIndex<0{t.Fatal("raw column missing")}
+        for i,row:=range table.NativeRows{
+            raw:=row[rawIndex].(json.RawMessage)
+            copyRaw:=separate.NativeRows[i][rawIndex].(json.RawMessage)
+            start:=i*(len(c.raw)+1)
+            if &raw[0]!=&in.Payload[start]||&copyRaw[0]==&in.Payload[start]||!bytes.Equal(raw,[]byte(c.raw)){
+                t.Fatalf("%s row %d ownership or byte mismatch",stream,i)
+            }
+        }
+    }
 }
