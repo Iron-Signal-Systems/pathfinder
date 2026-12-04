@@ -270,6 +270,8 @@ func TestActualPostgres18ReceiverReadyConcurrent(t *testing.T){
     // Remove the compressed archive: both consumers must recover using
     // only receiver-published custody. B reads no NDJSON payload.
     if err=os.RemoveAll(root);err!=nil{t.Fatal(err)}
+    // Loss of the advisory hint index must not lose durable READY work.
+    if err=os.Remove(filepath.Join(ready,sensoringest.ReadyHintFilename));err!=nil{t.Fatal(err)}
     _,metrics,err:=RunLocalReceiverWriter(ctx,ready,roster,roster.ManifestSHA256,socket,"pathfinder_app",CloneWriteAuthorization,5*time.Second,LocalPoolOptions{MinWorkers:1,MaxWorkers:8,QueuePerFamily:2,PreparationWorkers:8,BulkGroupRecords:250000})
     if err!=nil{t.Fatal(err)}
     for _,f:=range metrics.Families{if f.CommittedRecords!=0||f.ReplayedRecords!=1{t.Fatalf("READY replay: %+v",f)}}
