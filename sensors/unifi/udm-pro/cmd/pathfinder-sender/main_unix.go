@@ -56,7 +56,10 @@ func run(args []string)error{
  c,err:=loadConfig(*path);if err!=nil{return err}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
  client:=&credentialManager{config:c,checkOnly:*check}
- if err=client.refresh();err!=nil{return err};defer client.Close()
+ if err=client.refresh();err!=nil{
+  if *check||c.CRLSourceURL==""{return err}
+  fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_PKI_SUSPENDED: awaiting current signed CRL or credentials")
+ };defer client.Close()
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_CONFIG_PASS network=false custody=false");return nil}
  // Existing managed producer directories must be initialized first. No
  // legacy ring adoption, active-writer ownership, or capture sockets.
@@ -82,15 +85,18 @@ func run(args []string)error{
  p,err:=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget);if err!=nil{return err}
  if err=p.VerifyPoolSensor(c.SensorID);err!=nil{return errors.Join(err,p.Close())}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ pkiCtx,pkiStop:=context.WithCancel(ctx)
+ pkiDone:=make(chan struct{})
+ go func(){defer close(pkiDone);client.maintain(pkiCtx)}()
  enc:=json.NewEncoder(os.Stdout)
  err=p.RunService(ctx,sender.ServiceConfig{
   Delivery:sender.DeliveryConfig{Workers:c.Workers,PollInterval:secs(c.PollSeconds),RetryBackoff:secs(c.RetrySeconds),TransferTimeout:secs(c.TimeoutSeconds)},
   Rollover:sender.RolloverConfig{Interval:secs(c.RolloverSeconds),MaxReleasesPerIteration:c.MaxReleases,MaxReceiptsPerIteration:c.MaxReceipts},
   HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{
-   if !st.Final{_ = client.refresh()}
    return enc.Encode(struct{sender.ServiceStatus; PKI credentialStatus `json:"pki"`}{st,client.status()})
   },
  },client,lanes...)
+ pkiStop();<-pkiDone
  return errors.Join(err,p.Close())
 }
 func main(){if err:=run(os.Args[1:]);err!=nil{fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_FAILED: %v\n",err);os.Exit(1)}}

@@ -8,6 +8,7 @@ import(
  "crypto/tls"
  "crypto/x509"
  "errors"
+ "os"
  "sync"
  "time"
 
@@ -31,6 +32,8 @@ type credentialStatus struct{
  CRLExpiresAt *time.Time `json:"crl_expires_at,omitempty"`
  ExpiryWarning bool `json:"expiry_warning"`
  Generation uint64 `json:"generation"`
+ CRLSourceState string `json:"crl_source_state"`
+ CRLSourceCheckedAt *time.Time `json:"crl_source_checked_at,omitempty"`
 }
 // credentialManager revalidates explicit credential files at the service
 // health interval. Invalid replacement suspends delivery, not collection
@@ -45,8 +48,10 @@ type credentialManager struct{
  generation uint64
  checked time.Time
  checkOnly bool
+ sourceState string
+ sourceChecked time.Time
 }
-func loadGeneration(c Config)(*credentialGeneration,error){
+func loadGeneration(c Config,override []byte)(*credentialGeneration,error){
  certPEM,err:=readCredential(c.Certificate,false);if err!=nil{return nil,err}
  keyPEM,err:=readCredential(c.PrivateKey,true);if err!=nil{return nil,err}
  defer clear(keyPEM)
@@ -58,7 +63,8 @@ func loadGeneration(c Config)(*credentialGeneration,error){
  ca,err:=readCredential(c.TrustCA,false);if err!=nil{return nil,err}
  roots:=x509.NewCertPool()
  if !roots.AppendCertsFromPEM(ca){return nil,errors.New("invalid explicit receiver CA trust")}
- crl,err:=readCredential(c.ReceiverCRL,false);if err!=nil{return nil,err}
+ crl:=override
+ if crl==nil{crl,err=readCredential(c.ReceiverCRL,false);if err!=nil{return nil,err}}
  policy,err:=sender.ParseRevocationPolicy(crl,now);if err!=nil{return nil,err}
  var intermediate []byte
  if c.ReceiverIntermediates!=""{intermediate,err=readCredential(c.ReceiverIntermediates,false);if err!=nil{return nil,err}}
@@ -71,14 +77,29 @@ func(g *credentialGeneration) close(){
  if g!=nil{g.cancel();g.client.CloseIdleConnections()}
 }
 func(m *credentialManager) refresh()error{
- next,err:=loadGeneration(m.config)
+ // A provisioned checkpoint is the accepted cache in acquisition mode.
+ // Never fall back to an older bootstrap file if a checkpoint exists.
+ var raw []byte
+ if m.config.CRLSourceURL!=""{
+  if _,err:=os.Lstat(m.config.CRLCheckpoint);err==nil{
+   b,e:=readCredential(m.config.CRLCheckpoint,true);if e!=nil{m.suspend();return e};raw=b
+  }else if !errors.Is(err,os.ErrNotExist){m.suspend();return err}
+ }
+ return m.refreshCandidate(raw,false)
+}
+func(m *credentialManager) suspend(){m.mu.Lock();defer m.mu.Unlock();m.checked=time.Now().UTC();m.current.close();m.current=nil}
+func(m *credentialManager) refreshCandidate(raw []byte,remote bool)error{
+ next,err:=loadGeneration(m.config,raw)
  m.mu.Lock();defer m.mu.Unlock()
  m.checked=time.Now().UTC()
  if err==nil&&m.initialized&&(next.caHash!=m.trustHash||next.intermediateHash!=m.intermediateHash){err=errors.New("sender trust anchor changes require controlled restart")}
  if err==nil{err=next.policy.AdvancesFrom(m.previousPolicy)}
  if err==nil{err=checkpointCRL(m.config.CRLCheckpoint,next,m.checkOnly)}
  if err!=nil{
-  next.close();m.current.close();m.current=nil
+  next.close()
+  // An untrusted or unavailable download does not invalidate an already
+  // accepted signed generation. Local validation/expiry still fails closed.
+  if !remote{m.current.close();m.current=nil}
   return err
  }
  if m.current!=nil&&next.certHash==m.current.certHash&&next.caHash==m.current.caHash&&next.crlHash==m.current.crlHash{
@@ -102,7 +123,9 @@ func(m *credentialManager) Deliver(ctx context.Context,d sender.Descriptor,b []b
 }
 func(m *credentialManager) status()credentialStatus{
  m.mu.RLock();defer m.mu.RUnlock()
- st:=credentialStatus{State:"delivery_suspended",LastCheckedAt:m.checked,Generation:m.generation}
+ st:=credentialStatus{State:"delivery_suspended",LastCheckedAt:m.checked,Generation:m.generation,CRLSourceState:m.sourceState}
+ if st.CRLSourceState==""{st.CRLSourceState="not_configured";if m.config.CRLSourceURL!=""{st.CRLSourceState="not_checked"}}
+ if !m.sourceChecked.IsZero(){t:=m.sourceChecked;st.CRLSourceCheckedAt=&t}
  if g:=m.current;g!=nil{
   expiry,crl:=g.expiry.UTC(),g.policy.ExpiresAt().UTC()
   st.ClientExpiresAt=&expiry;st.CRLExpiresAt=&crl
