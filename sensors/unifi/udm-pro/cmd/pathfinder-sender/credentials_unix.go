@@ -97,6 +97,10 @@ func(m *credentialManager) refreshCandidate(raw []byte,remote bool)error{
  checkpointFailed:=false
  if err==nil{err=checkpointCRL(m.config.CRLCheckpoint,next,m.checkOnly);checkpointFailed=err!=nil}
  if err!=nil{
+  // Remember authenticated advancing material even if the persistent
+  // write fails. Do not resume with the older cached generation on the
+  // next local refresh. A process restart still depends on durable state.
+  if checkpointFailed{m.previousPolicy=next.policy}
   next.close()
   // An untrusted or unavailable download does not invalidate an already
   // accepted signed generation. Local validation/expiry still fails closed.

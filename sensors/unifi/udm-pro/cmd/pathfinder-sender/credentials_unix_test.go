@@ -107,9 +107,8 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  raw,err:=fetchCRL(context.Background(),c);if err!=nil{t.Fatal(err)}
  if err=auto.refreshCandidate(raw,true);err!=nil{t.Fatal(err)}
  if err=auto.refreshCandidate(clean,true);err==nil{t.Fatal("remote rollback accepted")}
- // A rollback rejected by the authenticated checkpoint suspends delivery
- // rather than reopening an older generation. The durable newer list
- // is still available for subsequent local refresh.
+ // Rejected older material never replaces the accepted generation.
+ // The durable newer list remains available for local refresh.
  if err=auto.refresh();err!=nil{t.Fatal(err)}
  for _,n:=range []int64{1,2,3}{
   mode.Store(n)
@@ -120,4 +119,14 @@ func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  cached:=&credentialManager{config:c};defer cached.Close()
  if err=cached.refresh();err!=nil{t.Fatal("offline restart failed despite valid checkpoint",err)}
  if cached.status().State!="local_credentials_current"{t.Fatal(cached.status())}
+ // A newly authenticated list whose checkpoint cannot be persisted must
+ // not permit the older on-disk cache to resume delivery.
+ savedPath:=cached.config.CRLCheckpoint
+ cached.config.CRLCheckpoint=filepath.Join(root,"absent-parent","checkpoint.pem")
+ latest:=makeCRL(4,true)
+ if err=cached.refreshCandidate(latest,true);err==nil{t.Fatal("unpersisted update admitted")}
+ cached.config.CRLCheckpoint=savedPath
+ if err=cached.refresh();err==nil{t.Fatal("stale cache resumed after failed checkpoint")}
+ if err=cached.refreshCandidate(latest,true);err!=nil{t.Fatal("checkpoint retry failed",err)}
+ if err=cached.refresh();err!=nil{t.Fatal("persisted update not recovered",err)}
 }
