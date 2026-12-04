@@ -45,6 +45,8 @@ func TestActualReceiverFourLanes(t *testing.T){
  scale,batchRecords:=1,256
  switch profile{case "","screen":case "extended":scale,batchRecords=8,2048;default:t.Fatal("unknown comparison profile")}
  totalRecords:=10496*scale
+ batchBytes,releaseBytes,poolBytes:=1<<20,int64(4<<20),int64(32<<20)
+ if profile=="extended"{batchBytes,releaseBytes,poolBytes=4<<20,32<<20,128<<20}
  pair,err:=tls.LoadX509KeyPair(os.Getenv("PATHFINDER_TEST_CERT"),os.Getenv("PATHFINDER_TEST_KEY"));if err!=nil{t.Fatal(err)}
  ca,err:=os.ReadFile(os.Getenv("PATHFINDER_TEST_CA"));if err!=nil{t.Fatal(err)}
  roots:=x509.NewCertPool();if !roots.AppendCertsFromPEM(ca){t.Fatal("test CA")}
@@ -52,7 +54,7 @@ func TestActualReceiverFourLanes(t *testing.T){
  defer client.CloseIdleConnections()
  root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
  budget,err:=OpenVolumeBudget(filepath.Join(root,"volume"),32<<20,1<<20);if err!=nil{t.Fatal(err)}
- pool,err:=OpenPoolWithBudget(filepath.Join(root,"pool"),128<<20,budget);if err!=nil{t.Fatal(err)}
+ pool,err:=OpenPoolWithBudget(filepath.Join(root,"pool"),poolBytes,budget);if err!=nil{t.Fatal(err)}
  defer pool.Close()
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
  collect,stopCollect:=context.WithCancel(ctx);defer stopCollect()
@@ -61,8 +63,8 @@ func TestActualReceiverFourLanes(t *testing.T){
  want:=map[string]uint64{}
  for i:=range specs{
   l:=&specs[i]
-  l.spool,err=OpenReleaseSpoolWithBudget(filepath.Join(root,"release",l.stream),"sensor-a",l.stream,l.version,32<<20,budget);if err!=nil{t.Fatal(err)}
-  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:4<<20,MaxRecords:batchRecords,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode!="serial",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
+  l.spool,err=OpenReleaseSpoolWithBudget(filepath.Join(root,"release",l.stream),"sensor-a",l.stream,l.version,releaseBytes,budget);if err!=nil{t.Fatal(err)}
+  l.writer,err=OpenActiveWriter(ActiveConfig{Root:filepath.Join(root,"active",l.stream),MaxBytes:batchBytes,MaxRecords:batchRecords,RolloverInterval:time.Minute,SyncInterval:100*time.Millisecond,Budget:budget,ManagedReceipts:true,LinkReleases:mode!="serial",PipelineReleases:mode=="pipeline"},l.spool);if err!=nil{t.Fatal(err)}
   defer l.writer.Close()
   l.store,err=NewRetryingProducerStore(l.writer,collect,10*time.Second,5*time.Millisecond);if err!=nil{t.Fatal(err)}
   spools=append(spools,l.spool);want[l.stream]=uint64(l.count)
