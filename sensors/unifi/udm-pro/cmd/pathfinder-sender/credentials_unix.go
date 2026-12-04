@@ -1,0 +1,110 @@
+//go:build linux || freebsd || darwin
+
+package main
+
+import(
+ "context"
+ "crypto/sha256"
+ "crypto/tls"
+ "crypto/x509"
+ "errors"
+ "sync"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/sender"
+)
+
+type credentialGeneration struct{
+ client *sender.Client
+ policy *sender.RevocationPolicy
+ certHash,caHash,crlHash [32]byte
+ expiry time.Time
+ ctx context.Context
+ cancel context.CancelFunc
+}
+type credentialStatus struct{
+ State string `json:"state"`
+ LastCheckedAt time.Time `json:"last_checked_at"`
+ ClientExpiresAt *time.Time `json:"client_expires_at,omitempty"`
+ CRLExpiresAt *time.Time `json:"crl_expires_at,omitempty"`
+ ExpiryWarning bool `json:"expiry_warning"`
+ Generation uint64 `json:"generation"`
+}
+// credentialManager revalidates explicit credential files at the service
+// health interval. Invalid replacement suspends delivery, not collection
+// or staging. An existing generation is cancelled on change/failure.
+type credentialManager struct{
+ config Config
+ mu sync.RWMutex
+ current *credentialGeneration
+ previousPolicy *sender.RevocationPolicy
+ trustHash [32]byte
+ initialized bool
+ generation uint64
+ checked time.Time
+}
+func loadGeneration(c Config)(*credentialGeneration,error){
+ certPEM,err:=readCredential(c.Certificate,false);if err!=nil{return nil,err}
+ keyPEM,err:=readCredential(c.PrivateKey,true);if err!=nil{return nil,err}
+ defer clear(keyPEM)
+ cert,err:=tls.X509KeyPair(certPEM,keyPEM);if err!=nil{return nil,errors.New("sender client certificate/key mismatch or invalid")}
+ leaf,err:=x509.ParseCertificate(cert.Certificate[0]);if err!=nil{return nil,err}
+ now:=time.Now()
+ if err=validateLeaf(leaf,c.ClientURI,now);err!=nil{return nil,err}
+ cert.Leaf=leaf
+ ca,err:=readCredential(c.TrustCA,false);if err!=nil{return nil,err}
+ roots:=x509.NewCertPool()
+ if !roots.AppendCertsFromPEM(ca){return nil,errors.New("invalid explicit receiver CA trust")}
+ crl,err:=readCredential(c.ReceiverCRL,false);if err!=nil{return nil,err}
+ policy,err:=sender.ParseRevocationPolicy(crl,now);if err!=nil{return nil,err}
+ client,err:=sender.NewClientWithRevocation(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds),policy);if err!=nil{return nil,err}
+ ctx,cancel:=context.WithCancel(context.Background())
+ return &credentialGeneration{client:client,policy:policy,certHash:sha256.Sum256(certPEM),caHash:sha256.Sum256(ca),crlHash:sha256.Sum256(crl),expiry:leaf.NotAfter,ctx:ctx,cancel:cancel},nil
+}
+func(g *credentialGeneration) close(){
+ if g!=nil{g.cancel();g.client.CloseIdleConnections()}
+}
+func(m *credentialManager) refresh()error{
+ next,err:=loadGeneration(m.config)
+ m.mu.Lock();defer m.mu.Unlock()
+ m.checked=time.Now().UTC()
+ if err==nil&&m.initialized&&next.caHash!=m.trustHash{err=errors.New("sender trust anchor changes require controlled restart")}
+ if err==nil{err=next.policy.AdvancesFrom(m.previousPolicy)}
+ if err!=nil{
+  next.close();m.current.close();m.current=nil
+  return err
+ }
+ if m.current!=nil&&next.certHash==m.current.certHash&&next.caHash==m.current.caHash&&next.crlHash==m.current.crlHash{
+  next.close();return nil
+ }
+ m.current.close()
+ m.current=next;m.previousPolicy=next.policy;m.trustHash=next.caHash;m.initialized=true;m.generation++
+ return nil
+}
+func(m *credentialManager) Deliver(ctx context.Context,d sender.Descriptor,b []byte)(sender.Receipt,error){
+ m.mu.RLock();g:=m.current;m.mu.RUnlock()
+ if g==nil||g.ctx.Err()!=nil{return sender.Receipt{},sender.ErrRevocation}
+ delivery,cancel:=context.WithCancel(ctx);defer cancel()
+ stop:=context.AfterFunc(g.ctx,cancel);defer stop()
+ if g.ctx.Err()!=nil{return sender.Receipt{},sender.ErrRevocation}
+ receipt,err:=g.client.Deliver(delivery,d,b)
+ // A generation invalidated during delivery cannot authorize local
+ // reclamation; an already preserved batch is safely replayable.
+ if g.ctx.Err()!=nil{return sender.Receipt{},sender.ErrRevocation}
+ return receipt,err
+}
+func(m *credentialManager) status()credentialStatus{
+ m.mu.RLock();defer m.mu.RUnlock()
+ st:=credentialStatus{State:"delivery_suspended",LastCheckedAt:m.checked,Generation:m.generation}
+ if g:=m.current;g!=nil{
+  expiry,crl:=g.expiry.UTC(),g.policy.ExpiresAt().UTC()
+  st.ClientExpiresAt=&expiry;st.CRLExpiresAt=&crl
+  st.ExpiryWarning=time.Until(expiry)<=30*24*time.Hour||time.Until(crl)<=24*time.Hour
+  if time.Now().Before(expiry)&&time.Now().Before(crl){st.State="local_credentials_current"}
+ }
+ return st
+}
+func(m *credentialManager) Close(){
+ m.mu.Lock();defer m.mu.Unlock()
+ m.current.close();m.current=nil
+}

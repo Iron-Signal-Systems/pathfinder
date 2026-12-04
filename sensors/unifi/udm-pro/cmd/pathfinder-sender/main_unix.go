@@ -4,7 +4,6 @@ package main
 
 import(
  "context"
- "crypto/tls"
  "crypto/x509"
  "encoding/json"
  "errors"
@@ -42,19 +41,6 @@ func validateLeaf(leaf *x509.Certificate,uri string,now time.Time)error{
  for _,eku:=range leaf.ExtKeyUsage{if eku==x509.ExtKeyUsageClientAuth{return nil}}
  return errors.New("sender certificate requires explicit client authentication EKU")
 }
-func newClient(c Config)(*sender.Client,error){
- certPEM,err:=readCredential(c.Certificate,false);if err!=nil{return nil,err}
- keyPEM,err:=readCredential(c.PrivateKey,true);if err!=nil{return nil,err}
- defer clear(keyPEM)
- cert,err:=tls.X509KeyPair(certPEM,keyPEM);if err!=nil{return nil,errors.New("sender client certificate/key mismatch or invalid")}
- leaf,err:=x509.ParseCertificate(cert.Certificate[0]);if err!=nil{return nil,err}
- if err=validateLeaf(leaf,c.ClientURI,time.Now());err!=nil{return nil,err}
- cert.Leaf=leaf
- ca,err:=readCredential(c.TrustCA,false);if err!=nil{return nil,err}
- roots:=x509.NewCertPool()
- if !roots.AppendCertsFromPEM(ca){return nil,errors.New("invalid explicit receiver CA trust")}
- return sender.NewClient(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds))
-}
 func privateDirectory(path string)error{
  real,err:=filepath.EvalSymlinks(path);if err!=nil||real!=path{return errors.New("unsafe custody directory")}
  i,err:=os.Lstat(path);if err!=nil{return err}
@@ -69,7 +55,8 @@ func run(args []string)error{
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
- client,err:=newClient(c);if err!=nil{return err};defer client.CloseIdleConnections()
+ client:=&credentialManager{config:c}
+ if err=client.refresh();err!=nil{return err};defer client.Close()
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_CONFIG_PASS network=false custody=false");return nil}
  // Existing managed producer directories must be initialized first. No
  // legacy ring adoption, active-writer ownership, or capture sockets.
@@ -99,7 +86,10 @@ func run(args []string)error{
  err=p.RunService(ctx,sender.ServiceConfig{
   Delivery:sender.DeliveryConfig{Workers:c.Workers,PollInterval:secs(c.PollSeconds),RetryBackoff:secs(c.RetrySeconds),TransferTimeout:secs(c.TimeoutSeconds)},
   Rollover:sender.RolloverConfig{Interval:secs(c.RolloverSeconds),MaxReleasesPerIteration:c.MaxReleases,MaxReceiptsPerIteration:c.MaxReceipts},
-  HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{return enc.Encode(st)},
+  HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{
+   if !st.Final{_ = client.refresh()}
+   return enc.Encode(struct{sender.ServiceStatus; PKI credentialStatus `json:"pki"`}{st,client.status()})
+  },
  },client,lanes...)
  return errors.Join(err,p.Close())
 }

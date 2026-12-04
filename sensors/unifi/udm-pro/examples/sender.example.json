@@ -23,5 +23,6 @@
   "client_uri": "spiffe://example.invalid/sensors/Gateway",
   "certificate": "/etc/pathfinder/client.pem",
   "private_key": "/etc/pathfinder/client.key",
-  "trust_ca": "/etc/pathfinder/receiver-ca.pem"
+  "trust_ca": "/etc/pathfinder/receiver-ca.pem",
+  "receiver_crl": "/etc/pathfinder/receiver-crl.pem"
 }

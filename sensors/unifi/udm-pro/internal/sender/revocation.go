@@ -63,11 +63,14 @@ func(p *RevocationPolicy) ExpiresAt()time.Time{return p.expires}
 func(p *RevocationPolicy) AdvancesFrom(previous *RevocationPolicy)error{
  if previous==nil{return nil}
  for _,old:=range previous.lists{
+  found:=false
   for _,next:=range p.lists{
    if !bytes.Equal(old.RawIssuer,next.RawIssuer)||!bytes.Equal(old.AuthorityKeyId,next.AuthorityKeyId){continue}
+   found=true
    cmp:=next.Number.Cmp(old.Number)
    if cmp<0||next.ThisUpdate.Before(old.ThisUpdate)||cmp==0&&!bytes.Equal(old.Raw,next.Raw){return ErrRevocation}
   }
+  if !found{return ErrRevocation}
  }
  return nil
 }
