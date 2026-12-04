@@ -259,11 +259,12 @@ host_sample(){
     cpu=$(sysctl -n kern.cp_time 2>/dev/null) || cpu=unavailable
     printf '%s\t%s\n' "$t" "$cpu" >> "$run/host-cpu.tsv"
 }
-host_sample 0
+
 # Retain the exact index definitions, uniqueness and constraint ownership;
 # no index is dropped merely because this finite test does not query it.
 query "$clone" "SELECT n.nspname,c.relname,i.relname,x.indisprimary,x.indisunique,EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conindid=i.oid),pg_relation_size(i.oid),pg_get_indexdef(i.oid) FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' ORDER BY c.relname,i.relname;" > "$run/pg-index-contract.tsv"
 start=$(date +%s)
+host_sample 0
 if [ "$source_mode" = receiver ]; then
     # Start consumers before the receiver so the measurement includes the
     # complete concurrent path, including initial custody publication.
@@ -286,9 +287,15 @@ if [ "$source_mode" = receiver ]; then
     rp=$!
 fi
 sql_done=; writer_done=; b_done=; receiver_done=
-last_wait_sample=-5
+last_wait_sample=0
+verified=0; ready_count=0
 while :; do
-    counts=$(query "$clone" "$completion")
+    # Completion ledger is append-only for the approved isolated writer.
+    # Once all pinned originals are present, stop counting it each second.
+    # The existing independent final SQL reconciliation still runs.
+    if [ -z "$sql_done" ]; then
+        counts=$(query "$clone" "$completion")
+    fi
     now=$(date +%s)
     elapsed=$((now-start))
     [ "$elapsed" -le "$deadline" ] || fail "${deadline}s acceptance deadline; evidence retained in $run"
@@ -299,14 +306,16 @@ while :; do
         query "$clone" "SELECT coalesce(json_agg(row_to_json(s)),'[]'::json) FROM (SELECT application_name,state,wait_event_type,wait_event,count(*) AS sessions FROM pg_stat_activity WHERE datname=current_database() AND application_name LIKE 'pathfinder-c1-local-%' GROUP BY 1,2,3,4) s;" |
             awk -v t="$elapsed" '{print t "\t" $0}' >> "$run/pg-waits.tsv"
     fi
-    verified=$(tail -r "$run/verifier.log" | awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^verified_records=/){split($i,a,"=");v=a[2];exit}} END{print v+0}')
+    sample=$(tail -n 128 "$run/verifier.log" | awk '/^PATHFINDER_C1_LOCAL_B_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^verified_records=/){split($i,a,"=");v=a[2]}} END{if(v!="")print v}')
+    [ -z "$sample" ] || verified=$sample
     committed=${counts#*|}
     # SQL sample precedes log sample: B may advance between samples.
     pending=$((committed-verified)); [ "$pending" -ge 0 ] || pending=0
     printf 'T+%ss SQL=%s B_VERIFIED=%s B_PENDING=%s\n' "$elapsed" "$counts" "$verified" "$pending" | tee -a "$run/progress.log"
     if [ "$source_mode" = receiver ]; then
-        ready_count=$(tail -r "$run/receiver.log" | awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2];exit}} END{print v+0}')
-        echo "T+${elapsed}s RECEIVER_READY=$ready_count SQL_COMMITTED=$committed B_VERIFIED=$verified"
+        sample=$(tail -n 128 "$run/receiver.log" | awk '/^PATHFINDER_C1_RECEIVER_READY_PROGRESS /{for(i=1;i<=NF;i++)if($i~/^records=/){split($i,a,"=");v=a[2]}} END{if(v!="")print v}')
+        [ -z "$sample" ] || ready_count=$sample
+        echo "T+${elapsed}s RECEIVER_READY=$ready_count SQL_COMMITTED=$committed B_VERIFIED=$verified" | tee -a "$run/progress.log"
         if [ -n "$rp" ] && ! kill -0 "$rp" 2>/dev/null; then
             if wait "$rp"; then rp=; receiver_done=$now; else rp=; tail -n 20 "$run/receiver.log"; fail "receiver exited nonzero"; fi
         fi

@@ -104,12 +104,22 @@ func run()error{
     if *mode=="receiver-replay"{
         store,err:=sensoringest.OpenReadyCustody(*readyDir);if err!=nil{return err}
         began:=time.Now()
+        resourceStart:=localProcessUsage()
+        var lastProgress time.Time
         var n,b int64
         summary,err:=sensorc1.ReplayFrozenToReceiver(ctx,*root,r,*manifest,store,*readers,func(receipt sensoringest.CustodyReceipt){
             n+=int64(receipt.RecordCount);b++
-            fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PROGRESS batches=%d records=%d elapsed_seconds=%.6f\n",b,n,time.Since(began).Seconds())
+            now:=time.Now()
+            // The receiver serializes callbacks under its accounting lock.
+            // Coalesce diagnostics, never custody publication or counters.
+            if now.Sub(lastProgress)>=time.Second||n==r.Records{
+                fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PROGRESS batches=%d records=%d elapsed_seconds=%.6f\n",b,n,now.Sub(began).Seconds())
+                lastProgress=now
+            }
         })
         if err!=nil{return err}
+        printSourceMetrics("receiver",summary)
+        printProcessUsage("receiver",resourceStart,summary.Records)
         fmt.Printf("PATHFINDER_C1_RECEIVER_READY_PASS files=%d batches=%d records=%d elapsed_seconds=%.6f readers=%d SQL_writes=0 canonical_accepted=false\n",summary.Files,summary.Batches,summary.Records,time.Since(began).Seconds(),summary.LocalReaderWorkers)
         return nil
     }
@@ -172,8 +182,14 @@ func run()error{
     if *bProof=="relational"{actualReaders,actualPreparers=0,0}
     fmt.Printf("PATHFINDER_C1_LOCAL_B_START files=%d batches=%d records=%d reader_workers=%d preparation_workers_max=%d sql_workers_min=%d sql_workers_max=%d roster_sha256=%s\n",r.Files,r.Batches,r.Records,actualReaders,actualPreparers,*minWorkers,*workers,*rosterSHA)
     resourceStart:=localProcessUsage()
+    var lastBProgress time.Time
     progress:=func(p sensorc1.BVerificationProgress){
-        fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
+        // Both B implementations serialize their progress callbacks.
+        now:=time.Now()
+        if now.Sub(lastBProgress)>=time.Second||p.Records==p.ExpectedRecords{
+            fmt.Printf("PATHFINDER_C1_LOCAL_B_PROGRESS batches=%d verified_records=%d target_records=%d elapsed_seconds=%.6f\n",p.Batches,p.Records,p.ExpectedRecords,p.Elapsed.Seconds())
+            lastBProgress=now
+        }
     }
     var result sensorc1.LocalBResult
     if *bProof=="relational"{
