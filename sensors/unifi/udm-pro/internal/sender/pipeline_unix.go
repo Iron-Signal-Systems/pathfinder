@@ -29,7 +29,7 @@ func(w *ActiveWriter) detachLocked()error{
  if len(w.pending)>=2{return ErrPipelineCapacity}
  if err:=w.sealLocked();err!=nil{return err}
  w.pending=append(w.pending,w.sourceArtifact())
- w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false
+ w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false;w.activeDigest=nil
  w.notifyPipeline()
  return nil
 }
@@ -46,7 +46,7 @@ func(w *ActiveWriter) writePipelineLocked(record []byte,now time.Time)(int,error
  }
  n,err:=w.file.Write(record)
  if err!=nil||n!=len(record){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return n,err}
- w.size+=n;w.count++;w.written++
+ w.acceptRecord(record)
  // Keep active sync progress even while maintenance is publishing the
  // preceding artifact. An accepted record is not retroactively rejected.
  if now.Sub(w.lastSync)>=w.cfg.SyncInterval{_ = w.syncLocked(now)}

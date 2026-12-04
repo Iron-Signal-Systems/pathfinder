@@ -5,6 +5,7 @@ package sender
 import(
  "bytes"
  "encoding/binary"
+ "encoding/hex"
  "encoding/json"
  "errors"
  "os"
@@ -116,4 +117,28 @@ func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,raw []byte,ad
  if err!=nil{if admission!=nil{admission.valid=false};return err}
  if admission!=nil{admission.upper=used+need}
  return nil
+}
+
+// Hash only completely accepted, validated records. The checksum represents
+// the exact input accepted by this writer, not whatever happens to be read
+// from storage later. Never use it as permission to skip publisher proof.
+func(w *ActiveWriter) acceptRecord(record []byte){
+ if w.activeDigest!=nil{_,_=w.activeDigest.Write(record)}
+ w.size+=len(record);w.count++;w.written++
+}
+func(w *ActiveWriter) sealFacts()(Release,error){
+ if w.activeDigest==nil{
+  // Recovered sources have no trusted in-process input digest. Preserve
+  // full recovery parsing and hashing, never reconstruct a live checksum
+  // from an unverified header.
+  facts,_,err:=w.readActiveFacts();if err!=nil{return Release{},err}
+  if facts.PayloadBytes!=w.size||facts.RecordCount!=w.count{return Release{},ErrConflict}
+  return facts,nil
+ }
+ info,err:=w.file.Stat();if err!=nil{return Release{},err}
+ if !info.Mode().IsRegular()||info.Size()!=int64(linkedPrefixBytes+w.size){return Release{},ErrConflict}
+ facts:=Release{SensorID:w.spool.sensor,Stream:w.spool.stream,SchemaVersion:w.spool.version,BatchID:w.id,
+  PayloadSHA256:hex.EncodeToString(w.activeDigest.Sum(nil)),PayloadBytes:w.size,RecordCount:w.count}
+ if err=facts.descriptor().validate();err!=nil{return Release{},err}
+ return facts,nil
 }

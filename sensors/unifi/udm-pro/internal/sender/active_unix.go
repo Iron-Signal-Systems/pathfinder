@@ -6,6 +6,8 @@ import (
  "bytes"
  "context"
  "crypto/rand"
+ "crypto/sha256"
+ "hash"
  "encoding/hex"
  "encoding/json"
  "errors"
@@ -59,6 +61,7 @@ type ActiveWriter struct{
  sealed,poisoned,running,linkedFormat bool
  written,released,syncs uint64
  reservation *VolumeReservation
+ activeDigest hash.Hash
  releaseAdmission releaseAdmission
  pending []sourceArtifact
  publishing bool
@@ -151,7 +154,9 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
  f,err:=os.OpenFile(path,os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW,0600);if err!=nil{if w.cfg.ManagedReceipts{w.poisoned=true};return errors.Join(err,reservation.Release())}
  w.reservation=reservation
  w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now;w.linkedFormat=w.cfg.LinkReleases
+ w.activeDigest=nil
  if w.linkedFormat{
+  w.activeDigest=sha256.New()
   prefix:=make([]byte,linkedPrefixBytes)
   n,e:=f.Write(prefix);if e!=nil||n!=len(prefix){w.poisoned=true;if e==nil{e=io.ErrShortWrite};return e}
  }
@@ -168,8 +173,7 @@ func(w *ActiveWriter) sealLocked()error{
  if w.sealed||w.id==""{return nil}
  if w.poisoned||w.file==nil||w.count==0{return errors.New("sender: unsafe active seal")}
  if w.linkedFormat{
-  facts,_,err:=w.readActiveFacts();if err!=nil{w.poisoned=true;return err}
-  if facts.PayloadBytes!=w.size||facts.RecordCount!=w.count{w.poisoned=true;return ErrConflict}
+  facts,err:=w.sealFacts();if err!=nil{w.poisoned=true;return err}
   prefix,err:=linkedHeader(facts);if err!=nil{w.poisoned=true;return err}
   n,err:=w.file.WriteAt(prefix,0);if err!=nil||n!=len(prefix){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return err}
  }
@@ -201,7 +205,7 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.dirSync();err!=nil{w.poisoned=true;return err}
  if err:=w.closeOrigin(w.id);err!=nil{w.poisoned=true;return err}
  w.released+=uint64(w.count)
- w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false
+ w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false;w.activeDigest=nil
  return nil
 }
 func(w *ActiveWriter) Write(record []byte)(int,error){
@@ -219,7 +223,7 @@ func(w *ActiveWriter) Write(record []byte)(int,error){
  if w.file==nil{if err:=w.createLocked(now);err!=nil{return 0,err}}
  n,err:=w.file.Write(record)
  if err!=nil||n!=len(record){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return n,err}
- w.size+=n;w.count++;w.written++
+ w.acceptRecord(record)
  // Do not return an error for a subsequent release failure after accepting
  // this record. The next maintenance or admission observes the failure.
  return n,nil
