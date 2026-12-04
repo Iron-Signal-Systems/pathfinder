@@ -31,24 +31,53 @@ func linkedHeader(r Release)([]byte,error){
  copy(b[4:],h)
  return b,nil
 }
+// sourceArtifact is an immutable description of one active or sealed
+// source. Once sealed, it can be handed to a publisher without accessing
+// the live writer's mutable batch fields.
+type sourceArtifact struct{
+ path,id string
+ linked,sealed bool
+ size,count int
+}
+func(w *ActiveWriter) sourceArtifact()sourceArtifact{
+ return sourceArtifact{path:w.path,id:w.id,linked:w.linkedFormat,sealed:w.sealed,size:w.size,count:w.count}
+}
 func(w *ActiveWriter) readActiveFacts()(Release,[]byte,error){
- max:=int64(MaxBatchBytes);if w.linkedFormat{max+=linkedPrefixBytes}
- raw,err:=readBounded(w.path,max);if err!=nil{return Release{},nil,err}
+ return w.spool.readSourceFacts(w.sourceArtifact())
+}
+func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,[]byte,error){
+ max:=int64(MaxBatchBytes);if source.linked{max+=linkedPrefixBytes}
+ raw,err:=readBounded(source.path,max);if err!=nil{return Release{},nil,err}
  var prefix []byte
- if w.linkedFormat{
+ if source.linked{
   if len(raw)<=linkedPrefixBytes{return Release{},nil,errors.New("sender: incomplete linked active payload")}
   prefix,raw=raw[:linkedPrefixBytes],raw[linkedPrefixBytes:]
  }
- facts,err:=releaseFacts(w.spool.sensor,w.spool.stream,w.spool.version,w.id,raw)
+ facts,err:=releaseFacts(s.sensor,s.stream,s.version,source.id,raw)
  if err!=nil{return Release{},nil,err}
- // An active2 prefix may be partly written after a crash at sealing. No
- // active2 can have been linked. Recover the payload and rewrite the
- // header. A sealed2 must already have an exact, durable header.
- if w.linkedFormat&&w.sealed{
+ // Active2 cannot have been published; its header may be repaired.
+ // Sealed2 requires exact header equality with the verified payload.
+ if source.linked&&source.sealed{
   expected,err:=linkedHeader(facts)
   if err!=nil||!bytes.Equal(prefix,expected){return Release{},nil,ErrConflict}
  }
  return facts,raw,nil
+}
+// publishSealedSource has no access to live writer state. Its input must
+// be exclusively owned, sealed and fsynced. The caller retains the source
+// until release publication succeeds and closes the origin only after
+// durable unlink. All full source proof remains in this boundary.
+func(s *ReleaseSpool) publishSealedSource(source sourceArtifact,managed bool,admission *releaseAdmission)error{
+ if !source.sealed||source.id==""{return ErrConflict}
+ if source.linked{
+  facts,raw,err:=s.readSourceFacts(source);if err!=nil{return err}
+  if facts.PayloadBytes!=source.size||facts.RecordCount!=source.count{return ErrConflict}
+  return s.publishLinkedRelease(source.path,facts,raw,admission)
+ }
+ raw,err:=readBounded(source.path,MaxBatchBytes);if err!=nil{return err}
+ if len(raw)!=source.size||bytes.Count(raw,[]byte{'\n'})!=source.count{return ErrConflict}
+ _,err=s.publishReleaseWithAdmission(source.id,raw,managed,admission)
+ return err
 }
 
 // publishLinkedRelease accepts a fully verified sealed2 artifact belonging

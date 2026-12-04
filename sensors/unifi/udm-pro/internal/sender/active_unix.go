@@ -189,15 +189,7 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.sealLocked();err!=nil{return err}
  // Re-sync namespace before publication on every retry.
  if err:=w.dirSync();err!=nil{return err}
- if w.linkedFormat{
-  facts,raw,err:=w.readActiveFacts();if err!=nil{return err}
-  if facts.PayloadBytes!=w.size||facts.RecordCount!=w.count{return ErrConflict}
-  if err=w.spool.publishLinkedRelease(w.path,facts,raw,&w.releaseAdmission);err!=nil{return err}
- }else{
-  raw,err:=readBounded(w.path,MaxBatchBytes);if err!=nil{return err}
-  if len(raw)!=w.size||bytes.Count(raw,[]byte{'\n'})!=w.count{return ErrConflict}
-  if _,err=w.spool.publishReleaseWithAdmission(w.id,raw,w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
- }
+ if err:=w.spool.publishSealedSource(w.sourceArtifact(),w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
  if err:=os.Remove(w.path);err!=nil{return err}
  // Clear only after unlink; failure to sync is terminal so an uncertain
  // directory transaction cannot permit a new active batch.
