@@ -63,10 +63,10 @@ jobs:
         run: gofmt -w internal/sensorc1/*.go cmd/pathfinder-c1-frozen-check/*.go cmd/pathfinder-c1-local-dev/*.go
       - name: Unit tests
         working-directory: go
-        run: go test ./internal/sensorc1 ./internal/sensoringest ./internal/sensorreceiver ./cmd/sensor-receiver ./cmd/pathfinder-c1-frozen-check
+        run: go test ./internal/sensorsor ./internal/sensorc1 ./internal/sensoringest ./internal/sensorreceiver ./cmd/sensor-receiver ./cmd/pathfinder-c1-frozen-check
       - name: Race tests
         working-directory: go
-        run: go test -race ./internal/sensorc1 ./internal/sensoringest ./internal/sensorreceiver ./cmd/sensor-receiver ./cmd/pathfinder-c1-frozen-check
+        run: go test -race ./internal/sensorsor ./internal/sensorc1 ./internal/sensoringest ./internal/sensorreceiver ./cmd/sensor-receiver ./cmd/pathfinder-c1-frozen-check
       - name: Vet
         working-directory: go
         run: go vet ./internal/sensorc1 ./internal/sensoringest ./internal/sensorreceiver ./cmd/sensor-receiver ./cmd/pathfinder-c1-frozen-check
