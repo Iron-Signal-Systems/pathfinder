@@ -31,6 +31,7 @@ type Pool struct{
  limit int64
  lock *os.File
  delivering bool
+ rolling bool
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -56,7 +57,7 @@ func OpenPool(root string,limit int64)(*Pool,error){
 func(p *Pool) Close()error{
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return nil}
- if p.delivering{return errors.New("sender: stop delivery before closing pool")}
+ if p.delivering||p.rolling{return errors.New("sender: stop delivery and rollover before closing pool")}
  f:=p.lock;p.lock=nil
  return f.Close()
 }

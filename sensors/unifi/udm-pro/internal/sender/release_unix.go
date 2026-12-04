@@ -8,6 +8,7 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "math"
  "os"
  "path/filepath"
  "sort"
@@ -115,18 +116,19 @@ func(s *ReleaseSpool) load(key string)(Release,[]byte,error){
 func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){
  entries,err:=os.ReadDir(s.root);if err!=nil{return nil,0,err}
  var used int64;var keys []string
+ times:=map[string]int64{}
  for _,e:=range entries{
   name:=e.Name()
   if name==".release-lock"||name==".handoff-lock"||name==".lane"{continue}
   info,err:=e.Info();if err!=nil{return nil,0,err}
   if !info.Mode().IsRegular()||info.Size()<0{return nil,0,errors.New("sender: unsafe release entry")}
   if strings.HasSuffix(name,".release")&&validDigest(strings.TrimSuffix(name,".release")){
-   keys=append(keys,strings.TrimSuffix(name,".release"))
+   key:=strings.TrimSuffix(name,".release");keys=append(keys,key);times[key]=info.ModTime().UnixNano()
   }else if !strings.HasPrefix(name,".pending-"){return nil,0,fmt.Errorf("sender: unknown release entry %q",name)}
-  if info.Size()>s.limit-used{return nil,0,ErrSpoolCapacity}
+  if info.Size()>math.MaxInt64-used{return nil,0,errors.New("sender: release accounting overflow")}
   used+=info.Size()
  }
- sort.Strings(keys)
+ sort.Slice(keys,func(i,j int)bool{if times[keys[i]]==times[keys[j]]{return keys[i]<keys[j]};return times[keys[i]]<times[keys[j]]})
  return keys,used,nil
 }
 // Publish assigns no new identity: the producer must persist and reuse its
@@ -145,7 +147,7 @@ func(s *ReleaseSpool) Publish(id string,raw []byte)(Release,error){
   return r,(&Pool{root:s.root}).syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return Release{},e}
  _,used,err:=s.keysAndUsed();if err!=nil{return Release{},err}
- if int64(len(artifact))>s.limit-used{return Release{},ErrSpoolCapacity}
+ if used>s.limit||int64(len(artifact))>s.limit-used{return Release{},ErrSpoolCapacity}
  if err=(&Pool{root:s.root}).publish(s.path(key),artifact);err!=nil{return Release{},err}
  return r,nil
 }
