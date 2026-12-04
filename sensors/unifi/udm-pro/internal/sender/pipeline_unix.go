@@ -94,6 +94,7 @@ func(w *ActiveWriter) finishSourceLocked(src sourceArtifact)error{
  w.released+=uint64(src.count)
  w.pending[0]=sourceArtifact{}
  w.pending=w.pending[1:]
+ w.signalCapacityLocked()
  return nil
 }
 func(w *ActiveWriter) closePipelineLocked()error{
@@ -191,4 +192,11 @@ func(w *ActiveWriter) runPipelineMaintenance(parent context.Context,report func(
  })},w.wake)
  first:=<-done;cancel()
  return errors.Join(first,<-done)
+}
+
+// Broadcast only after durable source closure. Separate from the
+// publisher's work notification; a waiter cannot consume its wake.
+// Lazy allocation avoids creating a channel on every successful batch.
+func(w *ActiveWriter) signalCapacityLocked(){
+ if w.capacityWake!=nil{close(w.capacityWake);w.capacityWake=nil}
 }

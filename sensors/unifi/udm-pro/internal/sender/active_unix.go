@@ -66,6 +66,7 @@ type ActiveWriter struct{
  pending []sourceArtifact
  publishing bool
  wake chan struct{}
+ capacityWake chan struct{}
 }
 
 func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
@@ -208,8 +209,20 @@ func(w *ActiveWriter) flushLocked()error{
  w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false;w.activeDigest=nil
  return nil
 }
-func(w *ActiveWriter) Write(record []byte)(int,error){
+func(w *ActiveWriter) Write(record []byte)(int,error){return w.writeRecord(record,nil)}
+// Register a capacity waiter under the same lock as the rejection, so
+// a publisher cannot release a slot between rejection and subscription.
+func(w *ActiveWriter) writeRecord(record []byte,wait *<-chan struct{})(n int,err error){
  w.mu.Lock();defer w.mu.Unlock()
+ if wait!=nil{
+  *wait=nil
+  defer func(){
+   if n==0&&errors.Is(err,ErrPipelineCapacity)&&!w.poisoned&&w.lock!=nil{
+    if w.capacityWake==nil{w.capacityWake=make(chan struct{})}
+    *wait=w.capacityWake
+   }
+  }()
+ }
  if w.lock==nil||w.poisoned{return 0,errors.New("sender: active writer not available")}
  if len(record)<2||len(record)>w.cfg.MaxBytes||record[len(record)-1]!='\n'||
  bytes.Count(record,[]byte{'\n'})!=1{return 0,errors.New("sender: invalid record boundary")}
@@ -221,7 +234,7 @@ func(w *ActiveWriter) Write(record []byte)(int,error){
   if err:=w.flushLocked();err!=nil{return 0,err}
  }
  if w.file==nil{if err:=w.createLocked(now);err!=nil{return 0,err}}
- n,err:=w.file.Write(record)
+ n,err=w.file.Write(record)
  if err!=nil||n!=len(record){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return n,err}
  w.acceptRecord(record)
  // Do not return an error for a subsequent release failure after accepting
@@ -273,5 +286,6 @@ func(w *ActiveWriter) Close()error{
  if w.file!=nil{err=errors.Join(err,w.file.Sync(),w.file.Close());w.file=nil}
  err=errors.Join(err,w.reservation.Release());w.reservation=nil
  err=errors.Join(err,w.lock.Close());w.lock=nil
+ w.signalCapacityLocked()
  return err
 }

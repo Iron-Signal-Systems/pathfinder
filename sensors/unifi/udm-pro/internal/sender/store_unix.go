@@ -35,7 +35,11 @@ func NewRetryingProducerStore(w *ActiveWriter,ctx context.Context,limit,interval
 }
 func(s *ProducerStore) Write(b []byte)(int,error){
  if s.retryContext==nil{return s.writer.Write(b)}
- return retryUnaccepted(s.retryContext,s.retryLimit,s.retryInterval,b,s.writer.Write,func(err error)bool{
+ return retryUnacceptedWithWake(s.retryContext,s.retryLimit,s.retryInterval,b,func(b []byte)(int,error,<-chan struct{}){
+  var wake <-chan struct{}
+  n,err:=s.writer.writeRecord(b,&wake)
+  return n,err,wake
+ },func(err error)bool{
   if !errors.Is(err,ErrSpoolCapacity)&&!errors.Is(err,ErrVolumeCapacity){return false}
   s.writer.mu.Lock();defer s.writer.mu.Unlock()
   return s.writer.lock!=nil&&!s.writer.poisoned
