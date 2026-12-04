@@ -20,28 +20,44 @@
       "batch_records": 2500,
       "release_bytes": 1610612736,
       "rollover_seconds": 300,
-      "sync_seconds": 1
+      "sync_seconds": 1,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
     },
     "conntrack": {
       "batch_bytes": 4194304,
       "batch_records": 2500,
       "release_bytes": 67108864,
       "rollover_seconds": 300,
-      "sync_seconds": 1
+      "sync_seconds": 1,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
     },
     "identity": {
       "batch_bytes": 4194304,
       "batch_records": 2500,
       "release_bytes": 33554432,
       "rollover_seconds": 300,
-      "sync_seconds": 1
+      "sync_seconds": 1,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
     },
     "health": {
       "batch_bytes": 4194304,
       "batch_records": 2500,
       "release_bytes": 33554432,
       "rollover_seconds": 300,
-      "sync_seconds": 1
+      "sync_seconds": 1,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
     }
   }
 }

@@ -19,6 +19,7 @@ type managedLaneConfig struct{
  SyncSeconds int64 `json:"sync_seconds"`
  AdmissionWaitMS int64 `json:"admission_wait_ms,omitempty"`
  AdmissionRetryMS int64 `json:"admission_retry_ms,omitempty"`
+ LinkReleases bool `json:"link_releases,omitempty"`
  PipelineReleases bool `json:"pipeline_releases,omitempty"`
 }
 type managedConfig struct{
@@ -58,6 +59,8 @@ func(c managedConfig) validate()error{
  }
  return nil
 }
+// The chosen single-source linked mode is independent of pipeline concurrency.
+func(l managedLaneConfig) linkedPublication()bool{return l.LinkReleases||l.PipelineReleases}
 func validAdmissionPolicy(l managedLaneConfig)bool{
  if l.AdmissionWaitMS==0{return l.AdmissionRetryMS==0&&!l.PipelineReleases}
  return l.AdmissionWaitMS>=1&&l.AdmissionWaitMS<=30000&&l.AdmissionRetryMS>=1&&l.AdmissionRetryMS<=l.AdmissionWaitMS
