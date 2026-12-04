@@ -34,11 +34,13 @@ func run() error {
 	allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
+	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
 	flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
 	if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
+	if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
 		return fmt.Errorf("listen must be a literal, non-wildcard IP address and port")
@@ -52,7 +54,7 @@ func run() error {
 	identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
-	if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
+	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
 	if err != nil { return fmt.Errorf("open custody: %w",err) }
 	handler, err := sensorreceiver.NewHandler(custody,identities)
 	if err != nil { return err }

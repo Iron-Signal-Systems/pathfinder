@@ -159,7 +159,9 @@ func (store *Custody) Preserve(batch Batch) (CustodyReceipt, error) {
 	return receipt, nil
 }
 
-func validateBatch(batch Batch) (int, error) {
+func validateBatch(batch Batch) (int, error) { return validateBatchProfile(batch,false) }
+
+func validateBatchProfile(batch Batch,allowV6 bool) (int,error) {
 	scanner := bufio.NewScanner(bytes.NewReader(batch.Payload))
 	scanner.Buffer(make([]byte, 64*1024), MaxRecordBytes+2)
 	count := 0
@@ -168,7 +170,9 @@ func validateBatch(batch Batch) (int, error) {
 		if count > MaxBatchRecords {
 			return 0, fmt.Errorf("%w: batch exceeds record limit", ErrInvalidBatch)
 		}
-		record, err := Validate(batch.Stream, scanner.Bytes(), batch.SensorID)
+		var record Record
+		var err error
+		if allowV6&&batch.Stream==Observations&&batch.SchemaVersion=="6"{record,err=ValidateV6Observation(scanner.Bytes(),batch.SensorID)}else{record,err=Validate(batch.Stream,scanner.Bytes(),batch.SensorID)}
 		if err != nil {
 			return 0, fmt.Errorf("batch record %d: %w", count, err)
 		}

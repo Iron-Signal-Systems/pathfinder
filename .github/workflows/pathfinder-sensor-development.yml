@@ -12,6 +12,7 @@ on:
       - 'go/internal/sensorreceiver/**'
       - 'go/internal/sensoringest/**'
       - 'go/internal/sensorsor/**'
+      - 'go/cmd/sensor-receiver/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,9 +37,9 @@ jobs:
       - name: Backend shared V6 contract and closed admission gate
         working-directory: go
         run: |
-          GOWORK=off go test -race ./internal/sensoringest ./internal/sensorsor
+          GOWORK=off go test -race ./internal/sensoringest ./internal/sensorsor ./internal/sensorreceiver ./cmd/sensor-receiver
           GOWORK=off go test -run '^$' -bench BenchmarkNativeObservationProjectionV5V6 -benchmem -benchtime=200ms ./internal/sensorsor
-          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensoringest
+          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensoringest ./cmd/sensor-receiver
       - run: go test -v ./internal/observationv6
       - run: go test -run '^$' -bench BenchmarkObservationEncoding -benchmem -benchtime=200ms ./internal/observationv6
       - name: Unprivileged unit and race tests

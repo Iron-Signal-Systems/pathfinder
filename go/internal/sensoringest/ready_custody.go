@@ -34,6 +34,7 @@ const ReadyHintFilename = "ready-hints.log"
 
 type ReadyCustody struct {
     directory string
+    allowV6 bool
     hintMu sync.Mutex
     hintFailed bool
 }
@@ -45,6 +46,14 @@ func OpenReadyCustody(directory string)(*ReadyCustody,error){
     info,err:=os.Lstat(directory);if err!=nil{return nil,err}
     if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0750{return nil,errors.New("ready custody: receiver-owned directory must have mode 0750")}
     return &ReadyCustody{directory:directory},nil
+}
+
+// OpenReadyCustodyV6 is an explicit development admission gate. Only
+// use a dedicated isolated READY directory, not the RP1/live namespace.
+func OpenReadyCustodyV6(directory string)(*ReadyCustody,error){
+ s,err:=OpenReadyCustody(directory);if err!=nil{return nil,err}
+ s.allowV6=true
+ return s,nil
 }
 
 func ReadyKey(sensor string,stream Stream,batch string)(string,error){
@@ -102,7 +111,7 @@ func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int
     if s==nil{return zero,errors.New("ready custody not configured")}
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
-    count,err:=validateBatch(batch);if err!=nil{return zero,err}
+    count,err:=validateBatchProfile(batch,s.allowV6);if err!=nil{return zero,err}
     sum:=sha256.Sum256(batch.Payload)
     digest:=hex.EncodeToString(sum[:])
     if expectedSHA!=""&&(digest!=expectedSHA||count!=expectedCount){return zero,fmt.Errorf("%w: original differs from source pin",ErrInvalidBatch)}
