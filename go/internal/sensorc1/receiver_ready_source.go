@@ -68,6 +68,7 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
     var mu sync.Mutex
     var firstErr error
     fail:=func(e error){mu.Lock();if firstErr==nil{firstErr=e;cancel()};mu.Unlock()}
+    admission:=newPreparationAdmission(prepareMax,localHostCPU,blocked)
     workers:=newLocalAdaptiveGroup(ctx,1,prepareMax,func()int{if blocked!=nil&&blocked()>0{return 0};return len(jobs)},func(retire <-chan struct{},busy func(bool)){
         for{
             if localRetired(retire){return}
@@ -77,9 +78,12 @@ func streamReceiverReady(parent context.Context,dir string,r LocalFrozenRoster,m
             case j,ok:=<-jobs:
                 if !ok{return}
                 busy(true)
+                release,e:=admission.acquire(ctx)
+                if e!=nil{busy(false);fail(e);return}
                 began:=time.Now()
                 plan,e:=prepareReceiverReady(r,j)
                 prep:=time.Since(began)
+                release()
                 began=time.Now()
                 if e==nil{e=emit(plan)}
                 busy(false)
