@@ -102,7 +102,7 @@ func(s *ReleaseSpool) lock(name string,nonblock bool)(*os.File,error){
  return f,nil
 }
 func(s *ReleaseSpool) path(key string)string{return filepath.Join(s.root,key+".release")}
-func(s *ReleaseSpool) load(key string)(Release,[]byte,error){
+func(s *ReleaseSpool) readRelease(key string)(Release,[]byte,error){
  var r Release
  if !validDigest(key){return r,nil,ErrConflict}
  b,err:=readBounded(s.path(key),MaxBatchBytes+poolMetaLimit+4);if err!=nil{return r,nil,err}
@@ -111,12 +111,19 @@ func(s *ReleaseSpool) load(key string)(Release,[]byte,error){
  if n<1||n>poolMetaLimit||n>len(b)-4{return r,nil,errors.New("sender: invalid release header")}
  if err=strictJSON(b[4:4+n],&r);err!=nil{return r,nil,err}
  raw:=b[4+n:]
- got,err:=releaseFacts(r.SensorID,r.Stream,r.SchemaVersion,r.BatchID,raw)
- if err!=nil{return r,nil,err}
- if got!=r||r.SensorID!=s.sensor||r.Stream!=s.stream||r.SchemaVersion!=s.version||batchKey(r.descriptor())!=key{return r,nil,ErrConflict}
+ if r.descriptor().validate()!=nil||len(raw)!=r.PayloadBytes||r.SensorID!=s.sensor||r.Stream!=s.stream||r.SchemaVersion!=s.version||batchKey(r.descriptor())!=key{return r,nil,ErrConflict}
  return r,raw,nil
 }
-func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){
+func(s *ReleaseSpool) load(key string)(Release,[]byte,error){
+ r,raw,err:=s.readRelease(key);if err!=nil{return r,nil,err}
+ got,err:=releaseFacts(r.SensorID,r.Stream,r.SchemaVersion,r.BatchID,raw)
+ if err!=nil{return r,nil,err}
+ if got!=r{return r,nil,ErrConflict}
+ return r,raw,nil
+}
+func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){return s.scanReleases(true)}
+// Publication only needs a byte count, not a sorted backlog snapshot.
+func(s *ReleaseSpool) scanReleases(ordered bool)([]string,int64,error){
  entries,err:=os.ReadDir(s.root);if err!=nil{return nil,0,err}
  var used int64;var keys []string
  times:=map[string]int64{}
@@ -126,12 +133,12 @@ func(s *ReleaseSpool) keysAndUsed()([]string,int64,error){
   info,err:=e.Info();if err!=nil{return nil,0,err}
   if !info.Mode().IsRegular()||info.Size()<0{return nil,0,errors.New("sender: unsafe release entry")}
   if strings.HasSuffix(name,".release")&&validDigest(strings.TrimSuffix(name,".release")){
-   key:=strings.TrimSuffix(name,".release");keys=append(keys,key);times[key]=info.ModTime().UnixNano()
+   if ordered{key:=strings.TrimSuffix(name,".release");keys=append(keys,key);times[key]=info.ModTime().UnixNano()}
   }else if !strings.HasPrefix(name,".pending-"){return nil,0,fmt.Errorf("sender: unknown release entry %q",name)}
   if info.Size()>math.MaxInt64-used{return nil,0,errors.New("sender: release accounting overflow")}
   used+=info.Size()
  }
- sort.Slice(keys,func(i,j int)bool{if times[keys[i]]==times[keys[j]]{return keys[i]<keys[j]};return times[keys[i]]<times[keys[j]]})
+ if ordered{sort.Slice(keys,func(i,j int)bool{if times[keys[i]]==times[keys[j]]{return keys[i]<keys[j]};return times[keys[i]]<times[keys[j]]})}
  return keys,used,nil
 }
 // Publish assigns no new identity: the producer must persist and reuse its
@@ -154,7 +161,7 @@ func(s *ReleaseSpool) publishRelease(id string,raw []byte,managed bool)(Release,
   if old!=r||!bytes.Equal(b,raw){return Release{},ErrConflict}
   return r,(&Pool{root:s.root}).syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return Release{},e}
- _,used,err:=s.keysAndUsed();if err!=nil{return Release{},err}
+ _,used,err:=s.scanReleases(false);if err!=nil{return Release{},err}
  if used>s.limit||int64(len(artifact))>s.limit-used{return Release{},ErrSpoolCapacity}
  if err=s.budget.write(s.root,uint64(len(artifact)),false,func()error{return (&Pool{root:s.root}).publish(s.path(key),artifact)});err!=nil{return Release{},err}
  return r,nil
@@ -199,7 +206,9 @@ func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){
   // Exact source identity is rechecked under the release lock, then only
   // that file is removed. Sender custody or durable receiver ACK survives.
   lock,err:=s.lock(".release-lock",false);if err!=nil{return moved,err}
-  current,b,err:=s.load(key)
+  // Exact descriptor and byte equality against the already fully verified
+  // source is sufficient; do not reparse or rehash every JSON record.
+  current,b,err:=s.readRelease(key)
   if err==nil&&(current!=r||!bytes.Equal(b,raw)){err=ErrConflict}
   if err==nil{err=os.Remove(s.path(key))}
   if err==nil{err=(&Pool{root:s.root}).syncDir()}

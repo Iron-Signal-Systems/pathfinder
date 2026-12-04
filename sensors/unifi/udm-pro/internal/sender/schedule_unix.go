@@ -18,6 +18,7 @@ import (
 type pendingHeader struct {
  d Descriptor
  staged time.Time
+ key string
 }
 
 // readHeader checks descriptor identity and on-disk size without reading or
@@ -40,22 +41,37 @@ func(p *Pool) readHeader(key string)(pendingHeader,error){
  if err=strictJSON(raw,&h.d);err!=nil{return h,err}
  if err=h.d.validate();err!=nil{return h,err}
  if batchKey(h.d)!=key||info.Size()!=int64(4+n+h.d.EncodedBytes){return h,ErrConflict}
- h.staged=info.ModTime()
+ h.staged=info.ModTime();h.key=key
  return h,nil
 }
 
-func(p *Pool) pendingHeaders()([]pendingHeader,error){
- p.mu.Lock();defer p.mu.Unlock()
- if p.lock==nil{return nil,errors.New("sender: closed pool")}
- entries,err:=os.ReadDir(p.root);if err!=nil{return nil,err}
- out:=make([]pendingHeader,0)
+// rebuildHeaders runs under the exclusive pool owner and mu (or before
+// publishing the newly opened pool). The on-disk namespace remains the
+// authority after restart or any uncertain mutation.
+func(p *Pool) rebuildHeaders()error{
+ p.headersValid=false
+ entries,err:=os.ReadDir(p.root);if err!=nil{return err}
+ next:=make(map[string]pendingHeader)
  for _,e:=range entries{
   if !strings.HasSuffix(e.Name(),".batch"){continue}
-  h,err:=p.readHeader(strings.TrimSuffix(e.Name(),".batch"));if err!=nil{return nil,err}
-  out=append(out,h)
+  key:=strings.TrimSuffix(e.Name(),".batch")
+  h,err:=p.readHeader(key);if err!=nil{return err}
+  next[key]=h
  }
+ p.headers=next;p.headersValid=true
+ return nil
+}
+func(p *Pool) pendingHeaders()([]pendingHeader,error){
+ p.mu.Lock()
+ if p.lock==nil{p.mu.Unlock();return nil,errors.New("sender: closed pool")}
+ if !p.headersValid{if err:=p.rebuildHeaders();err!=nil{p.mu.Unlock();return nil,err}}
+ out:=make([]pendingHeader,0,len(p.headers))
+ for _,h:=range p.headers{out=append(out,h)}
+ p.mu.Unlock()
+ // Sort outside the custody lock. Never read payloads or reparse durable
+ // headers during ordinary polling. Load still performs full proof.
  sort.Slice(out,func(i,j int)bool{
-  if out[i].staged.Equal(out[j].staged){return batchKey(out[i].d)<batchKey(out[j].d)}
+  if out[i].staged.Equal(out[j].staged){return out[i].key<out[j].key}
   return out[i].staged.Before(out[j].staged)
  })
  return out,nil

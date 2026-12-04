@@ -37,6 +37,8 @@ type Pool struct{
  // Single exclusive pool owner; all custody mutations hold mu.
  accounted int64
  accountingValid bool
+ headers map[string]pendingHeader
+ headersValid bool
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -60,6 +62,7 @@ func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,erro
  p:=&Pool{root:root,limit:limit,lock:f,budget:budget}
  if err=p.recover();err!=nil{p.Close();return nil,err}
  if _,err=p.used();err!=nil{p.Close();return nil,err}
+ if err=p.rebuildHeaders();err!=nil{p.Close();return nil,err}
  return p,nil
 }
 func(p *Pool) Close()error{
@@ -188,13 +191,21 @@ func(p *Pool) Stage(d Descriptor,encoded []byte)(bool,error){
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
  if old,existing,e:=p.readArtifact(key);e==nil{
   if old!=d||!bytes.Equal(existing,encoded){return false,ErrConflict}
-  return false,p.syncDir()
+  if err=p.syncDir();err!=nil{p.headersValid=false;return false,err}
+  // An uncertain prior publication may have left a durable artifact.
+  // Refresh its advisory membership if the cache was still valid.
+  if p.headersValid{if _,ok:=p.headers[key];!ok{p.headersValid=false}}
+  return false,nil
  }else if !errors.Is(e,os.ErrNotExist){return false,e}
  used,err:=p.used();if err!=nil{return false,err}
  if int64(len(b))+poolMetaLimit>p.limit-used{return false,ErrPoolCapacity}
  err=p.budget.write(p.root,uint64(len(b)),false,func()error{return p.publish(p.path(key,".batch"),b)})
- if err!=nil{p.accountingValid=false;return false,err}
+ if err!=nil{p.accountingValid=false;p.headersValid=false;return false,err}
  p.account(int64(len(b))+poolMetaLimit)
+ if p.headersValid{
+  info,e:=os.Lstat(p.path(key,".batch"))
+  if e!=nil||!info.Mode().IsRegular()||info.Size()!=int64(len(b)){p.headersValid=false}else{p.headers[key]=pendingHeader{d:d,staged:info.ModTime(),key:key}}
+ }
  return false,nil
 }
 // Pending verifies all immutable pending artifacts and returns descriptors.
@@ -246,7 +257,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
   batchSize=info.Size()+poolMetaLimit
  }else if !errors.Is(err,os.ErrNotExist)||!already{return err}
  // Any error after this point may follow partial durable mutation.
- defer func(){if err!=nil{p.accountingValid=false}}()
+ defer func(){if err!=nil{p.accountingValid=false;p.headersValid=false}}()
  if !already{
   b,e:=json.Marshal(settlement{d,r});if e!=nil{return e}
   if len(b)>poolMetaLimit{return ErrReceipt}
@@ -258,7 +269,9 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
   if err=os.Remove(p.path(key,".batch"));err!=nil{return err}
   p.account(-batchSize)
  }
- return p.syncDir()
+ if err=p.syncDir();err!=nil{return err}
+ if p.headersValid{delete(p.headers,key)}
+ return nil
 }
 // Recover validates the namespace and exact settled identities before any
 // cleanup. Pending temporary files were never a published custody boundary.
