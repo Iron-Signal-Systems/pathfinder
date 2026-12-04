@@ -27,6 +27,7 @@ import(
 func TestCredentialReloadAndRevokedReceiver(t *testing.T){
  now:=time.Now().UTC().Truncate(time.Second)
  root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
+ if err=os.Chmod(root,0700);err!=nil{t.Fatal(err)}
  key,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if err!=nil{t.Fatal(err)}
  caT:=&x509.Certificate{SerialNumber:big.NewInt(1),Subject:pkix.Name{CommonName:"test issuer"},SubjectKeyId:[]byte{1,2,3},IsCA:true,BasicConstraintsValid:true,KeyUsage:x509.KeyUsageCertSign|x509.KeyUsageCRLSign,NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour)}
  der,err:=x509.CreateCertificate(rand.Reader,caT,caT,&key.PublicKey,key);if err!=nil{t.Fatal(err)}

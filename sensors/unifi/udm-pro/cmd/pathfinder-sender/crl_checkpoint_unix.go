@@ -41,7 +41,13 @@ func checkpointCRL(path string,g *credentialGeneration,checkOnly bool)error{
   old,err:=sender.ParseHistoricalRevocationPolicy(prior);if err!=nil{return err}
   if err=old.VerifyIssuerSignatures(g.caPEM);err!=nil{return err}
   if err=g.policy.AdvancesFrom(old);err!=nil{return err}
-  if bytes.Equal(prior,g.crlPEM){return nil}
+  if bytes.Equal(prior,g.crlPEM){
+   if checkOnly{return nil}
+   // A previous publication may have returned a directory-sync failure.
+   // Re-establish the durable namespace boundary even on identical retry.
+   dir,err:=os.Open(parent);if err!=nil{return err}
+   return errors.Join(dir.Sync(),dir.Close())
+  }
  }
  if checkOnly{return nil}
  f,err:=os.CreateTemp(parent,".crl-checkpoint-");if err!=nil{return err}
