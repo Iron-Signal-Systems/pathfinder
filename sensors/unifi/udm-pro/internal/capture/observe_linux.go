@@ -4,7 +4,6 @@ package capture
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -36,6 +35,8 @@ type tpacketStats struct {
 // Observe captures Ethernet frames from the requested interfaces, extracts
 // metadata, writes one JSON observation per line, and discards packet contents.
 func Observe(parent context.Context, options Options) error {
+	encode, err := observationEncoder(options.ObservationSchema)
+	if err != nil { return err }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
 	}
@@ -149,7 +150,7 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
-			data, err := json.Marshal(captured.Observation)
+			data, err := encode(captured.Observation)
 			if err != nil {
 				resultErr = fmt.Errorf("encode observation: %w", err)
 				writeEnabled = false

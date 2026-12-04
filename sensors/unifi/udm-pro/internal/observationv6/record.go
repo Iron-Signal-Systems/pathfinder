@@ -1,5 +1,5 @@
 // Package observationv6 defines an experimental protocol-specific evidence
-// encoding. It is not yet wired into live capture or backend ingest.
+// encoding. Experimental capture output is supported; backend admission is not.
 package observationv6
 
 import (
@@ -60,21 +60,42 @@ func kind(o v5.Observed)string{
  if o.Network.Family=="ipv4"||o.Network.Family=="ipv6"{return "other_ip"}
  return "other_l2"
 }
-func present[T any](value,empty T)*T{
- if reflect.DeepEqual(value,empty){return nil}
+// Comparisons in the hot encoder must preserve nil versus initialized
+// empty slices. Use explicit typed checks instead of reflection.
+func presentComparable[T comparable](value,empty T)*T{
+ if value==empty{return nil}
  return &value
 }
+func defaultSlice[T any](v []T)bool{return v!=nil&&len(v)==0}
+func presentDNS(v v5.DNS,d v5.DNS)*v5.DNS{
+ if defaultSlice(v.Additionals)&&defaultSlice(v.Answers)&&defaultSlice(v.Authorities)&&
+ defaultSlice(v.Questions)&&defaultSlice(v.ResponseAddresses)&&defaultSlice(v.ResponseNames)&&
+ v.Authoritative==d.Authoritative&&v.EDNS==d.EDNS&&v.MessageType==d.MessageType&&
+ v.QueryName==d.QueryName&&v.QueryType==d.QueryType&&v.RecursionAvailable==d.RecursionAvailable&&
+ v.RecursionDesired==d.RecursionDesired&&v.ResponseCode==d.ResponseCode&&v.TransactionID==d.TransactionID&&v.Truncated==d.Truncated{return nil}
+ return &v
+}
+func presentEnrichment(v v5.Enrichment)*v5.Enrichment{
+ if defaultSlice(v.SourceNames)&&defaultSlice(v.DestinationNames){return nil}
+ return &v
+}
+func presentTransport(v v5.Transport)*v5.Transport{
+ if v.SourcePort==0&&v.DestinationPort==0&&v.ICMPCode==0&&v.ICMPType==0&&defaultSlice(v.TCPFlags){return nil}
+ return &v
+}
+var defaults=v5.New()
+
 // Positions remain fixed even if an optional structure is absent. Nested
 // DNS resource records and enrichment strings are unchanged in this slice.
-func(r *Record) textFields()[]*string{
- a:=[]*string{&r.SensorID,&r.TimestampSource,&r.Interface,
+func(r *Record) textFields()[27]*string{
+ a:=[27]*string{&r.SensorID,&r.TimestampSource,&r.Interface,
  &r.Context.Direction,&r.Context.NetworkName,&r.Context.SVI,&r.Context.Zone,
  &r.Ethernet.DestinationMAC,&r.Ethernet.EtherType,&r.Ethernet.FrameFormat,
  &r.Ethernet.LLCProtocol,&r.Ethernet.SourceMAC}
- if r.Network!=nil{a=append(a,&r.Network.DestinationIP,&r.Network.Family,&r.Network.Protocol,&r.Network.SourceIP)}else{a=append(a,nil,nil,nil,nil)}
- if r.ARP!=nil{a=append(a,&r.ARP.Operation,&r.ARP.SenderIP,&r.ARP.SenderMAC,&r.ARP.TargetIP,&r.ARP.TargetMAC)}else{a=append(a,nil,nil,nil,nil,nil)}
- if r.DNS!=nil{a=append(a,&r.DNS.MessageType,&r.DNS.QueryName,&r.DNS.QueryType,&r.DNS.ResponseCode,&r.DNS.TransactionID)}else{a=append(a,nil,nil,nil,nil,nil)}
- if r.TLS!=nil{a=append(a,&r.TLS.SNI)}else{a=append(a,nil)}
+ if r.Network!=nil{a[12]=&r.Network.DestinationIP;a[13]=&r.Network.Family;a[14]=&r.Network.Protocol;a[15]=&r.Network.SourceIP}
+ if r.ARP!=nil{a[16]=&r.ARP.Operation;a[17]=&r.ARP.SenderIP;a[18]=&r.ARP.SenderMAC;a[19]=&r.ARP.TargetIP;a[20]=&r.ARP.TargetMAC}
+ if r.DNS!=nil{a[21]=&r.DNS.MessageType;a[22]=&r.DNS.QueryName;a[23]=&r.DNS.QueryType;a[24]=&r.DNS.ResponseCode;a[25]=&r.DNS.TransactionID}
+ if r.TLS!=nil{a[26]=&r.TLS.SNI}
  return a
 }
 func(r *Record) packText(){
@@ -103,14 +124,14 @@ func FromV5(o v5.Observation)(Record,error){
  if o.SchemaVersion!=v5.SchemaVersion||o.ObservedAt.IsZero(){return Record{},fmt.Errorf("v6 invalid source version or time")}
  ns:=o.ObservedAt.UnixNano()
  if !time.Unix(0,ns).Equal(o.ObservedAt){return Record{},fmt.Errorf("v6 timestamp outside int64 nanosecond range")}
- d:=v5.New()
+ d:=defaults
  x:=o.Observed
  r:=Record{SchemaVersion:Version,Kind:kind(x),SensorID:o.SensorID,TimestampNS:ns,
  TimestampSource:o.TimestampSource,Interface:x.Interface,InterfaceIndex:x.InterfaceIndex,
  CapturedLength:x.CapturedLength,Context:o.Context,Ethernet:x.Ethernet,
- Network:present(x.Network,d.Observed.Network),ARP:present(x.ARP,d.Observed.ARP),
- DNS:present(x.DNS,d.Observed.DNS),TLS:present(x.TLS,d.Observed.TLS),
- Enrichment:present(o.Enrichment,d.Enrichment)}
+ Network:presentComparable(x.Network,d.Observed.Network),ARP:presentComparable(x.ARP,d.Observed.ARP),
+ DNS:presentDNS(x.DNS,d.Observed.DNS),TLS:presentComparable(x.TLS,d.Observed.TLS),
+ Enrichment:presentEnrichment(o.Enrichment)}
  t:=x.Transport
  residual:=t
  switch r.Kind{
@@ -122,7 +143,7 @@ func FromV5(o v5.Observation)(Record,error){
  case "icmp":
   r.ICMP=&ICMP{Type:t.ICMPType,Code:t.ICMPCode};residual.ICMPType=0;residual.ICMPCode=0
  }
- r.Residual=present(residual,d.Observed.Transport)
+ r.Residual=presentTransport(residual)
  r.packText()
  return r,nil
 }

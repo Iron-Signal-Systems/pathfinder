@@ -96,6 +96,7 @@ func observe(args []string) error {
 	var names stringList
 	flags.Var(&names, "interface", "interface to observe; may be repeated")
 
+	schema := flags.String("observation-schema", "5", "observation format: 5 or experimental 6 (stdout only)")
 	count := flags.Int("count", 0, "stop after this many observations; 0 runs until interrupted")
 	outputDir := flags.String("output-dir", "", "rolling JSONL output directory; empty writes to stdout")
 	segmentSize := flags.String("segment-size", "1GiB", "maximum completed segment size")
@@ -120,6 +121,7 @@ func observe(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if err := validateObservationOutput(*schema,*outputDir); err != nil { return err }
 	if len(names) == 0 {
 		return fmt.Errorf("observe requires at least one --interface")
 	}
@@ -275,6 +277,7 @@ func observe(args []string) error {
 	}
 
 	captureErr := capture.Observe(ctx, capture.Options{
+		ObservationSchema: *schema,
 		Count:             *count,
 		Interfaces:        []string(names),
 		Metrics:           metrics,
