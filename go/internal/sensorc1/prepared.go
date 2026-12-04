@@ -4,7 +4,6 @@
 package sensorc1
 
 import (
-    "bufio"
     "bytes"
     "crypto/sha256"
     "encoding/hex"
@@ -88,14 +87,19 @@ func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prep
     }
     evidence := sensorsor.New()
     if native{evidence=sensorsor.NewNative()}
+    if native&&verifiedDigest!=""{evidence=sensorsor.NewNativeBorrowedRaw()}
     ctx := sensorsor.Context{SensorUUID:in.SensorUUID, BatchUUID:in.BatchUUID, StartOrdinal:1}
-    scanner := bufio.NewScanner(bytes.NewReader(in.Payload))
-    scanner.Buffer(make([]byte, 64<<10), sensoringest.MaxRecordBytes+2)
-    for scanner.Scan() {
+    // Split the exclusively owned batch directly into LF-delimited
+    // records. No scanner buffer or per-record raw copy is necessary
+    // on verified native paths. Unverified callers still get raw copies.
+    remaining:=in.Payload
+    for len(remaining)>0 {
+        raw,rest,found:=bytes.Cut(remaining,[]byte{'\n'})
+        if !found||len(raw)==0||len(raw)>sensoringest.MaxRecordBytes{return zero,errors.New("C1 prepare: invalid record framing or size")}
+        remaining=rest
         if evidence.Count >= sensoringest.MaxBatchRecords {
             return zero, errors.New("C1 prepare: record limit exceeded")
         }
-        raw := scanner.Bytes()
         if native{
             if err:=evidence.AppendValidatedNative(string(in.Stream),ctx,in.SegmentOrdinalStart+int64(evidence.Count),raw,in.SensorID);err!=nil{
                 return zero,fmt.Errorf("C1 prepare: native record %d: %w",evidence.Count+1,err)
@@ -109,7 +113,6 @@ func prepareWithVerifiedDigest(in Input,native bool,verifiedDigest string) (Prep
             }
         }
     }
-    if err := scanner.Err(); err != nil { return zero, fmt.Errorf("C1 prepare: scan: %w", err) }
     if evidence.Count == 0 { return zero, errors.New("C1 prepare: empty input") }
     digest:=verifiedDigest
     if digest==""{sum:=sha256.Sum256(in.Payload);digest=hex.EncodeToString(sum[:])}
