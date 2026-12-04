@@ -72,3 +72,5 @@ jobs:
           assert {k: v["release_bytes"] for k, v in p["lanes"].items()} == s["release_bytes"]
           assert len(p["lanes"]) == 4
           PY
+      - name: Isolated installer failure injection
+        run: python3 deploy/test_installer.py

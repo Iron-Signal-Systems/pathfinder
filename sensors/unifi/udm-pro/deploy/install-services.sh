@@ -48,7 +48,9 @@ done
 grep -Fx 'TARGET=linux/arm64' "$package/BUILD-INFO" >/dev/null || fail "wrong package target"
 # Require prior operator-controlled staging. No adoption of unknown data.
 for d in "$root" "$root/bin" "$root/config" "$root/pki" "$root/pki-state" "$root/custody"; do private_dir "$d"; done
-[ "$(findmnt -n -o TARGET -T "$root")" != / ] || fail "dedicated persistent data mount required; verify target storage"
+mount_target=$(findmnt -n -o TARGET -T "$root") || fail "cannot resolve custody mount"
+[ -n "$mount_target" ] && [ "$mount_target" != / ] || fail "dedicated persistent data mount required; verify target storage"
+[ "$(findmnt -n -o TARGET -T "$root/custody")" = "$mount_target" ] || fail "custody must use the approved data mount"
 for binary in pathfinder-sensor pathfinder-sender; do
  regular "$root/bin/$binary"
  [ "$(stat -c '%u:%a' "$root/bin/$binary")" = 0:700 ] || fail "unsafe installed binary permissions"
@@ -131,7 +133,7 @@ case "$action" in
   inactive "$sensor"; inactive "$sender"; disabled "$sensor"; disabled "$sender"; preflight
   printf '%s\n' "Operator must independently verify legacy collector stopped and observation scope is not duplicated." >&2
   approve ACTIVATE_ISOLATED_PATHFINDER_TEST
-  unit_exact "$sensor"; unit_exact "$sender"; disabled "$sensor"; disabled "$sender"
+  unit_exact "$sensor"; unit_exact "$sender"; inactive "$sensor"; inactive "$sender"; disabled "$sensor"; disabled "$sender"
   # Never enable at boot here. Failure stops only the two verified units.
   systemctl start "$sensor" || { systemctl stop "$sensor"; fail "sensor start failed"; }
   if ! systemctl start "$sender"; then
@@ -146,6 +148,7 @@ case "$action" in
  rollback)
   unit_exact "$sensor"; unit_exact "$sender"
   approve ROLLBACK_PATHFINDER_SERVICES
+  unit_exact "$sensor"; unit_exact "$sender"
   systemctl stop "$sender" "$sensor"
   inactive "$sender"; inactive "$sensor"
   # Disable only these exact verified managed units, never legacy units.
