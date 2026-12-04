@@ -99,12 +99,26 @@ func completeBulkBatches(ctx context.Context,tx pgx.Tx,plans []sensorsor.BatchSQ
     ids:=make([]string,0,len(plans))
     counts:=make([]int64,0,len(plans))
     for _,b:=range plans{ids=append(ids,b.BatchUUID);counts=append(counts,int64(b.Evidence.Count))}
-    tag,err:=tx.Exec(ctx,`INSERT INTO pathfinder.sensor_batch_index_completion
-        (batch_id,indexed_record_count,indexer_version)
+    // Publish notifications directly from the completion rows inserted
+    // by this transaction. No second identity array or extra SQL trip.
+    // Each notification is under PostgreSQL's 8 KiB payload limit.
+    var completed int64
+    err:=tx.QueryRow(ctx,`WITH inserted AS (
+        INSERT INTO pathfinder.sensor_batch_index_completion
+            (batch_id,indexed_record_count,indexer_version)
         SELECT batch_id::uuid,record_count,'sensorsor-copy-v1'
-        FROM unnest($1::text[],$2::bigint[]) AS x(batch_id,record_count)`,ids,counts)
+        FROM unnest($1::text[],$2::bigint[]) AS x(batch_id,record_count)
+        RETURNING batch_id
+    ), chunks AS (
+        SELECT string_agg(batch_id::text,',' ORDER BY ord) AS payload,count(*) AS n
+        FROM (SELECT batch_id,row_number() OVER (ORDER BY batch_id) AS ord FROM inserted) x
+        GROUP BY (ord-1)/200
+    ), notices AS MATERIALIZED (
+        SELECT pg_notify('pathfinder_c1_commit_ready',payload),n FROM chunks
+    )
+    SELECT coalesce(sum(n),0)::bigint FROM notices`,ids,counts).Scan(&completed)
     if err!=nil{return err}
-    if tag.RowsAffected()!=int64(len(plans)){return errors.New("C1 bulk SQL: incomplete completion insert")}
+    if completed!=int64(len(plans)){return errors.New("C1 bulk SQL: incomplete completion insert")}
     return nil
 }
 
@@ -277,16 +291,6 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     }
     began=time.Now()
     if err=completeBulkBatches(ctx,tx,fresh);err!=nil{return result,err}
-    // PostgreSQL delivers NOTIFY only if this transaction commits.
-    // Send bounded identity hints in one SQL round trip. They are not
-    // acceptance proof: B independently reads the completion ledger.
-    if len(fresh)>0{
-        ids:=make([]string,len(fresh))
-        for i,b:=range fresh{ids[i]=b.BatchUUID}
-        if _,err=tx.Exec(ctx,`SELECT pg_notify('pathfinder_c1_commit_ready',string_agg(id,',' ORDER BY ord))
-            FROM unnest($1::text[]) WITH ORDINALITY AS x(id,ord)
-            GROUP BY (ord-1)/200`,ids);err!=nil{return result,err}
-    }
     result.CompletionTime=time.Since(began)
     began=time.Now()
     if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},fmt.Errorf("C1 bulk SQL: commit uncertain; reconcile every original: %w",err)}
