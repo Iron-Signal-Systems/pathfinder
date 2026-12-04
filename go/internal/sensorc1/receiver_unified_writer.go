@@ -282,7 +282,7 @@ func runUnifiedReceiverWriter(parent context.Context,dir string,r LocalFrozenRos
     start:=time.Now()
     a:=newUnifiedReadyA(ctx,cancel,limits,summary)
     var feedback localBulkSQLFeedback
-    workers:=newLocalAdaptiveGroupWithFeedback(ctx,o.MinWorkers,o.MaxWorkers,a.pending,func(retire <-chan struct{},busy func(bool)){
+    workers:=newLocalAdaptiveGroupWithGrowthCPU(ctx,o.MinWorkers,o.MaxWorkers,a.pending,func(retire <-chan struct{},busy func(bool)){
         w,e:=factory(ctx);if e!=nil{a.fail(e);return}
         if w==nil{a.fail(errors.New("C1 unified A: nil SQL worker"));return}
         a.mu.Lock();a.metrics.WorkersOpened++;a.mu.Unlock()
@@ -296,7 +296,7 @@ func runUnifiedReceiverWriter(parent context.Context,dir string,r LocalFrozenRos
         }
     },localHostCPU,func(now time.Time,n,busy,pending int,headroom bool)(bool,bool){
         return feedback.observeWithHeadroom(now,n,busy,pending,a.finishedRecords.Load(),a.finishedUnits.Load(),headroom)
-    })
+    },localUnifiedAGrowthCPU)
     if e:=a.discover(dir,originals,maxWait);e!=nil{a.fail(e)}
     a.closeSource()
     stats:=workers.drain()

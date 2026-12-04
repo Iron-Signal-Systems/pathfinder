@@ -35,6 +35,10 @@ The coordinator holds only pinned original identities, grouped by segment and fa
 
 The receiver and B remain separate processes and security identities. The earlier receiver CPU/backlog admission still applies; separate preparation admission is not used for READY A. Benchmark the change on the unchanged full roster and tuned PostgreSQL; verify original coverage, no replay on a fresh clone, queue bounds, per-stage resource use and B lag. The unified path is not canonical acceptance.
 
+## Unified A CPU growth experiment after benchmark 18
+
+Operator approved raising only READY unified A's host CPU growth threshold from 75% to 85%. Growth still requires eligible demand and existing throughput feedback. At or above 85% no new workers are admitted by the adaptive controller; the existing two-high-sample pressure and two-fresh-low-sample recovery rules remain. Active workers finish their work; this is not a hard CPU cap. Receiver admission, independent B (75% growth), legacy pools, database durability and resource credits are unchanged. The SQL worker ceiling remains separately configurable; a pool already at its ceiling cannot benefit from a higher growth threshold alone. Report the actual configured worker ceiling and the new growth_cpu_threshold log field. Compare full-run wall throughput and co-service headroom rather than peak rate.
+
 ## Future live multi-sensor admission contract
 
 Use bounded aggregate and per-source admission credits in bytes and batches. Schedule fairly among eligible source/family lanes, accounting for batch size and cost so a noisy source cannot starve quiet ones. A source unable to advance must not block unrelated sources. The number of registered or connected sensors must not multiply SQL connection, memory or worker ceilings. Overload is handled through explicit backpressure and durable receiver custody, not drops or false acknowledgements. Bound retry behavior and preserve exact identities, deduplication, source coverage, recovery and independent B reconciliation. Do not report canonical acceptance until the approved evidence and verification gates pass.

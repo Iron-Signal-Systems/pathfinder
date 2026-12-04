@@ -123,3 +123,26 @@ func TestLocalAdaptiveFeedbackDelayedSampleCannotRetireTwice(t *testing.T){
     low.sequence++
     if retire,grow:=f.observe(low);retire||!grow{t.Fatal("sustained recovery did not allow growth")}
 }
+
+func TestUnifiedAGrowthThresholdIsolated(t *testing.T){
+    var a,b localAdaptiveCPUFeedback
+    sample:=func(seq uint64,cpu float64,known bool)localCPUSample{
+        return localCPUSample{sequence:seq,busy:cpu,known:known}
+    }
+    for _,cpu:=range []float64{74,75,80,84.9,85,90}{
+        a,b=localAdaptiveCPUFeedback{},localAdaptiveCPUFeedback{}
+        _,ag:=a.observeWithGrowthCPU(sample(1,cpu,true),localUnifiedAGrowthCPU)
+        _,bg:=b.observe(sample(1,cpu,true))
+        if ag!=(cpu<85)||bg!=(cpu<75){t.Fatalf("cpu=%v A=%t B=%t",cpu,ag,bg)}
+    }
+    a=localAdaptiveCPUFeedback{}
+    a.observeWithGrowthCPU(sample(1,86,true),localUnifiedAGrowthCPU)
+    retire,grow:=a.observeWithGrowthCPU(sample(2,86,true),localUnifiedAGrowthCPU)
+    if !retire||grow{t.Fatal("A pressure guard was weakened")}
+    if _,grow=a.observeWithGrowthCPU(sample(3,82,true),localUnifiedAGrowthCPU);grow{t.Fatal("A recovered without two fresh samples")}
+    for i:=0;i<10;i++{
+        if _,grow=a.observeWithGrowthCPU(sample(3,82,true),localUnifiedAGrowthCPU);grow{t.Fatal("cached sample authorized recovery")}
+    }
+    if _,grow=a.observeWithGrowthCPU(sample(4,82,true),localUnifiedAGrowthCPU);!grow{t.Fatal("A sustained headroom did not authorize growth")}
+    if _,grow=a.observeWithGrowthCPU(sample(5,0,false),localUnifiedAGrowthCPU);grow{t.Fatal("missing telemetry authorized growth")}
+}

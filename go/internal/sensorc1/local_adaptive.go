@@ -17,6 +17,7 @@ type localAdaptiveGroup struct {
     pending func() int
     run func(<-chan struct{},func(bool))
     sample func() localCPUSample
+    growthCPU float64 // per-pool host CPU growth threshold
     feedback func(time.Time,int,int,int,bool)(bool,bool) // optional SQL-only performance feedback
     mu sync.Mutex
     wg sync.WaitGroup
@@ -31,6 +32,9 @@ const (
     localAdaptiveIdleRetire = 30*time.Second
     localAdaptiveRecoverySamples = 2
     localAdaptiveHighSamples = 2
+    localAdaptiveDefaultGrowthCPU = 75.0
+    localAdaptiveHighCPU = 85.0
+    localUnifiedAGrowthCPU = 85.0
 )
 // One fresh sample per decision interval. A cached observation must not
 // repeatedly retire workers. Once pressure has caused retirement, wait
@@ -42,6 +46,9 @@ type localAdaptiveCPUFeedback struct {
     recovering bool
 }
 func(f *localAdaptiveCPUFeedback)observe(s localCPUSample)(retire,grow bool){
+    return f.observeWithGrowthCPU(s,localAdaptiveDefaultGrowthCPU)
+}
+func(f *localAdaptiveCPUFeedback)observeWithGrowthCPU(s localCPUSample,growthCPU float64)(retire,grow bool){
     cpu,known:=s.busy,s.known
     if !known{
         f.high=0;f.low=0;f.recovering=true
@@ -50,20 +57,20 @@ func(f *localAdaptiveCPUFeedback)observe(s localCPUSample)(retire,grow bool){
     if !f.seen||s.sequence!=f.last{
         f.seen=true;f.last=s.sequence
         switch {
-        case cpu>=85:
+        case cpu>=localAdaptiveHighCPU:
             f.high++;f.low=0
             if f.high>=localAdaptiveHighSamples{
                 f.recovering=true
                 return true,false
             }
-        case cpu<75:
+        case cpu<growthCPU:
             f.high=0;f.low++
             if f.low>=localAdaptiveRecoverySamples{f.recovering=false}
         default:
             f.high=0;f.low=0
         }
     }
-    return false,cpu<75&&!f.recovering
+    return false,cpu<growthCPU&&!f.recovering
 }
 
 
@@ -74,7 +81,12 @@ func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()
     return newLocalAdaptiveGroupWithFeedback(ctx,min,max,pending,run,sample,nil)
 }
 func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool))*localAdaptiveGroup{
-    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,
+    return newLocalAdaptiveGroupWithGrowthCPU(ctx,min,max,pending,run,sample,feedback,localAdaptiveDefaultGrowthCPU)
+}
+// Only READY unified A opts in to the higher growth threshold. Other
+// callers retain the original 75% behavior and the same pressure guard.
+func newLocalAdaptiveGroupWithGrowthCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool),growthCPU float64)*localAdaptiveGroup{
+    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,growthCPU:growthCPU,
         active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
     for i:=0;i<min;i++{g.startLocked()}
@@ -121,7 +133,7 @@ func(g *localAdaptiveGroup)control(){
         case <-tick.C:
             pending:=g.pending()
             sample:=g.sample()
-            retire,grow:=feedback.observe(sample)
+            retire,grow:=feedback.observeWithGrowthCPU(sample,g.growthCPU)
             now:=time.Now()
             g.mu.Lock()
             if draining&&len(g.active)==0{g.mu.Unlock();return}
@@ -152,7 +164,7 @@ func(g *localAdaptiveGroup)control(){
             g.mu.Unlock()
             if report{
                 lastReport=now
-                fmt.Printf("PATHFINDER_C1_SQL_ADAPTIVE workers=%d busy=%d eligible=%d available=%d cpu_percent=%.1f cpu_known=%t cpu_growth=%t throughput_growth=%t added=%t\n",after,busy,pending,available,sample.busy,sample.known,grow&&!retire,sqlGrow&&!sqlRetire,after>before)
+                fmt.Printf("PATHFINDER_C1_SQL_ADAPTIVE workers=%d busy=%d eligible=%d available=%d cpu_percent=%.1f cpu_known=%t cpu_growth=%t throughput_growth=%t added=%t growth_cpu_threshold=%.1f\n",after,busy,pending,available,sample.busy,sample.known,grow&&!retire,sqlGrow&&!sqlRetire,after>before,g.growthCPU)
             }
         }
     }
