@@ -39,6 +39,8 @@ type Pool struct{
  accountingValid bool
  headers map[string]pendingHeader
  headersValid bool
+ receipts map[string]map[string]Descriptor
+ receiptsValid bool
 }
 type settlement struct{
  Descriptor Descriptor `json:"descriptor"`
@@ -63,6 +65,7 @@ func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,erro
  if err=p.recover();err!=nil{p.Close();return nil,err}
  if _,err=p.used();err!=nil{p.Close();return nil,err}
  if err=p.rebuildHeaders();err!=nil{p.Close();return nil,err}
+ if err=p.rebuildReceipts();err!=nil{p.Close();return nil,err}
  return p,nil
 }
 func(p *Pool) Close()error{
@@ -257,7 +260,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
   batchSize=info.Size()+poolMetaLimit
  }else if !errors.Is(err,os.ErrNotExist)||!already{return err}
  // Any error after this point may follow partial durable mutation.
- defer func(){if err!=nil{p.accountingValid=false;p.headersValid=false}}()
+ defer func(){if err!=nil{p.accountingValid=false;p.headersValid=false;p.receiptsValid=false}}()
  if !already{
   b,e:=json.Marshal(settlement{d,r});if e!=nil{return e}
   if len(b)>poolMetaLimit{return ErrReceipt}
@@ -271,6 +274,7 @@ func(p *Pool) Settle(d Descriptor,r Receipt)(err error){
  }
  if err=p.syncDir();err!=nil{return err}
  if p.headersValid{delete(p.headers,key)}
+ if p.receiptsValid{p.indexReceipt(key,d)}
  return nil
 }
 // Recover validates the namespace and exact settled identities before any

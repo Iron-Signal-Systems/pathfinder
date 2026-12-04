@@ -185,25 +185,25 @@ func(p *Pool) CompactReceipts(s *ReleaseSpool,max int)(int,error){
  if err=(&Pool{root:s.root}).syncDir();err!=nil{return 0,err}
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return 0,errors.New("sender: closed pool")}
- entries,err:=os.ReadDir(p.root);if err!=nil{return 0,err}
+ if !p.receiptsValid{if err=p.rebuildReceipts();err!=nil{return 0,err}}
+ bucket:=p.receipts[receiptLane(o.Sensor,o.Stream,o.Version)]
  removed:=0
+ if len(bucket)==0{return 0,nil}
  if err=p.syncDir();err!=nil{return 0,err}
- for _,e:=range entries{
+ // The index selects candidates only. Read and validate the exact receipt
+ // again before deletion, and preserve the source/pool absence gates.
+ for key,d:=range bucket{
   if removed>=max{break}
-  if !strings.HasSuffix(e.Name(),".ack"){continue}
-  key:=strings.TrimSuffix(e.Name(),".ack")
-  ack,err:=p.receipt(key);if err!=nil{return removed,err}
-  d:=ack.Descriptor
-  if d.SensorID!=o.Sensor||d.Stream!=o.Stream||d.SchemaVersion!=o.Version{continue}
   seq,ok:=o.sequence(d.BatchID);if !ok||seq>o.Closed{continue}
-  if _,err=os.Lstat(s.path(key));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
-  if _,err=os.Lstat(p.path(key,".batch"));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,err}
-  info,err:=e.Info();if err!=nil{return removed,err}
-  if err=os.Remove(p.path(key,".ack"));err!=nil{p.accountingValid=false;return removed,errors.Join(err,p.syncDir())}
-  p.account(-info.Size())
-  removed++
+  if _,err=os.Lstat(s.path(key));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,errors.Join(err,p.syncDir())}
+  if _,err=os.Lstat(p.path(key,".batch"));err==nil{continue}else if !errors.Is(err,os.ErrNotExist){return removed,errors.Join(err,p.syncDir())}
+  ack,e:=p.receipt(key)
+  if e!=nil||ack.Descriptor!=d{p.receiptsValid=false;return removed,errors.Join(e,ErrReceipt,p.syncDir())}
+  info,e:=os.Lstat(p.path(key,".ack"));if e!=nil{p.receiptsValid=false;return removed,errors.Join(e,p.syncDir())}
+  if err=os.Remove(p.path(key,".ack"));err!=nil{p.accountingValid=false;p.receiptsValid=false;return removed,errors.Join(err,p.syncDir())}
+  p.account(-info.Size());delete(bucket,key);removed++
  }
- err=p.syncDir();if err!=nil{p.accountingValid=false}
+ err=p.syncDir();if err!=nil{p.accountingValid=false;p.receiptsValid=false}
  return removed,err
 }
 
