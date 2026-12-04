@@ -27,7 +27,7 @@ In pathfinder-ingest:
 
     pathfinder_v6_receiver_enable="NO"
     pathfinder_v6_receiver_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
-    pathfinder_v6_receiver_flags="-listen RECEIVER_IP:9443 -server-cert /path/to/server.pem -server-key /path/to/server.key -client-ca /path/to/client-ca.pem -client-crl /path/to/client-crls.pem -client-crl-state-dir /var/db/pathfinder-v6-crl -workers 8 -identities /path/to/identities.json -ready-dir /var/db/pathfinder-v6-ready"
+    pathfinder_v6_receiver_flags="-listen RECEIVER_IP:9443 -server-cert /path/to/server.pem -server-key /path/to/server.key -client-ca /path/to/client-ca.pem -client-crl /path/to/client-crls.pem -client-crl-state-dir /var/db/pathfinder-v6-crl -min-workers 1 -max-workers 8 -identities /path/to/identities.json -ready-dir /var/db/pathfinder-v6-ready"
 
 In pathfinder-sor:
 
@@ -45,3 +45,5 @@ Only after operator acceptance of these checks, use service pathfinder_v6_receiv
 50k records/s target, 100k stretch, final B lag <=60s (preferred <=30s) measured on the C220, with RP1 unchanged. CI proves component/integration behavior, not actual FreeBSD service operation, PKI revocation, UDM firmware compatibility or hardware throughput.
 
 For automatic retrieval add `-client-crl-url https://APPROVED_HOST/APPROVED_PATH -client-crl-source-ca /path/to/distribution-ca.pem -client-crl-refresh 1m`. A remote outage retains the previously validated bundle only until its signed NextUpdate. Local mode requires the provisioned seed path to remain current. Native target and HTTPS source acceptance remain required.
+
+Receiver admission defaults to 1–8 concurrent authenticated batch requests, increasing only on sustained busy responses with known CPU headroom below 75%, with a slower probe after flat throughput. It retires idle capacity after 30 seconds. Fixed `-workers N` remains available for comparison. HTTP/TLS connection counts are not the batch worker count. No queue is added; a saturated receiver returns retryable 503, without reading/decompressing the batch. FreeBSD host CPU measurement and sender retry behavior require hardware acceptance.

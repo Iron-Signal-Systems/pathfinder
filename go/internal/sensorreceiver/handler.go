@@ -5,6 +5,7 @@ package sensorreceiver
 import (
 	"compress/gzip"
  "crypto/tls"
+ "context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +32,7 @@ type BatchCustody interface {
 type Handler struct {
 	custody    BatchCustody
 	identities IdentityPolicy
-	slots      chan struct{}
+	admission *batchAdmission
  verifyPeer func(tls.ConnectionState) error
 }
 
@@ -42,7 +43,12 @@ func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, erro
 // NewBoundedHandler bounds batch processing (not TCP handshake concurrency).
 // verifyPeer is rechecked on every request, including reused TLS connections.
 func NewBoundedHandler(custody BatchCustody, identities IdentityPolicy, workers int, verifyPeer func(tls.ConnectionState)error) (*Handler,error) {
- if workers<1||workers>8{return nil,fmt.Errorf("receiver workers must be 1-8")}
+ return NewAdaptiveHandler(custody,identities,workers,workers,verifyPeer)
+}
+
+// NewAdaptiveHandler uses the HTTP request goroutines as workers. No additional queue.
+func NewAdaptiveHandler(custody BatchCustody,identities IdentityPolicy,minWorkers,maxWorkers int,verifyPeer func(tls.ConnectionState)error)(*Handler,error){
+ admission,err:=newBatchAdmission(minWorkers,maxWorkers);if err!=nil{return nil,err}
  if custody == nil { return nil, fmt.Errorf("custody required") }
 	if len(identities) == 0 { return nil, fmt.Errorf("at least one sensor identity is required") }
 	copyMap := make(IdentityPolicy, len(identities))
@@ -54,7 +60,7 @@ func NewBoundedHandler(custody BatchCustody, identities IdentityPolicy, workers 
 		if strings.TrimSpace(id) == "" || strings.ContainsAny(id, " \t\r\n") { return nil, fmt.Errorf("invalid configured sensor identity") }
 		copyMap[uri] = id
 	}
-	return &Handler{custody: custody, identities: copyMap, slots: make(chan struct{}, workers), verifyPeer:verifyPeer}, nil
+	return &Handler{custody: custody, identities: copyMap, admission: admission, verifyPeer:verifyPeer}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,13 +77,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		replyError(w,http.StatusForbidden,"sensor_identity_mismatch")
 		return
 	}
-	select {
-	case h.slots <- struct{}{}:
-		defer func(){ <- h.slots }()
-	default:
-		replyError(w,http.StatusServiceUnavailable,"receiver_busy")
-		return
-	}
+	if !h.admission.acquire(){
+  w.Header().Set("Retry-After","1")
+  replyError(w,http.StatusServiceUnavailable,"receiver_busy")
+  return
+ }
+ defer h.admission.release()
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-ndjson" {
 		replyError(w,http.StatusUnsupportedMediaType,"unsupported_media_type")
@@ -134,7 +139,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	w.Header().Set("Content-Type","application/json")
+	h.admission.completed(int64(len(body)))
+ w.Header().Set("Content-Type","application/json")
 	w.Header().Set("Cache-Control","no-store")
 	status:=http.StatusCreated
 	result:="preserved"
@@ -146,6 +152,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Indexed bool `json:"indexed"`
 	}{Status:result,Receipt:receipt,Indexed:false})
 }
+
+// MaintainAdmission must run once for the life of an adaptive receiver.
+func(h *Handler) MaintainAdmission(ctx context.Context){h.admission.maintain(ctx)}
 
 func (h *Handler) authenticatedSensor(r *http.Request) (string,bool) {
 	if r.TLS == nil || !r.TLS.HandshakeComplete || len(r.TLS.VerifiedChains)==0 || len(r.TLS.PeerCertificates)==0 { return "",false }

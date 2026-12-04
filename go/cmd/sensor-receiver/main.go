@@ -37,7 +37,9 @@ func run() error {
  crlCA := flag.String("client-crl-source-ca","","dedicated HTTPS distribution trust anchors")
  crlInterval := flag.Duration("client-crl-refresh",time.Minute,"remote CRL refresh interval (10s-1h)")
  intermediateFile := flag.String("client-intermediates", "", "optional issuer intermediate CA PEM bundle (not trust anchors)")
- workers := flag.Int("workers",8,"maximum concurrent batch requests (1-8)")
+ workers := flag.Int("workers",0,"legacy fixed concurrency (1-8; mutually exclusive with adaptive bounds)")
+ minWorkers := flag.Int("min-workers",1,"minimum adaptive receiver concurrency (1-8)")
+ maxWorkers := flag.Int("max-workers",8,"maximum adaptive receiver concurrency (1-8)")
  allowFile := flag.String("identities", "", "JSON map of allowed URI SAN -> sensor ID")
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
@@ -45,7 +47,10 @@ func run() error {
 	flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
 	if *crlState==""||(*crlURL=="")!=(*crlCA=="")||*crlInterval<10*time.Second||*crlInterval>time.Hour{return fmt.Errorf("invalid client CRL state/source configuration")}
- if *crlFile==""||*workers<1||*workers>8{return fmt.Errorf("client-crl and workers 1-8 required")}
+ fixed,adaptive:=false,false
+ flag.Visit(func(f *flag.Flag){switch f.Name{case "workers":fixed=true;case "min-workers","max-workers":adaptive=true}})
+ if fixed{if adaptive||*workers<1||*workers>8{return fmt.Errorf("invalid fixed worker configuration")};*minWorkers=*workers;*maxWorkers=*workers}
+ if *crlFile==""||*minWorkers<1||*maxWorkers>8||*minWorkers>*maxWorkers{return fmt.Errorf("client-crl and worker bounds 1-8 required")}
  if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
@@ -75,7 +80,7 @@ func run() error {
 	var custody sensorreceiver.BatchCustody
 	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
 	if err != nil { return fmt.Errorf("open custody: %w",err) }
-	handler, err := sensorreceiver.NewBoundedHandler(custody,identities,*workers,revocation.Verify)
+	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }
 	server := &http.Server{
 		Addr: *listen,
@@ -97,7 +102,9 @@ func run() error {
 	defer cancel()
  maintained:=make(chan struct{})
  go func(){defer close(maintained);revocation.Maintain(ctx,source,*crlInterval)}()
- defer func(){cancel();<-maintained}()
+ admissionDone:=make(chan struct{})
+ go func(){defer close(admissionDone);handler.MaintainAdmission(ctx)}()
+ defer func(){cancel();<-maintained;<-admissionDone}()
  errorsCh := make(chan error,1)
 	go func(){errorsCh<-server.ListenAndServeTLS("","")}()
 	log.Printf("Pathfinder development sensor custody receiver listening on %s (mTLS)",*listen)
