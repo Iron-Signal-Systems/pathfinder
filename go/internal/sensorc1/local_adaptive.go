@@ -16,7 +16,7 @@ type localAdaptiveGroup struct {
     pending func() int
     run func(<-chan struct{},func(bool))
     sample func() localCPUSample
-    feedback func(time.Time,int,int,int)(bool,bool) // optional SQL-only performance feedback
+    feedback func(time.Time,int,int,int,bool)(bool,bool) // optional SQL-only performance feedback
     mu sync.Mutex
     wg sync.WaitGroup
     active map[chan struct{}]*localAdaptiveWorker
@@ -72,7 +72,7 @@ func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run
 func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample)*localAdaptiveGroup{
     return newLocalAdaptiveGroupWithFeedback(ctx,min,max,pending,run,sample,nil)
 }
-func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int)(bool,bool))*localAdaptiveGroup{
+func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool))*localAdaptiveGroup{
     g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,
         active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
@@ -131,7 +131,7 @@ func(g *localAdaptiveGroup)control(){
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
             sqlGrow,sqlRetire:=true,false
-            if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(time.Now(),len(g.active),busy,pending)}
+            if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(time.Now(),len(g.active),busy,pending,grow&&!retire)}
             // CPU and throughput pressure suppress growth, never remove
             // productive capacity during an active queue drain. Retire only
             // after the entire pool has remained idle for its idle interval.
