@@ -326,7 +326,7 @@ func runLocalBulkPool(parent context.Context,o LocalPoolOptions,limits localBulk
         func(now time.Time,workers,busy,pending int,headroom bool)(bool,bool){p.activeWorkers.Store(int64(workers));return feedback.observeWithHeadroom(now,workers,busy,pending,p.finishedRecords.Load(),p.finishedUnits.Load(),headroom)})
     done:=make(chan struct{})
     go func(){defer close(done);if err:=p.dispatch();err!=nil{p.fail(err)}}()
-    if err:=source(ctx,p.admit,func()int{if p.pressure.Load(){return 1};return 0});err!=nil{p.fail(err)}
+    if err:=source(ctx,p.admit,func()int{if p.pressure.Load()||p.blocked.Load()>0||p.eligible.Load()>=max(int64(1),p.activeWorkers.Load()){return 1};return 0});err!=nil{p.fail(err)}
     close(p.input);<-done
     stats:=workers.drain()
     p.mu.Lock();defer p.mu.Unlock()
