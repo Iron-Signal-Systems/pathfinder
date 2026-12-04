@@ -40,11 +40,12 @@ func TestLocalAdaptiveHeadroomAndRetirement(t *testing.T){
     known.Store(true)
     await(3)
     cpu.Store(95)
-    await(1)
+    time.Sleep(2200*time.Millisecond)
+    if busy.Load()!=3{t.Fatal("CPU pressure retired a worker with owned work")}
     pending.Store(0)
     cancel()
     stats:=group.drain()
-    if stats.Peak!=3||stats.Started!=3||stats.Retired!=2||busy.Load()!=0{
+    if stats.Peak!=3||stats.Started!=3||stats.Retired!=0||busy.Load()!=0{
         t.Fatalf("adaptive lifecycle mismatch: %+v active=%d",stats,busy.Load())
     }
 }
