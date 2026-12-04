@@ -240,6 +240,7 @@ func (recorder *Recorder) Run(ctx context.Context) error {
 
 			if err := recorder.write(event); err != nil {
 				recorder.metrics.addWriteFailure()
+    if errors.Is(err,storage.ErrAdmissionTimeout){continue}
 				return err
 			}
 			recorder.metrics.addWritten()

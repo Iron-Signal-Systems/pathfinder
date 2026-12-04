@@ -241,6 +241,7 @@ func(w *ActiveWriter) RunMaintenance(ctx context.Context,report func(error))erro
  if w.lock==nil||w.running{w.mu.Unlock();return errors.New("sender: maintenance not available")}
  w.running=true;w.mu.Unlock()
  defer func(){w.mu.Lock();w.running=false;w.mu.Unlock()}()
+ if w.cfg.PipelineReleases{return w.runPipelineMaintenance(ctx,report)}
  tick:=time.NewTicker(w.cfg.SyncInterval);defer tick.Stop()
  for{
   if ctx.Err()!=nil{return nil}

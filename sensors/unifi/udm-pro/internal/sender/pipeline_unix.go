@@ -4,6 +4,8 @@ package sender
 
 import(
  "bytes"
+ "context"
+ "sync"
  "errors"
  "fmt"
  "io"
@@ -51,7 +53,7 @@ func(w *ActiveWriter) writePipelineLocked(record []byte,now time.Time)(int,error
  if w.size>=w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords{w.notifyPipeline()}
  return n,nil
 }
-func(w *ActiveWriter) maintainPipeline(now time.Time)error{
+func(w *ActiveWriter) maintainActivePipeline(now time.Time)error{
  w.mu.Lock()
  if w.lock==nil||w.poisoned{w.mu.Unlock();return errors.New("sender: active writer not available")}
  var err error
@@ -59,7 +61,10 @@ func(w *ActiveWriter) maintainPipeline(now time.Time)error{
   err=w.detachLocked()
  }else if w.file!=nil&&now.Sub(w.lastSync)>=w.cfg.SyncInterval{err=w.syncLocked(now)}
  w.mu.Unlock()
- if err!=nil{return err}
+ return err
+}
+func(w *ActiveWriter) maintainPipeline(now time.Time)error{
+ if err:=w.maintainActivePipeline(now);err!=nil{return err}
  return w.publishNext(func(src sourceArtifact)error{
   return w.spool.publishSealedSource(src,true,&w.releaseAdmission)
  })
@@ -160,4 +165,30 @@ func(w *ActiveWriter) recoverPipeline()error{
  }
  if len(w.pending)>0{w.notifyPipeline()}
  return nil
+}
+
+// Separate active synchronization and publication loops. A slow publication
+// cannot postpone the idle active timer; filesystem and short shared-lock
+// stalls remain possible. Join both admitted loops before Close.
+func(w *ActiveWriter) runPipelineMaintenance(parent context.Context,report func(error))error{
+ ctx,cancel:=context.WithCancel(parent);defer cancel()
+ done:=make(chan error,2)
+ var reporting sync.Mutex
+ run:=func(step func()error,wake <-chan struct{}){
+  tick:=time.NewTicker(w.cfg.SyncInterval);defer tick.Stop()
+  for{
+   if ctx.Err()!=nil{done<-nil;return}
+   if err:=step();err!=nil{
+    if report!=nil{reporting.Lock();report(err);reporting.Unlock()}
+    if !errors.Is(err,ErrSpoolCapacity)&&!errors.Is(err,ErrVolumeCapacity){done<-err;return}
+   }
+   select{case <-ctx.Done():done<-nil;return;case <-tick.C:case <-wake:}
+  }
+ }
+ go run(func()error{return w.maintainActivePipeline(time.Now())},nil)
+ go run(func()error{return w.publishNext(func(src sourceArtifact)error{
+  return w.spool.publishSealedSource(src,true,&w.releaseAdmission)
+ })},w.wake)
+ first:=<-done;cancel()
+ return errors.Join(first,<-done)
 }

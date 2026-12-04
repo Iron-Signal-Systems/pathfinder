@@ -15,6 +15,7 @@ import (
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/decode"
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/interfaces"
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/observation"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/storage"
 )
 
 const (
@@ -162,6 +163,7 @@ func Observe(parent context.Context, options Options) error {
 			data = append(data, '\n')
 			if _, err := options.Output.Write(data); err != nil {
 				options.Metrics.addWriteFailure()
+    if errors.Is(err,storage.ErrAdmissionTimeout){options.Metrics.addDiscarded();continue}
 				resultErr = fmt.Errorf("write observation: %w", err)
 				writeEnabled = false
 				cancel()
