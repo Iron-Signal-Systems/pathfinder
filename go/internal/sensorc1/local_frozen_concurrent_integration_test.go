@@ -209,6 +209,18 @@ func TestActualPostgres18LocalCommitReadyB(t *testing.T){
         t.Fatal("B accepted wrong parent ordinal")
     }
     pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_health SET segment_record_ordinal=segment_record_ordinal-1 WHERE sensor_id='%s';",nativeUUID))
+    // Cross-partition timestamp/ordinal duplication is possible under
+    // PostgreSQL's time-leading unique constraints. A time-pruned proof
+    // would hide this extra original ordinal outside the ledger window.
+    pgAdminIntegration(t,fmt.Sprintf(`INSERT INTO pathfinder.sensor_conntrack_event
+        SELECT (jsonb_populate_record(NULL::pathfinder.sensor_conntrack_event,
+            to_jsonb(d)||jsonb_build_object('observed_at','2099-01-01T00:00:00Z'))).*
+        FROM pathfinder.sensor_conntrack_event d WHERE d.sensor_id='%s' LIMIT 1;`,nativeUUID))
+    if _,err=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil);err==nil{
+        t.Fatal("B hid extra record in another partition")
+    }
+    pgAdminIntegration(t,fmt.Sprintf("DELETE FROM pathfinder.sensor_conntrack_event WHERE sensor_id='%s' AND observed_at='2099-01-01T00:00:00Z';",nativeUUID))
+    if _,err=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",5*time.Second,nil);err!=nil{t.Fatalf("restored cross-partition proof: %v",err)}
     // Missing DNS child must fail despite exact parent/completion counts.
     pgAdminIntegration(t,fmt.Sprintf("DELETE FROM pathfinder.sensor_dns_question d USING pathfinder.sensor_observation o WHERE d.observation_id=o.observation_id AND d.observation_at=o.observed_at AND o.sensor_id='%s';",nativeUUID))
     if _,err=RunLocalCommitReadyB(ctx,root,roster,roster.ManifestSHA256,socket,"pathfinder_c1_verifier",time.Second,nil);err==nil{
