@@ -25,6 +25,9 @@ type Spool struct {
     root string
     lock *os.File
     maxBytes int64
+    charged int64
+    entries map[string]Entry
+    dirty bool
 }
 type Entry struct {
     Descriptor Descriptor
@@ -44,7 +47,7 @@ func OpenSpool(root string,maxBytes int64)(*Spool,error){
     s:=&Spool{root:root,lock:f,maxBytes:maxBytes}
     if e=syncDir(filepath.Dir(root));e==nil{e=syncDir(root)}
     if e!=nil{s.Close();return nil,e}
-    if _,e=s.recover();e!=nil{s.Close();return nil,e}
+    if e=s.reindex();e!=nil{s.Close();return nil,e}
     return s,nil
 }
 func(s *Spool) Close()error{
@@ -124,7 +127,10 @@ func(s *Spool) recover()([]Entry,error){
 func(s *Spool) Entries()([]Entry,error){
     s.mu.Lock();defer s.mu.Unlock()
     if s.lock==nil{return nil,os.ErrClosed}
-    return s.recover()
+    if e:=s.ensureIndex();e!=nil{return nil,e}
+    out:=make([]Entry,0,len(s.entries))
+    for _,v:=range s.entries{if v.Receipt!=nil{r:=*v.Receipt;v.Receipt=&r};out=append(out,v)}
+    return out,nil
 }
 // Byte budget counts logical on-disk file contents, including retained
 // settlement metadata. Filesystem allocation/reserve requires an additional
@@ -137,31 +143,42 @@ func(s *Spool) used()(int64,error){
         if i.Size()>int64(^uint64(0)>>1)-total{return ErrSpoolFull};total+=i.Size();return nil
     });return total,e
 }
+// Rebuild after uncertain filesystem transitions, not for every batch.
+func(s *Spool) reindex()error{
+    entries,e:=s.recover();if e!=nil{return e}
+    n,e:=s.used();if e!=nil{return e}
+    m:=make(map[string]Entry,len(entries))
+    for _,v:=range entries{
+        if v.Receipt==nil{if n>int64(^uint64(0)>>1)-metadataLimit{return ErrSpoolFull};n+=metadataLimit}
+        m[spoolKey(v.Descriptor)]=v
+    }
+    if e=syncDir(s.root);e!=nil{return e}
+    s.charged=n;s.entries=m;s.dirty=false;return nil
+}
+func(s *Spool) ensureIndex()error{if s.dirty{return s.reindex()};return nil}
 func(s *Spool) Stage(d Descriptor,encoded []byte)error{
     s.mu.Lock();defer s.mu.Unlock()
     if s.lock==nil{return os.ErrClosed}
     if e:=ValidateArtifact(d,encoded);e!=nil{return e}
+    if e:=s.ensureIndex();e!=nil{return e}
     key:=spoolKey(d);dest:=filepath.Join(s.root,key)
-    prior,e:=s.inspect(dest,key)
-    if e==nil{
-        if prior.Descriptor!=d{return ErrConflict};return nil
+    if prior,ok:=s.entries[key];ok{
+        if prior.Descriptor!=d{return ErrConflict}
+        _,e:=s.inspect(dest,key);return e
     }
-    if _,statErr:=os.Lstat(dest);!errors.Is(statErr,os.ErrNotExist){return e}
+    if _,e:=os.Lstat(dest);!errors.Is(e,os.ErrNotExist){return errors.New("sender: unindexed spool entry")}
     b,e:=json.Marshal(d);if e!=nil{return e}
-    n,e:=s.used();if e!=nil{return e}
-    // Reserve receipt space per pending entry, so settlement can succeed
-    // at the configured logical-byte ceiling. Existing entries are small.
-    entries,e:=s.recover();if e!=nil{return e}
-    for _,v:=range entries{if v.Receipt==nil{if n>s.maxBytes-metadataLimit{return ErrSpoolFull};n+=metadataLimit}}
     need:=int64(len(b)+len(encoded)+metadataLimit)
-    if n>s.maxBytes||need>s.maxBytes-n{return ErrSpoolFull}
+    if s.charged>s.maxBytes||need>s.maxBytes-s.charged{return ErrSpoolFull}
+    s.dirty=true
     tmp,e:=os.MkdirTemp(s.root,".stage-");if e!=nil{return e}
     // Leave interrupted unpublished state for recovery.
     if e=writeNew(filepath.Join(tmp,"descriptor.json"),b);e!=nil{return e}
     if e=writeNew(filepath.Join(tmp,"payload"),encoded);e!=nil{return e}
     if e=syncDir(tmp);e!=nil{return e}
     if e=os.Rename(tmp,dest);e!=nil{return e}
-    return syncDir(s.root)
+    if e=syncDir(s.root);e!=nil{return e}
+    s.entries[key]=Entry{Descriptor:d};s.charged+=need;s.dirty=false;return nil
 }
 func(s *Spool) Load(d Descriptor)([]byte,error){
     s.mu.Lock();defer s.mu.Unlock()
@@ -179,17 +196,26 @@ func(s *Spool) Settle(d Descriptor,r Receipt)error{
     s.mu.Lock();defer s.mu.Unlock()
     if s.lock==nil{return os.ErrClosed}
     if !matches(d,r){return ErrReceipt}
+    if e:=s.ensureIndex();e!=nil{return e}
     key:=spoolKey(d);dir:=filepath.Join(s.root,key)
     v,e:=s.inspect(dir,key);if e!=nil{return e}
     if v.Descriptor!=d{return ErrConflict}
+    payload:=filepath.Join(dir,"payload")
+    var removed int64
+    if info,e:=os.Lstat(payload);e==nil{removed=info.Size()}else if !errors.Is(e,os.ErrNotExist){return e}
+    s.dirty=true
+    var receiptDelta int64
     if v.Receipt==nil{
         b,e:=json.Marshal(r);if e!=nil{return e}
+        receiptDelta=int64(len(b)-metadataLimit)
         tmp:=filepath.Join(dir,".receipt.tmp")
         if e=os.Remove(tmp);e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
         if e=writeNew(tmp,b);e!=nil{return e}
         if e=os.Rename(tmp,filepath.Join(dir,"receipt.json"));e!=nil{return e}
+        v.Receipt=&r
     }
     if e=syncDir(dir);e!=nil{return e}
-    if e=os.Remove(filepath.Join(dir,"payload"));e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
-    return syncDir(dir)
+    if e=os.Remove(payload);e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
+    if e=syncDir(dir);e!=nil{return e}
+    s.entries[key]=v;s.charged+=receiptDelta-removed;s.dirty=false;return nil
 }
