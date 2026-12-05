@@ -1,0 +1,256 @@
+//go:build linux || freebsd || darwin
+
+package sender
+
+import (
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "io"
+ "os"
+ "path/filepath"
+ "sort"
+ "strings"
+ "sync"
+ "syscall"
+
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
+)
+
+// A container owns exactly one ACK, including its complete original
+// manifest and the authenticated receiver roster. Reserve the maximum
+// ACK size in the logical pool before admitting a container.
+const containerACKLimit = bulk.MaxManifestBytes + bulk.MaxResponseBytes + 1024
+
+type containerACK struct {
+ Manifest bulk.Manifest
+ Response bulk.Response
+}
+
+type containerMember struct {
+ d Descriptor
+ id string
+ offset int64
+}
+
+// ContainerPool is the exclusive durable container custody owner. The
+// same .lock name as the legacy pool prevents concurrent format owners.
+// Publication is serialized separately from metadata/settlement; no
+// network request or compression holds the accounting mutex.
+type ContainerPool struct {
+ mu sync.Mutex
+ publishMu sync.Mutex
+ root,sensor string
+ limit,wireLimit int64
+ budget *VolumeBudget
+ lock *os.File
+ fault error
+ used,reserved int64
+ pending map[string]DurableContainer
+ members map[string]containerMember
+ acks map[string]containerACK
+ acknowledged map[string]Descriptor
+}
+
+// OpenContainerPool intentionally rejects legacy .batch/.ack objects.
+// A separate explicit migration transaction must move existing custody
+// before runtime can switch. Never silently adopt an unknown format.
+func OpenContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string)(*ContainerPool,error){
+ if !filepath.IsAbs(root)||filepath.Clean(root)!=root||limit<=containerACKLimit||wireLimit<1||wireLimit>bulk.MaxWireBytes||!identity.MatchString(sensor){return nil,ErrConflict}
+ if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
+ info,err:=os.Lstat(root);if err!=nil{return nil,err}
+ if !info.IsDir()||info.Mode().Perm()&0077!=0{return nil,ErrConflict}
+ if err=budget.checkRoot(root);err!=nil{return nil,err}
+ lock,err:=os.OpenFile(filepath.Join(root,".lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if err!=nil{return nil,err}
+ if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{lock.Close();return nil,err}
+ p:=&ContainerPool{root:root,sensor:sensor,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
+ if err=p.recover();err!=nil{lock.Close();return nil,err}
+ return p,nil
+}
+
+func(p *ContainerPool) Close()error{
+ p.publishMu.Lock();defer p.publishMu.Unlock()
+ p.mu.Lock();defer p.mu.Unlock()
+ if p.lock==nil{return nil}
+ err:=p.lock.Close();p.lock=nil;return err
+}
+func(p *ContainerPool) valid()error{
+ if p.lock==nil{return errors.New("sender: closed container pool")}
+ return p.fault
+}
+func(p *ContainerPool) managed(d Descriptor)bool{
+ return d.validate()==nil&&d.SensorID==p.sensor&&(d.Stream!="observations"||d.SchemaVersion==ManagedObservationVersion)
+}
+func(p *ContainerPool) ackPath(id string)string{return filepath.Join(p.root,id+".bulk-ack")}
+func(p *ContainerPool) syncDir()error{return (&Pool{root:p.root}).syncDir()}
+func containerCharge(c DurableContainer)int64{return c.Plan.WireBytes+containerACKLimit}
+func(p *ContainerPool) addUsed(n int64)error{
+ if n<0||p.used>int64(^uint64(0)>>1)-n{return ErrPoolCapacity}
+ p.used+=n;return nil
+}
+func(p *ContainerPool) addPending(c DurableContainer)error{
+ if _,ok:=p.pending[c.Plan.ID];ok{return ErrConflict}
+ var encoded int64
+ for _,d:=range c.Plan.Manifest.Members{encoded+=int64(d.EncodedBytes)}
+ offset:=c.Plan.WireBytes-encoded
+ for _,v:=range c.Plan.Manifest.Members{
+  d:=Descriptor(v);key:=batchKey(d)
+  if !p.managed(d){return ErrConflict}
+  if _,ok:=p.members[key];ok{return ErrConflict}
+  if old,ok:=p.acknowledged[key];ok&&old!=d{return ErrConflict}
+  p.members[key]=containerMember{d:d,id:c.Plan.ID,offset:offset}
+  offset+=int64(d.EncodedBytes)
+ }
+ p.pending[c.Plan.ID]=c
+ return p.addUsed(containerCharge(c))
+}
+func(p *ContainerPool) parseACK(id string)(containerACK,bulk.Plan,int64,error){
+ var a containerACK
+ raw,err:=readBounded(p.ackPath(id),containerACKLimit);if err!=nil{return a,bulk.Plan{},0,err}
+ if err=strictJSON(raw,&a);err!=nil{return a,bulk.Plan{},0,err}
+ plan,err:=bulk.BuildPlan(a.Manifest,bulk.MaxWireBytes)
+ if err!=nil||plan.ID!=id||bulk.ValidateResponse(plan,a.Response)!=nil{return a,bulk.Plan{},0,ErrReceipt}
+ for _,d:=range plan.Manifest.Members{if !p.managed(Descriptor(d)){return a,bulk.Plan{},0,ErrConflict}}
+ return a,plan,int64(len(raw)),nil
+}
+func(p *ContainerPool) rememberACK(id string,a containerACK,size int64)error{
+ if _,ok:=p.acks[id];ok{return ErrConflict}
+ for _,v:=range a.Manifest.Members{
+  d:=Descriptor(v);key:=batchKey(d)
+  if old,ok:=p.acknowledged[key];ok&&old!=d{return ErrConflict}
+  p.acknowledged[key]=d
+ }
+ p.acks[id]=a;return p.addUsed(size)
+}
+
+// recover validates all namespace metadata before cleanup. An ACK may
+// coexist with its container after interruption. The ACK must match that
+// exact manifest; only then may recovery remove the container. Unsettled
+// payloads are not opened or decompressed during startup.
+func(p *ContainerPool) recover()error{
+ entries,err:=os.ReadDir(p.root);if err!=nil{return err}
+ var temporary []string
+ for _,e:=range entries{
+  name:=e.Name();if name==".lock"{continue}
+  info,err:=e.Info();if err!=nil{return err}
+  if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0{return ErrConflict}
+  if strings.HasPrefix(name,".pending-"){temporary=append(temporary,name);continue}
+  if strings.HasSuffix(name,".bulk-ack"){
+   id:=strings.TrimSuffix(name,".bulk-ack");if !validDigest(id){return ErrConflict}
+   a,_,n,err:=p.parseACK(id);if err!=nil{return err}
+   if err=p.rememberACK(id,a,n);err!=nil{return err}
+  }else if !strings.HasSuffix(name,".bulk"){return errors.New("sender: legacy or unknown pool object; explicit migration required")}
+ }
+ var settled []string
+ for _,e:=range entries{
+  if !strings.HasSuffix(e.Name(),".bulk"){continue}
+  c,err:=OpenDurableContainer(filepath.Join(p.root,e.Name()),p.wireLimit);if err!=nil{return err}
+  if a,ok:=p.acks[c.Plan.ID];ok{
+   if bulk.ValidateResponse(c.Plan,a.Response)!=nil{return ErrReceipt}
+   settled=append(settled,c.Path);continue
+  }
+  // An ACK for a different manifest cannot overlap pending custody.
+  for _,d:=range c.Plan.Manifest.Members{if _,ok:=p.acknowledged[batchKey(Descriptor(d))];ok{return ErrConflict}}
+  if err=p.addPending(c);err!=nil{return err}
+ }
+ if len(temporary)+len(settled)>0{
+  if err=p.syncDir();err!=nil{return err}
+  for _,path:=range settled{if err=os.Remove(path);err!=nil{return err}}
+  for _,name:=range temporary{if err=os.Remove(filepath.Join(p.root,name));err!=nil{return err}}
+  if err=p.syncDir();err!=nil{return err}
+ }
+ return nil
+}
+
+// Existing proves a replayed release before it can be retired. Normal
+// unseen releases take only an indexed lookup. On a crash-window replay
+// of pending custody, prove just the matching member, never the entire
+// container or unrelated backlog. An ACK is already receiver proof.
+func(p *ContainerPool) Existing(r Release)(bool,error){
+ p.mu.Lock();defer p.mu.Unlock()
+ if err:=p.valid();err!=nil{return false,err}
+ key:=batchKey(r.descriptor())
+ if d,ok:=p.acknowledged[key];ok{if !r.matches(d){return false,ErrConflict};return true,nil}
+ m,ok:=p.members[key];if !ok{return false,nil}
+ if !r.matches(m.d){return false,ErrConflict}
+ c:=p.pending[m.id]
+ f,err:=c.Open();if err!=nil{return false,err}
+ defer f.Close()
+ // Open returns a file, but the public reader interface is deliberately
+ // generic. Seek only this exact immutable member.
+ reader,ok:=f.(io.ReaderAt);if !ok{return false,ErrConflict}
+ b:=make([]byte,m.d.EncodedBytes)
+ if _,err=io.ReadFull(io.NewSectionReader(reader,m.offset,int64(len(b))),b);err!=nil{return false,err}
+ if _,err=bulk.DecodeMember(bulk.Descriptor(m.d),b);err!=nil{return false,err}
+ return true,nil
+}
+
+func(p *ContainerPool) Publish(m bulk.Manifest,open func(bulk.Descriptor)(io.ReadCloser,error))(DurableContainer,error){
+ p.publishMu.Lock();defer p.publishMu.Unlock()
+ plan,err:=bulk.BuildPlan(m,p.wireLimit);if err!=nil{return DurableContainer{},err}
+ charge:=plan.WireBytes+containerACKLimit
+ p.mu.Lock()
+ if err=p.valid();err!=nil{p.mu.Unlock();return DurableContainer{},err}
+ for _,v:=range plan.Manifest.Members{
+  d:=Descriptor(v);key:=batchKey(d)
+  if !p.managed(d){p.mu.Unlock();return DurableContainer{},ErrConflict}
+  if _,ok:=p.members[key];ok{p.mu.Unlock();return DurableContainer{},ErrConflict}
+  if _,ok:=p.acknowledged[key];ok{p.mu.Unlock();return DurableContainer{},ErrConflict}
+ }
+ if charge>p.limit-p.used-p.reserved{p.mu.Unlock();return DurableContainer{},ErrPoolCapacity}
+ p.reserved+=charge;p.mu.Unlock()
+ c,err:=PublishDurableContainer(p.root,p.wireLimit,p.budget,m,open)
+ p.mu.Lock();defer p.mu.Unlock()
+ p.reserved-=charge
+ if err!=nil{
+  // A failure after link publication may leave a valid container on
+  // disk. Never continue with a stale index; reopen/reconcile first.
+  if _,e:=os.Lstat(filepath.Join(p.root,plan.ID+".bulk"));!errors.Is(e,os.ErrNotExist){p.fault=errors.Join(err,e)}
+  return DurableContainer{},err
+ }
+ if err=p.addPending(c);err!=nil{p.fault=err;return DurableContainer{},err}
+ return c,nil
+}
+
+func(p *ContainerPool) PendingContainers()([]DurableContainer,error){
+ p.mu.Lock();defer p.mu.Unlock()
+ if err:=p.valid();err!=nil{return nil,err}
+ out:=make([]DurableContainer,0,len(p.pending))
+ for _,c:=range p.pending{out=append(out,c)}
+ // Manifest IDs provide a stable order independent of map iteration.
+ // Runtime can add an age/stream policy without touching payloads.
+ sort.Slice(out,func(i,j int)bool{return out[i].Plan.ID<out[j].Plan.ID})
+ return out,nil
+}
+
+// Settle requires the exact authenticated aggregate response. One synced
+// ACK is published before one container unlink; restart reconciles the
+// interruption between those barriers. No per-member ACK files.
+func(p *ContainerPool) Settle(c DurableContainer,r bulk.Response)(err error){
+ p.mu.Lock();defer p.mu.Unlock()
+ if err=p.valid();err!=nil{return err}
+ old,ok:=p.pending[c.Plan.ID];if !ok{return ErrConflict}
+ if old.Path!=c.Path||old.Plan.WireBytes!=c.Plan.WireBytes||bulk.ValidateResponse(old.Plan,r)!=nil{return ErrReceipt}
+ a:=containerACK{Manifest:old.Plan.Manifest,Response:r}
+ raw,err:=json.Marshal(a);if err!=nil{return err}
+ if len(raw)>containerACKLimit{return ErrReceipt}
+ // Preserve a single aggregate proof; physical settlement reserve is
+ // admitted separately from the existing logical reservation.
+ err=p.budget.write(p.root,uint64(len(raw)),true,func()error{return (&Pool{root:p.root}).publish(p.ackPath(old.Plan.ID),raw)})
+ if err!=nil{p.fault=err;return err}
+ if err=os.Remove(old.Path);err==nil{err=p.syncDir()}
+ if err!=nil{p.fault=err;return err}
+ p.used-=containerCharge(old)
+ delete(p.pending,old.Plan.ID)
+ for _,d:=range old.Plan.Manifest.Members{delete(p.members,batchKey(Descriptor(d)))}
+ if err=p.rememberACK(old.Plan.ID,a,int64(len(raw)));err!=nil{p.fault=err;return err}
+ return nil
+}
+
+// ContainerPayloadHash is used for diagnostic proof without changing
+// custody. The transport relies on independent receiver validation.
+func ContainerPayloadHash(r io.Reader)(string,error){
+ h:=sha256.New();if _,err:=io.Copy(h,r);err!=nil{return "",err}
+ return hex.EncodeToString(h.Sum(nil)),nil
+}
