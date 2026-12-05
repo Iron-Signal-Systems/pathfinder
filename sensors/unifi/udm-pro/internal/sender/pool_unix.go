@@ -54,7 +54,17 @@ func batchKey(d Descriptor)string{
  return hex.EncodeToString(h[:])
 }
 func OpenPool(root string,limit int64)(*Pool,error){return OpenPoolWithBudget(root,limit,nil)}
-func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,error){
+func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,error){return openPool(root,limit,budget,"")}
+
+// OpenBulkPoolWithBudget reconciles metadata and durable receipts without
+// reading unacknowledged payloads. Bulk delivery independently proves the
+// original encoded bytes during streaming; the receiver verifies raw data.
+// The managed sensor/schema fence is checked before any recovery cleanup.
+func OpenBulkPoolWithBudget(root string,limit int64,budget *VolumeBudget,sensor string)(*Pool,error){
+ if !identity.MatchString(sensor){return nil,ErrConflict}
+ return openPool(root,limit,budget,sensor)
+}
+func openPool(root string,limit int64,budget *VolumeBudget,bulkSensor string)(*Pool,error){
  if !filepath.IsAbs(root)||limit<=poolMetaLimit{return nil,errors.New("sender: invalid pool configuration")}
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
  info,err:=os.Lstat(root)
@@ -65,6 +75,10 @@ func OpenPoolWithBudget(root string,limit int64,budget *VolumeBudget)(*Pool,erro
  if err!=nil{return nil,err}
  if err=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{f.Close();return nil,err}
  p:=&Pool{root:root,limit:limit,lock:f,budget:budget}
+ if bulkSensor!=""{
+  if err=p.recoverBulk(bulkSensor);err!=nil{p.Close();return nil,err}
+  return p,nil
+ }
  if err=p.recover();err!=nil{p.Close();return nil,err}
  if _,err=p.used();err!=nil{p.Close();return nil,err}
  if err=p.rebuildHeaders();err!=nil{p.Close();return nil,err}

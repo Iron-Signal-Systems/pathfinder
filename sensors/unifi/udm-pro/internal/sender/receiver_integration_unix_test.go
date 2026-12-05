@@ -89,7 +89,7 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  c,err:=NewClient(endpoint+BatchPath,"127.0.0.1",roots,pair,15*time.Second);if err!=nil{t.Fatal(err)}
  defer c.CloseIdleConnections()
  root:=filepath.Join(t.TempDir(),"pool")
- p,err:=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ p,err:=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  defer func(){if p!=nil{p.Close()}}()
  for i:=0;i<65;i++{
   var raw bytes.Buffer
@@ -110,7 +110,7 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  if err=p.Close();err!=nil{t.Fatal(err)}
  p=nil
  c.CloseIdleConnections()
- p,err=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  headers,err=p.pendingHeaders();if err!=nil{t.Fatal(err)}
  replay,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||replay.ID!=plan.ID{t.Fatal("reopen changed roster",err)}
  response,err:=c.DeliverBulk(context.Background(),replay,p.openBulkMember)
@@ -130,7 +130,7 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal(len(pending),err)}
  if err=p.Close();err!=nil{t.Fatal(err)}
  p=nil
- p,err=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal("settlement not durable",len(pending),err)}
  t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true grouped_settlement=true reopen=true")
 }

@@ -86,8 +86,17 @@ func run(args []string)error{
   if err=s.VerifyManagedOrigin(active);err!=nil{return err}
   lanes=append(lanes,s)
  }
- p,err:=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget);if err!=nil{return err}
- if err=p.VerifyManagedPoolSensor(c.SensorID);err!=nil{return errors.Join(err,p.Close())}
+ var p *sender.Pool
+ recoveryStarted:=time.Now()
+ if c.BulkBytes!=0{
+  fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_RECOVERY_START mode=bulk_metadata")
+  p,err=sender.OpenBulkPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget,c.SensorID)
+ }else{
+  p,err=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget)
+  if err==nil{err=p.VerifyManagedPoolSensor(c.SensorID)}
+ }
+ if err!=nil{if p!=nil{return errors.Join(err,p.Close())};return err}
+ if c.BulkBytes!=0{fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_RECOVERY_PASS mode=bulk_metadata elapsed_ms=%d pending_payload_reads=0\n",time.Since(recoveryStarted).Milliseconds())}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  pkiCtx,pkiStop:=context.WithCancel(ctx)
  pkiDone:=make(chan struct{})
