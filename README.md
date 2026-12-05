@@ -118,6 +118,8 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
+The live V6 development backend is an evidence-only receiver and independent A/B SoR pipeline on C220. See [V6 backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) and [live acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). The wider intelligence and interpretation planes describe separate responsibilities, not workloads on the sensor SoR.
+
 Pathfinder is organized conceptually into three data planes.
 
 ```text
@@ -165,7 +167,7 @@ SENSOR OBSERVATION PLANE
     coverage state
 ```
 
-The stores may share a PostgreSQL deployment initially, but the semantic domains remain separate. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
+The sensor SoR is isolated from reporting, interpretation and threat-intelligence processing. Downstream projections carry provenance, completeness and watermarks. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
 
 See [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 
@@ -469,7 +471,7 @@ Phase 1.4
 
 The implementation roadmap was reset on 2026-09-15 after validating the UDM-Pro sensor and clarifying Pathfinder's operational-correlation role.
 
-Current implementation begins with:
+The V6 evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization

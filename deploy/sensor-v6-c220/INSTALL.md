@@ -1,6 +1,6 @@
 # Pathfinder V6 C220 isolated deployment
 
-This is a new development runtime, not RP1, and not an authorized production release. It uses the existing pathfinder-ingest and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
+This is the current live C220 development backend, not an authorized production release. It uses the existing pathfinder-receiver and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
 
 ## Build and stage
 
@@ -23,11 +23,11 @@ The stage installs binaries in /usr/local/libexec/pathfinder-v6-EXACT_SHA and th
 
 Set values in each jail's root-controlled rc.conf or rc.conf.d. Replace EXACT_SHA, RECEIVER_IP, certificate paths and REGISTERED_UUID with verified values. Do not copy placeholders verbatim. Flags must be simple whitespace-separated arguments without shell metacharacters or spaces in paths.
 
-In pathfinder-ingest:
+In pathfinder-receiver:
 
     pathfinder_v6_receiver_enable="NO"
     pathfinder_v6_receiver_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
-    pathfinder_v6_receiver_flags="-listen RECEIVER_IP:9443 -server-cert /path/to/server.pem -server-key /path/to/server.key -client-ca /path/to/client-ca.pem -client-crl /path/to/client-crls.pem -client-crl-state-dir /var/db/pathfinder-v6-crl -min-workers 1 -max-workers 8 -identities /path/to/identities.json -ready-dir /var/db/pathfinder-v6-ready"
+    pathfinder_v6_receiver_flags="-listen RECEIVER_IP:9443 -server-cert /path/to/server.pem -server-key /path/to/server.key -client-ca /path/to/client-ca.pem -client-crl /path/to/client-crls.pem -client-crl-state-dir /var/db/pathfinder-v6-crl -min-workers 1 -max-workers 8 -identities /path/to/identities.json -ready-dir /var/db/pathfinder-v6-ready -verified-dir /mnt/pathfinder-v6-verified"
 
 In pathfinder-sor:
 
@@ -35,10 +35,10 @@ In pathfinder-sor:
     pathfinder_v6_b_enable="NO"
     pathfinder_v6_a_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
     pathfinder_v6_b_runtime="/usr/local/libexec/pathfinder-v6-EXACT_SHA"
-    pathfinder_v6_a_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-a -socket /tmp -role pf-c1-sor -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s"
-    pathfinder_v6_b_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-b -socket /tmp -role pf-c1-verifier -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s"
+    pathfinder_v6_a_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-a -socket /tmp -role pf-c1-sor -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only"
+    pathfinder_v6_b_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-b -socket /tmp -role pf-c1-verifier -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only -verified-dir /var/db/pathfinder-v6-verified"
 
-Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. The rc scripts are untested on the actual C220; native daemon lifecycle and logging require hardware acceptance. No boot enable until accepted. Only then use UDM-Pro deployment plan/probe/register/activate with legacy collection stopped. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
+Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. Native FreeBSD service lifecycle and logging have been exercised on C220. No boot enable until accepted. Only then use UDM-Pro deployment plan/probe/register/activate with legacy collection stopped. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
 
 ## Acceptance
 
@@ -50,6 +50,26 @@ Receiver admission defaults to 1–8 concurrent authenticated batch requests, in
 
 ## Service diagnostic output
 
-All three rc.d templates route application stdout and stderr to their own root:wheel mode 0600 files under `/var/log`: `pathfinder_v6_receiver.log`, `pathfinder_v6_a.log`, and `pathfinder_v6_b.log`. They preserve an existing safe log and reject symlinks or unsafe ownership/permissions. Application updates must not appear at the administrative shell prompt. Use `tail -F` explicitly to observe a service. Configure log retention/rotation according to the host policy; no automatic rotation is installed by these templates. Native FreeBSD daemon behavior must be verified on C220.
+All three rc.d templates route application stdout and stderr to their own root:wheel mode 0600 files under `/var/log`: `pathfinder_v6_receiver.log`, `pathfinder_v6_a.log`, and `pathfinder_v6_b.log`. They preserve an existing safe log and reject symlinks or unsafe ownership/permissions. Application updates must not appear at the administrative shell prompt. Use `tail -F` explicitly to observe a service. Configure log retention/rotation according to the host policy; no automatic rotation is installed by these templates. Native daemon behavior has been exercised on C220.
 
-Migration 0014 (0014-sensor-evidence-only-observation.sql) is an explicit empty-clone-only candidate. It replaces only the empty observation partition hierarchy with a flat table, preserves columns, check/unique/primary/FK constraints, existing non-reporting indexes and role grants, and drops DNS/SNI reporting indexes. Apply only with all services stopped, confirmed disposable database and explicit operator approval, using a single transaction. No migration of existing evidence, no CASCADE, no changes to conntrack or historical databases. CI must pass the actual packaged migration before staging.
+Migration 0014 (0014-sensor-evidence-only-observation.sql) is the current explicit empty-clone-only relational schema step. It replaces only the empty observation partition hierarchy with a flat table, preserves columns, check/unique/primary/FK constraints, existing non-reporting indexes and role grants, and drops DNS/SNI reporting indexes. Apply only with all services stopped, confirmed disposable database and explicit operator approval, using a single transaction. No migration of existing evidence, no CASCADE, no changes to conntrack or historical databases. CI must pass the actual packaged migration before staging.
+
+## Persistent startup and shared custody (current C220)
+
+The receiver owns READY; the verifier owns verification proofs. Both cross-jail mounts are read-only. Provision source and target directories before boot; do not depend on a peer service creating them. B's proof directory is owned by the verifier with the shared READY group and mode 2750; receiver gets read access only.
+
+`/etc/jail.fstab.d/pathfinder-receiver.fstab`:
+
+    /fast/jails/roots/pathfinder-sor/var/db/pathfinder-v6-verified /fast/jails/roots/pathfinder-receiver/mnt/pathfinder-v6-verified nullfs ro 0 0
+
+`/etc/jail.fstab.d/pathfinder-sor.fstab`:
+
+    /fast/data/pathfinder/sor/pgdata /fast/jails/roots/pathfinder-sor/var/db/pathfinder/pgdata nullfs rw 0 0
+    /fast/data/pathfinder/sor/pgwal /fast/jails/roots/pathfinder-sor/var/db/pathfinder/pgwal nullfs rw 0 0
+    /fast/jails/roots/pathfinder-receiver/var/db/pathfinder-v6-ready /fast/jails/roots/pathfinder-sor/mnt/pathfinder-v6-ready nullfs ro 0 0
+
+Each jail declares its own mount.fstab and depends on net-core. Host jail_enable=YES and jail_list contains both jails. PostgreSQL enable=YES, then A/B REQUIRE NETWORKING postgresql. Keep the three V6 services disabled until mount, PKI, role and database validation pass; then set their enable flags to YES. Confirm rcorder, mount -p, service status and actual readiness. No circular jail dependency: both mounts use persistent host directories. Full reboot remains untested.
+
+In-place replacement is permitted in development after package verification and service stop. Replace the relevant executable, compare installed SHA256 to the verified package and restart affected services; preserve database, READY, proof, state and PKI. The directory name may retain the previous source pin; record actual executable hash. Never apply empty-clone schema changes to populated evidence as part of a binary update.
+
+Live receiver source 346c5fefb559340847ec1e655309bd6e73f2eecc; live C1 correction 0ef32d228abe339995208a99e6a71bd145bd9044 (CI 163). See [acceptance](../../docs/SENSOR-SOR-ACCEPTANCE.md). Sensor acceptance is separate.

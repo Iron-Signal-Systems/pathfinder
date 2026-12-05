@@ -8,9 +8,9 @@ pkg=$1; sha=$2; digest=$3
 [ "$(id -u)" = 0 ] && [ "$(uname -s)" = FreeBSD ] && [ "$(hostname -s)" = c220 ] || fail "C220 root required"
 # The invoked installer must itself be obtained from trusted source.
 sh "$pkg/verify-package.sh" "$pkg" "$sha" "$digest"
-ing=/fast/jails/roots/pathfinder-ingest
+ing=/fast/jails/roots/pathfinder-receiver
 sor=/fast/jails/roots/pathfinder-sor
-[ "$(jls -j pathfinder-ingest path)" = "$ing" ] && [ "$(jls -j pathfinder-sor path)" = "$sor" ] || fail "unexpected jail roots"
+[ "$(jls -j pathfinder-receiver path)" = "$ing" ] && [ "$(jls -j pathfinder-sor path)" = "$sor" ] || fail "unexpected jail roots"
 runtime=/usr/local/libexec/pathfinder-v6-$sha
 for root in "$ing" "$sor"; do
  [ ! -e "$root$runtime" ] && [ ! -L "$root$runtime" ] || fail "runtime exists; reconcile, never overwrite"
