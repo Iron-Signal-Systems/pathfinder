@@ -53,7 +53,7 @@ func(s *ReadyCustody)EnableRetirement()error{
  if !i.IsDir()||i.Mode().Perm()!=0750{return ErrCustodyCorrupt}
  if e=syncDirectory(s.directory);e!=nil{return e}
  s.retirement=true
- return nil
+ return s.RecoverRetired()
 }
 // RetireVerified never blocks active transfers waiting for a write lock.
 // A later pass retries when the receiver is idle. Holding this lock across
@@ -109,5 +109,50 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
    if done{n++}
   }
   if err!=nil{if errors.Is(err,io.EOF){return n,nil};return n,err}
+ }
+}
+
+// Check the B-only directory before either service starts. Provisioning
+// must enforce B ownership and receiver read-only mount; neither role
+// changes the other role's permissions.
+func CheckVerificationRoot(root string)error{
+ if !filepath.IsAbs(root)||filepath.Clean(root)!=root||root=="/"{return ErrInvalidBatch}
+ resolved,e:=filepath.EvalSymlinks(root);if e!=nil||resolved!=root{return ErrCustodyCorrupt}
+ i,e:=os.Lstat(root);if e!=nil{return e}
+ if !i.IsDir()||i.Mode().Perm()!=0750{return ErrCustodyCorrupt}
+ return nil
+}
+func PublishVerificationProof(root,key string,r ReadyReceipt)error{
+ if !validRetirementKey(key){return ErrInvalidBatch}
+ expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return ErrInvalidBatch}
+ proof,e:=VerificationProof(r);if e!=nil{return e}
+ path:=filepath.Join(root,key+VerifiedSuffix)
+ created,e:=readyLink(root,path,proof);if e!=nil{return e}
+ if !created{
+  actual,e:=readReadyFile(path,65);if e!=nil{return e}
+  if !bytes.Equal(actual,proof){return ErrCustodyCorrupt}
+ }
+ return syncDirectory(root)
+}
+// A tombstone is the receiver's durable retirement authorization. If a
+// crash occurred between the unlink sequence and its directory fsync,
+// finish cleanup at startup without requiring B to recreate its proof.
+// Only pending temporary names are scanned, not the retired history.
+func(s *ReadyCustody) RecoverRetired()error{
+ f,e:=os.Open(s.directory);if e!=nil{return e};defer f.Close()
+ for{
+  entries,err:=f.ReadDir(128)
+  for _,entry:=range entries{
+   var key string
+   for _,suffix:=range []string{".ready.json",".receipt.json",".ndjson"}{
+    if strings.HasSuffix(entry.Name(),suffix){key=strings.TrimSuffix(entry.Name(),suffix);break}
+   }
+   if !validRetirementKey(key){continue}
+   r,e:=ReadRetiredReceipt(s.directory,key)
+   if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
+   proof,e:=VerificationProof(r);if e!=nil{return e}
+   done,e:=s.RetireVerified(key,proof);if e!=nil{return e};if !done{return ErrCustodyCorrupt}
+  }
+  if err!=nil{if errors.Is(err,io.EOF){return nil};return err}
  }
 }

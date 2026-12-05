@@ -44,6 +44,7 @@ func run() error {
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
+ verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
 	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 256 MiB")
  bulkTimeout := flag.Duration("development-bulk-timeout",10*time.Minute,"bounded bulk HTTP transfer and custody timeout")
  flag.Parse()
@@ -82,7 +83,14 @@ func run() error {
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
 	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
-	if err != nil { return fmt.Errorf("open custody: %w",err) }
+ if err != nil { return fmt.Errorf("open custody: %w",err) }
+ var retirement *sensoringest.ReadyCustody
+ if *verificationRoot!=""{
+  if !*allowV6{return fmt.Errorf("retirement requires isolated V6 custody")}
+  if err=sensoringest.CheckVerificationRoot(*verificationRoot);err!=nil{return err}
+  retirement=custody.(*sensoringest.ReadyCustody)
+  if err=retirement.EnableRetirement();err!=nil{return err}
+ }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }
 	if *bulkBytes!=0{if err=handler.EnableBulk(*bulkBytes);err!=nil{return err}}
@@ -109,7 +117,18 @@ func run() error {
  go func(){defer close(maintained);revocation.Maintain(ctx,source,*crlInterval)}()
  admissionDone:=make(chan struct{})
  go func(){defer close(admissionDone);handler.MaintainAdmission(ctx)}()
- defer func(){cancel();<-maintained;<-admissionDone}()
+ retiredDone:=make(chan struct{})
+ go func(){
+  defer close(retiredDone)
+  if retirement==nil{return}
+  ticker:=time.NewTicker(5*time.Second);defer ticker.Stop()
+  for{
+   n,e:=retirement.ReapVerified(*verificationRoot)
+   if e!=nil{log.Printf("PATHFINDER_RETIREMENT_FAILED: %v",e)}else if n>0{log.Printf("PATHFINDER_CUSTODY_RETIRED batches=%d",n)}
+   select{case <-ctx.Done():return;case <-ticker.C:}
+  }
+ }()
+ defer func(){cancel();<-maintained;<-admissionDone;<-retiredDone}()
  errorsCh := make(chan error,1)
 	go func(){errorsCh<-server.ListenAndServeTLS("","")}()
 	log.Printf("Pathfinder development sensor custody receiver listening on %s (mTLS)",*listen)

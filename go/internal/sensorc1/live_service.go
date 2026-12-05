@@ -27,6 +27,7 @@ type LiveOptions struct {
  Directory, StateDir, Socket, Role, Side, Authorization string
  Sensor LiveSensor
  Relational bool
+ VerificationRoot string // B-only writable, receiver read-only
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
  PollInterval time.Duration
@@ -117,6 +118,10 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.VerificationRoot!=""{
+  if !o.Relational||o.Side!="b"||o.VerificationRoot==o.StateDir||strings.HasPrefix(o.VerificationRoot,o.StateDir+"/")||o.VerificationRoot==o.Directory||strings.HasPrefix(o.VerificationRoot,o.Directory+"/"){return errors.New("C1 live: separate relational B proof root required")}
+  if err=sensoringest.CheckVerificationRoot(o.VerificationRoot);err!=nil{return err}
+ }
  if o.Directory==o.StateDir||strings.HasPrefix(o.StateDir,o.Directory+"/")||strings.HasPrefix(o.Directory,o.StateDir+"/"){return errors.New("C1 live: state and custody must be separate")}
  unlock,err:=lockLiveState(o.StateDir);if err!=nil{return err};defer unlock()
  first,dbOID,err:=openLiveWorker(ctx,o)
@@ -144,6 +149,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
   if ctx.Err()!=nil{return nil}
   if pool.ctx.Err()!=nil{return context.Cause(pool.ctx)}
   keys,full:=discovery.next(o.Directory,time.Now())
+  if full&&o.Relational{if err=pruneRetiredCheckpoints(o);err!=nil{return err}}
   progress,err:=liveScanKeys(o,pool,keys,full)
   discovery.deferred=progress.Deferred>0
   if o.Report!=nil{o.Report(progress)}
@@ -166,15 +172,35 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
   job:=func(w liveWorker){
    defer finished()
    if ctx.Err()!=nil{return}
+   if o.Relational{
+    if _,e:=sensoringest.ReadRetiredReceipt(o.Directory,key);e==nil{return}else if !errors.Is(e,os.ErrNotExist){pool.cancel(e);return}
+   }
    r,e:=sensoringest.ReadReadyReceipt(o.Directory,key)
-   if e!=nil{pool.cancel(e);return}
+   if e!=nil{
+    if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
+    pool.cancel(e);return
+   }
    if r.SensorID!=o.Sensor.SensorID{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
    path:=filepath.Join(o.StateDir,key+".done")
    done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
-   if done{return}
-   done,e=w.process(ctx,key,r);if e!=nil{pool.cancel(e);return}
-   if done{if e=livePublish(path,marker);e!=nil{pool.cancel(e);return}}
+   if done{
+    if o.VerificationRoot!=""{
+     if _,e=sensoringest.ReadRetiredReceipt(o.Directory,key);errors.Is(e,os.ErrNotExist){e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r)}
+     if e!=nil{pool.cancel(e)}
+    }
+    return
+   }
+   done,e=w.process(ctx,key,r);if e!=nil{
+    // A replay/checkpoint recovery may have raced a verified retirement.
+    // Only missing source with an exact receiver tombstone is harmless.
+    if o.Relational&&errors.Is(e,os.ErrNotExist){if retired,x:=sensoringest.ReadRetiredReceipt(o.Directory,key);x==nil&&retired==r{return}}
+    pool.cancel(e);return
+   }
+   if done{
+    if e=livePublish(path,marker);e!=nil{pool.cancel(e);return}
+    if o.VerificationRoot!=""{if e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r);e!=nil{pool.cancel(e);return}}
+   }
    mu.Lock()
    if done{progress.Completed++;progress.Records+=int64(r.RecordCount);pool.records.Add(int64(r.RecordCount));pool.units.Add(1)}else{progress.Deferred++}
    mu.Unlock()
@@ -214,4 +240,32 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
  select{case <-drained:case <-ctx.Done():}
  mu.Lock();defer mu.Unlock()
  return progress,context.Cause(ctx)
+}
+
+// Remove only this service's obsolete scheduling markers after all
+// receiver temporary names are absent. The durable retired receipt
+// continues to protect against replays and stale discovery.
+func pruneRetiredCheckpoints(o LiveOptions)error{
+ prune:=func(root,suffix string)error{
+  f,e:=os.Open(root);if e!=nil{return e};defer f.Close()
+  changed:=false
+  for{
+   entries,err:=f.ReadDir(128)
+   for _,entry:=range entries{
+    if !strings.HasSuffix(entry.Name(),suffix){continue}
+    key:=strings.TrimSuffix(entry.Name(),suffix)
+    if !localDigest(key)||!entry.Type().IsRegular(){return errors.New("C1 live: invalid retirement checkpoint")}
+    done,e:=sensoringest.RetiredComplete(o.Directory,key);if e!=nil{return e}
+    if !done{continue}
+    if e=os.Remove(filepath.Join(root,entry.Name()));e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
+    changed=true
+   }
+   if err!=nil{if err!=io.EOF{return err};break}
+  }
+  if changed{return liveSyncDir(root)}
+  return nil
+ }
+ if e:=prune(o.StateDir,".done");e!=nil{return e}
+ if o.VerificationRoot!=""{return prune(o.VerificationRoot,sensoringest.VerifiedSuffix)}
+ return nil
 }
