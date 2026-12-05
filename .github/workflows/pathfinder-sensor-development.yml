@@ -234,6 +234,33 @@ jobs:
           set -euo pipefail
           docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone \
             < go/internal/sensorc1/testdata/dns_fk_cost.sql
+      - name: Compare flat observation SoR using identical end-to-end acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg() { docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          # This container is created by this job with no external data mount.
+          # Never execute the experimental reset on an installed database.
+          pg -c 'DROP SCHEMA pathfinder CASCADE; CREATE SCHEMA pathfinder; GRANT USAGE ON SCHEMA pathfinder TO pathfinder_app, pathfinder_c1_verifier;'
+          python3 go/internal/sensorc1/testdata/flat_observation_schema.py go/cmd/pathfinder/migrations/0008-sensor-observation-sor.sql | pg --single-transaction
+          for f in go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-* go/cmd/pathfinder/migrations/0012-* go/cmd/pathfinder/migrations/0013-*; do
+            pg --single-transaction < "$f"
+          done
+          pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
+          pg <<'SQL'
+          DO $$
+          BEGIN
+            IF (SELECT relkind FROM pg_class WHERE oid='pathfinder.sensor_observation'::regclass)<>'r'
+             OR (SELECT relkind FROM pg_class WHERE oid='pathfinder.sensor_conntrack_event'::regclass)<>'p'
+             OR (SELECT count(*) FROM pg_constraint WHERE contype='f' AND convalidated AND confrelid='pathfinder.sensor_observation'::regclass)<>4
+             OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_observation'::regclass AND contype='f' AND convalidated AND confrelid='pathfinder.sensor_batch'::regclass)
+            THEN RAISE EXCEPTION 'experimental schema changed unexpected integrity contract'; END IF;
+          END $$;
+          SQL
+          cd go
+          export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
+          echo 'PATHFINDER_FLAT_OBSERVATION_EXPERIMENT'
+          go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18(RelationalOnly|LargeManagedOriginal)$'
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
