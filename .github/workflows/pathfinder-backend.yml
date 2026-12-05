@@ -45,9 +45,10 @@ jobs:
         run: |
           set -eu
           export GOWORK=off
-          # Only the two host-network discovery tests need the same read
-          # privilege as an actual sensor. All pure tests run unprivileged.
-          go test ./... -skip '^TestDiscover(ReturnsInterfaces|InterfacesHaveNames)
+          go test ./... -skip '^TestDiscover(ReturnsInterfaces|InterfacesHaveNames)$'
+          go test -exec 'sudo -n' ./internal/interfaces -run '^TestDiscover(ReturnsInterfaces|InterfacesHaveNames)$' -count=1 -v
+          go vet ./...
+      - name: FreeBSD runtime build
         run: |
           (cd pathfinder-backend/receiver/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver)
           (cd pathfinder-backend/sor/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-c1-live)
