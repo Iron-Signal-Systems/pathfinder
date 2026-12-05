@@ -197,7 +197,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if docker exec -i pathfinder-c1-pg18 psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone < tools/pathfinder_c1_export_accepted_roster.sql > "$RUNNER_TEMP/roster-reject.log" 2>&1; then
+          if docker exec -i pathfinder-c1-pg18 psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone < go/internal/sensorc1/testdata/accepted_roster_rejection.sql > "$RUNNER_TEMP/roster-reject.log" 2>&1; then
             echo 'Wrong database unexpectedly produced an accepted roster'
             exit 1
           fi
