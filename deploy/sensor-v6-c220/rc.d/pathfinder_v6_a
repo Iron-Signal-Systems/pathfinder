@@ -1,6 +1,6 @@
 #!/bin/sh
 # PROVIDE: pathfinder_v6_a
-# REQUIRE: NETWORKING
+# REQUIRE: NETWORKING postgresql
 # KEYWORD: shutdown
 . /etc/rc.subr
 name=pathfinder_v6_a

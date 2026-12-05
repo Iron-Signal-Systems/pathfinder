@@ -1,5 +1,7 @@
 # Pathfinder Operational Intelligence Architecture
 
+**Implemented sensor backend:** [current V6 architecture](PATHFINDER-V6-LIVE-BASELINE.md). The diagrammed intelligence and interpretation functions are separate downstream responsibilities, not work performed by the sensor SoR.
+
 ## Purpose
 
 This document defines Pathfinder's current implementation architecture after validation of the first Pathfinder network sensor.

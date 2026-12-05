@@ -1,5 +1,7 @@
 # Pathfinder
 
+**Current backend:** [V6 live architecture and acceptance](docs/PATHFINDER-V6-LIVE-BASELINE.md). The receiver and independent A/B relational SoR are live in development on C220; sensor acceptance is separate.
+
 <p align="center">
   <img src="docs/images/pathfinder.png" alt="Pathfinder — Threat Intelligence" width="100%">
 </p>
@@ -165,7 +167,7 @@ SENSOR OBSERVATION PLANE
     coverage state
 ```
 
-The stores may share a PostgreSQL deployment initially, but the semantic domains remain separate. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
+The deployed sensor SoR is evidence-only; reporting and interpretation belong to separate downstream projections. The conceptual intelligence planes are product direction, not a claim of deployed analytics. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
 
 See [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 

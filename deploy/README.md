@@ -1,5 +1,7 @@
 # Pathfinder Deployment Assets
 
+**Current V6 backend deployment:** [C220 runbook](sensor-v6-c220/INSTALL.md). The general Phase 1 installer is not the V6 backend upgrade mechanism.
+
 These files capture the validated Pathfinder reference installation through Phase 1.2 and support the repository-owned Phase 1 fresh-install path.
 
 The stable operator entry point is the repository-root script:

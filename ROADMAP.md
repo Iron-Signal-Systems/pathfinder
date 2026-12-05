@@ -1,5 +1,7 @@
 # Pathfinder Roadmap
 
+**Current V6 backend:** [live design and acceptance](docs/PATHFINDER-V6-LIVE-BASELINE.md). Prioritize sustained receiver-to-B capacity, normal verification lag, overnight stability and controlled reboot; reporting and intelligence phases remain separate. Sensor development has its own acceptance gate.
+
 Pathfinder is pre-release and under active development.
 
 This roadmap was reset on **2026-09-15** after the UniFi UDM-Pro sensor demonstrated that Pathfinder can preserve useful network observations with enough historical context to support threat-intelligence correlation.
