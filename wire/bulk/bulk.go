@@ -19,7 +19,7 @@ import (
 const (
  Path = "/v1/sensor/bulk"
  MediaType = "application/vnd.pathfinder.bulk-v1"
- MaxWireBytes int64 = 128 << 20
+ MaxWireBytes int64 = 256 << 20
  MaxManifestBytes = 4 << 20
  MaxMembers = 4096
  MaxMemberBytes = 8 << 20

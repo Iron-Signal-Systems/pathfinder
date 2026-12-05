@@ -77,3 +77,25 @@ func TestBulkDirectReadDetectsPayloadCorruption(t *testing.T){
  if _,err=os.Stat(p.path(batchKey(d),".batch"));err!=nil{t.Fatal("pending evidence removed",err)}
  if _,err=os.Stat(p.path(batchKey(d),".ack"));!errors.Is(err,os.ErrNotExist){t.Fatal("unexpected ACK",err)}
 }
+
+type cancelBulkTransport struct{ entered chan struct{} }
+func(t *cancelBulkTransport) Deliver(context.Context,Descriptor,[]byte)(Receipt,error){return Receipt{},errors.New("unexpected single delivery")}
+func(t *cancelBulkTransport) DeliverBulk(ctx context.Context,p bulk.Plan,open func(bulk.Descriptor)(io.ReadCloser,error))(bulk.Response,error){
+ close(t.entered)
+ <-ctx.Done()
+ return bulk.Response{},ctx.Err()
+}
+func TestBulkCancellationRetainsPending(t *testing.T){
+ p,err:=OpenPool(filepath.Join(t.TempDir(),"pool"),32<<20);if err!=nil{t.Fatal(err)}
+ defer p.Close()
+ d,b,err:=Seal("Gateway","observations","6","cancel",[]byte("{}\n"));if err!=nil{t.Fatal(err)}
+ if _,err=p.Stage(d,b);err!=nil{t.Fatal(err)}
+ ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+ tpt:=&cancelBulkTransport{entered:make(chan struct{})}
+ done:=make(chan error,1)
+ go func(){done<-p.RunDelivery(ctx,DeliveryConfig{BulkBytes:8<<20,Workers:1,PollInterval:time.Millisecond,RetryBackoff:time.Second,TransferTimeout:time.Minute},tpt)}()
+ select{case <-tpt.entered:case <-time.After(2*time.Second):t.Fatal("delivery not entered")}
+ cancel()
+ select{case err=<-done:if err!=nil{t.Fatal(err)};case <-time.After(2*time.Second):t.Fatal("shutdown blocked on transfer deadline")}
+ pending,err:=p.Pending();if err!=nil||len(pending)!=1||pending[0]!=d{t.Fatal(pending,err)}
+}

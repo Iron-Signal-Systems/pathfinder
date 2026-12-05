@@ -90,13 +90,15 @@ func(p *Pool) runBulkDelivery(ctx context.Context,c DeliveryConfig,transport Del
   if len(headers)==0{if !waitBulk(ctx,c.PollInterval){return nil};continue}
   plan,err:=selectBulkPlan(headers,c.BulkBytes);if err!=nil{return err}
   for ctx.Err()==nil{
-   // Like the original scheduler, stop admitting new work on shutdown;
-   // an admitted request drains within its configured deadline.
-   transfer,cancel:=context.WithTimeout(context.WithoutCancel(ctx),c.TransferTimeout)
+   // Cancellation interrupts the HTTP request immediately. A receiver
+   // may have preserved a prefix or the whole request; without the exact
+   // authenticated receipt, keep the source and replay on restart.
+   transfer,cancel:=context.WithTimeout(ctx,c.TransferTimeout)
    response,e:=t.DeliverBulk(transfer,plan,p.openBulkMember)
    cancel()
    if e==nil{if e=bulk.ValidateResponse(plan,response);e!=nil{e=ErrReceipt}}
    if e!=nil{
+    if ctx.Err()!=nil{return nil}
     // Count one failed request, not thousands of member failures.
     report(Descriptor(plan.Manifest.Members[0]),Receipt{},e)
     if errors.Is(e,ErrConflict)||errors.Is(e,ErrReceipt){return e}

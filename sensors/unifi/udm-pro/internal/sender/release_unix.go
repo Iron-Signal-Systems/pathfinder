@@ -4,6 +4,7 @@ package sender
 
 import (
  "bytes"
+ "context"
  "encoding/binary"
  "encoding/json"
  "errors"
@@ -205,7 +206,8 @@ func(p *Pool) existingRelease(r Release)(bool,error){
 // Handoff snapshots one lane's released membership. It never holds the
 // publication lock during compression or network delivery. On failure,
 // the source remains; other lanes may run independently.
-func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){
+func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){return s.handoffContext(context.Background(),p,max)}
+func(s *ReleaseSpool) handoffContext(ctx context.Context,p *Pool,max int)(int,error){
  if p==nil||max<1{return 0,errors.New("sender: invalid handoff")}
  if s.root==p.root{return 0,errors.New("sender: release and delivery roots must differ")}
  if (s.budget==nil)!=(p.budget==nil)||s.budget!=nil&&s.budget.dev==p.budget.dev&&!sameBudget(s.budget,p.budget){return 0,errors.New("sender: inconsistent handoff volume authority")}
@@ -215,6 +217,8 @@ func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){
  if len(keys)>max{keys=keys[:max]}
  moved:=0
  for _,key:=range keys{
+  // Finish only the admitted member, never the entire snapshot, on stop.
+  if ctx.Err()!=nil{return moved,nil}
   r,raw,err:=s.load(key);if err!=nil{return moved,err}
   exists,err:=p.existingRelease(r);if err!=nil{return moved,err}
   if !exists{

@@ -64,7 +64,7 @@ func(p *Pool) RunRollover(ctx context.Context,c RolloverConfig,lanes ...*Release
     reclaimed:=0
     var compactErr error
     if c.MaxReceiptsPerIteration>0{reclaimed,compactErr=p.CompactReceipts(s,c.MaxReceiptsPerIteration)}
-    n,err:=s.Handoff(p,c.MaxReleasesPerIteration)
+    n,err:=s.handoffContext(ctx,p,c.MaxReleasesPerIteration)
     if c.Report!=nil{c.Report(RolloverEvent{Stream:s.stream,Moved:n,ReceiptsReclaimed:reclaimed,Err:errors.Join(compactErr,err)})}
     select{case <-ctx.Done():return;case <-ticker.C:}
    }
