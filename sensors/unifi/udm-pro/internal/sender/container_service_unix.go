@@ -174,14 +174,16 @@ func(p *ContainerPool) rollContainerLane(ctx context.Context,c RolloverConfig,s 
  for ctx.Err()==nil{
   moved:=0
   lock,e:=s.lock(".release-lock",true)
-  remaining:=0
+  var keys []string
   if e==nil{
-   keys,_,err:=s.keysAndUsed();lock.Close();e=err
-   remaining=min(len(keys),c.MaxReleasesPerIteration)
+   keys,_,e=s.keysAndUsed();lock.Close()
+   if len(keys)>c.MaxReleasesPerIteration{keys=keys[:c.MaxReleasesPerIteration]}
   }else if isContainerLockBusy(e){e=nil}
-  for e==nil&&remaining>0&&ctx.Err()==nil{
-   n,err:=s.HandoffContainer(ctx,p.root,p.wireLimit,remaining,p)
-   moved+=n;remaining-=n;e=err
+  for e==nil&&len(keys)>0&&ctx.Err()==nil{
+   n,err:=s.handoffContainerSnapshot(ctx,p.root,p.wireLimit,len(keys),p,keys)
+   moved+=n;e=err
+   if n<0||n>len(keys){return ErrConflict}
+   keys=keys[n:]
    if n==0{break}
   }
   if ctx.Err()!=nil{return nil}

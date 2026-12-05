@@ -41,7 +41,14 @@ type ContainerPublication interface {
 // Scratch is never a custody boundary; sources survive until the final
 // container is durably published and registered. The caller serializes
 // container publication/accounting against its own pool capacity.
-func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int64,max int,publication ContainerPublication)(moved int,err error){
+func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int64,max int,publication ContainerPublication)(int,error){
+ return s.handoffContainerSnapshot(ctx,root,limit,max,publication,nil)
+}
+
+// A service iteration supplies one ordered immutable release-name snapshot.
+// New releases wait for the next iteration; no repeated full directory scans
+// between containers. The exclusive handoff lock still protects retirement.
+func(s *ReleaseSpool) handoffContainerSnapshot(ctx context.Context,root string,limit int64,max int,publication ContainerPublication,keys []string)(moved int,err error){
  if ctx==nil||publication==nil||max<1||limit<1||limit>bulk.MaxWireBytes||!filepath.IsAbs(root)||filepath.Clean(root)!=root||overlaps(root,s.root){
   return 0,errors.New("sender: invalid container handoff")
  }
@@ -50,8 +57,10 @@ func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int
  if err=s.budget.checkRoot(root);err!=nil{return 0,err}
  lane,err:=s.lock(".handoff-lock",true);if err!=nil{return 0,err}
  defer lane.Close()
- lock,err:=s.lock(".release-lock",false);if err!=nil{return 0,err}
- keys,_,err:=s.keysAndUsed();lock.Close();if err!=nil{return 0,err}
+ if keys==nil{
+  lock,e:=s.lock(".release-lock",false);if e!=nil{return 0,e}
+  keys,_,err=s.keysAndUsed();lock.Close();if err!=nil{return 0,err}
+ }
  if len(keys)>max{keys=keys[:max]}
  if len(keys)==0||ctx.Err()!=nil{return 0,nil}
  // Group source retirements. No publication lock is held while reading,
@@ -81,7 +90,9 @@ func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int
   source:=containerSource{key:key,release:release,info:after}
   exists,e:=publication.Existing(release);if e!=nil{return 0,e}
   if exists{sources=append(sources,source);continue}
-  d,encoded,e:=Seal(release.SensorID,release.Stream,release.SchemaVersion,release.BatchID,raw);if e!=nil{return 0,e}
+  // s.load has just proven the raw hash, count, and record boundaries.
+  // Reuse those facts; compression does not need another raw scan/hash.
+  d,encoded,e:=sealVerifiedRelease(release.descriptor(),raw);if e!=nil{return 0,e}
   if !release.matches(d){return 0,ErrConflict}
   bd:=bulk.Descriptor(d)
   metadata,e:=json.Marshal(bd);if e!=nil{return 0,e}
@@ -122,7 +133,7 @@ func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int
  // Existing members were separately proven. Check the same source
  // inode/size/mtime under the publisher lock before each unlink. A
  // replaced source stays for the next replay, rather than being deleted.
- lock,err=s.lock(".release-lock",false);if err!=nil{return 0,err}
+ lock,err:=s.lock(".release-lock",false);if err!=nil{return 0,err}
  defer lock.Close()
  for _,v:=range sources{
   current,e:=os.Lstat(s.path(v.key))

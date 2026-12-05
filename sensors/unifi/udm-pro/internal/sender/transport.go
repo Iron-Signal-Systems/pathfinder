@@ -113,6 +113,13 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
     }
     d=Descriptor{SensorID:sensor,Stream:stream,SchemaVersion:version,BatchID:batch,
         PayloadSHA256:digest(raw),PayloadBytes:len(raw),RecordCount:n}
+    return sealVerifiedRelease(d,raw)
+}
+
+// Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
+// Descriptor's raw facts are immutable, and receiver validates them again.
+func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
+    if len(raw)!=d.PayloadBytes||len(raw)==0{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
     gz,e:=gzip.NewWriterLevel(&buf,gzip.BestSpeed)
     if e!=nil{return Descriptor{},nil,e}

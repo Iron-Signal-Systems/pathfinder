@@ -89,8 +89,9 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  c,err:=NewClient(endpoint+BatchPath,"127.0.0.1",roots,pair,15*time.Second);if err!=nil{t.Fatal(err)}
  defer c.CloseIdleConnections()
  root:=filepath.Join(t.TempDir(),"pool")
- p,err:=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
+ p,err:=OpenContainerPool(root,64<<20,bulk.MaxWireBytes,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  defer func(){if p!=nil{p.Close()}}()
+ releases,err:=OpenReleaseSpool(filepath.Join(filepath.Dir(root),"release"),"sensor-a","observations","6",32<<20);if err!=nil{t.Fatal(err)}
  for i:=0;i<65;i++{
   var raw bytes.Buffer
   for j:=0;j<100;j++{
@@ -99,44 +100,34 @@ func TestActualReceiverBulkIntegration(t *testing.T){
    row,e:=observationv6.Encode(o);if e!=nil{t.Fatal(e)}
    raw.Write(row);raw.WriteByte('\n')
   }
-  d,b,e:=Seal("sensor-a","observations","6",fmt.Sprintf("bulk-observation-%03d",i),raw.Bytes());if e!=nil{t.Fatal(e)}
-  if _,e=p.Stage(d,b);e!=nil{t.Fatal(e)}
+  if _,e:=releases.Publish(fmt.Sprintf("bulk-observation-%03d",i),raw.Bytes());e!=nil{t.Fatal(e)}
  }
- headers,err:=p.pendingHeaders();if err!=nil{t.Fatal(err)}
- plan,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||len(plan.Manifest.Members)!=65{t.Fatal(plan.ID,err)}
- // Publish one actual durable container, then use exactly that file
- // for the original request and the replay after reopening the pool.
- containers:=filepath.Join(filepath.Dir(root),"containers")
- if err=os.Mkdir(containers,0700);err!=nil{t.Fatal(err)}
- container,err:=PublishDurableContainer(containers,bulk.MaxWireBytes,nil,plan.Manifest,p.openBulkMember);if err!=nil{t.Fatal(err)}
- // ACK loss must leave every original local artifact intact.
+ if n,err:=releases.HandoffContainer(context.Background(),root,bulk.MaxWireBytes,65,p);err!=nil||n!=65{t.Fatal(n,err)}
+ pending,err:=p.PendingContainers();if err!=nil||len(pending)!=1{t.Fatal(pending,err)}
+ container:=pending[0];plan:=container.Plan
+ if len(plan.Manifest.Members)!=65||plan.Records!=6500{t.Fatal(plan)}
+ // ACK loss must leave the original complete durable container intact.
  if _,err=c.DeliverBulkBody(context.Background(),plan,container.Open);err==nil{t.Fatal("lost bulk ACK accepted")}
- pending,err:=p.Pending();if err!=nil||len(pending)!=65{t.Fatal(len(pending),err)}
+ pending,err=p.PendingContainers();if err!=nil||len(pending)!=1{t.Fatal(pending,err)}
  if err=p.Close();err!=nil{t.Fatal(err)}
  p=nil
  c.CloseIdleConnections()
- p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
- headers,err=p.pendingHeaders();if err!=nil{t.Fatal(err)}
- replay,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||replay.ID!=plan.ID{t.Fatal("reopen changed roster",err)}
- container,err=OpenDurableContainer(container.Path,bulk.MaxWireBytes);if err!=nil{t.Fatal(err)}
- response,err:=c.DeliverBulkBody(context.Background(),replay,container.Open)
+ p,err=OpenContainerPool(root,64<<20,bulk.MaxWireBytes,nil,"sensor-a");if err!=nil{t.Fatal(err)}
+ pending,err=p.PendingContainers();if err!=nil||len(pending)!=1||pending[0].Plan.ID!=plan.ID{t.Fatal(pending,err)}
+ container=pending[0]
+ response,err:=c.DeliverBulkBody(context.Background(),container.Plan,container.Open)
  if err!=nil{t.Fatal(err)}
  for _,r:=range response.Receipts{if !r.AlreadyPreserved{t.Fatal("expected duplicate receipt",r)}}
- // Malformed aggregate receipt must not settle any member.
  bad:=response
  bad.Receipts=append([]bulk.Receipt(nil),response.Receipts...)
  bad.Receipts[0].RecordCount++
- if bulk.ValidateResponse(replay,bad)==nil{t.Fatal("bad receipt accepted")}
- for i:=0;i<len(replay.Manifest.Members);i+=64{
-  end:=min(i+64,len(replay.Manifest.Members))
-  var ds []Descriptor;var rs []Receipt
-  for j:=i;j<end;j++{ds=append(ds,Descriptor(replay.Manifest.Members[j]));rs=append(rs,Receipt(response.Receipts[j]))}
-  if err=p.settleGroup(ds,rs);err!=nil{t.Fatal(err)}
- }
- pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal(len(pending),err)}
+ if err=p.Settle(container,bad);err==nil{t.Fatal("bad receipt accepted")}
+ if _,err=os.Stat(container.Path);err!=nil{t.Fatal("invalid receipt removed body",err)}
+ if err=p.Settle(container,response);err!=nil{t.Fatal(err)}
+ pending,err=p.PendingContainers();if err!=nil||len(pending)!=0{t.Fatal(pending,err)}
  if err=p.Close();err!=nil{t.Fatal(err)}
  p=nil
- p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
- pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal("settlement not durable",len(pending),err)}
- t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true grouped_settlement=true reopen=true durable_container=true")
+ p,err=OpenContainerPool(root,64<<20,bulk.MaxWireBytes,nil,"sensor-a");if err!=nil{t.Fatal(err)}
+ pending,err=p.PendingContainers();if err!=nil||len(pending)!=0||len(p.acks)!=1||len(p.acknowledged)!=65{t.Fatal("settlement not durable",pending,err)}
+ t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true aggregate_settlement=true reopen=true durable_container=true direct_rollover=true")
 }
