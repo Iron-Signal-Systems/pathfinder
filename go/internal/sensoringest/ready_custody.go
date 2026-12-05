@@ -118,6 +118,20 @@ func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount
     digest:=hex.EncodeToString(sum[:])
     if expectedSHA!=""&&(digest!=expectedSHA||count!=expectedCount){return zero,fmt.Errorf("%w: original differs from source pin",ErrInvalidBatch)}
     r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:digest,RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
+    return s.finishReady(key,r,func(payload string)(bool,error){
+        created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return false,err}
+        if !created{
+            prior,e:=readReadyFile(payload,MaxBatchBytes);if e!=nil{return false,e}
+            if !bytes.Equal(prior,batch.Payload){return false,ErrBatchConflict}
+        }
+        return created,nil
+    })
+}
+
+// Both raw and streamed inputs must prove the original before invoking
+// this shared receipt/publication boundary.
+func(s *ReadyCustody) finishReady(key string,r ReadyReceipt,link func(string)(bool,error))(pendingReady,error){
+    var zero pendingReady
     if s.retirement{
         prior,e:=ReadRetiredReceipt(s.directory,key)
         if e==nil{
@@ -128,11 +142,7 @@ func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount
     }
     payload:=filepath.Join(s.directory,key+".ndjson")
     receipt:=filepath.Join(s.directory,key+".receipt.json")
-    created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return zero,err}
-    if !created{
-        prior,e:=readReadyFile(payload,MaxBatchBytes);if e!=nil{return zero,e}
-        if !bytes.Equal(prior,batch.Payload){return zero,ErrBatchConflict}
-    }
+    created,err:=link(payload);if err!=nil{return zero,err}
     data,err:=json.Marshal(r);if err!=nil{return zero,err}
     receiptCreated,err:=readyLink(s.directory,receipt,data);if err!=nil{return zero,err}
     // The fresh path already owns the synced receipt. Only replay/races

@@ -3,7 +3,7 @@ package sensoringest
 import(
  "context"
  "io"
- "fmt"
+ "bytes"
  "sync"
  "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
@@ -22,8 +22,8 @@ func(s *ReadyCustody) PreserveBulk(ctx context.Context,r io.Reader,p bulk.Plan)(
 }
 
 // PreserveBulkScheduled streams one member at a time into a globally
-// bounded admission budget. At most one encoded member waits per envelope;
-// at most the configured worker count holds active decoded payloads.
+// bounded admission budget. Small encoded members are allocated only after
+// admission; decoded evidence streams into private temporary custody.
 // No aggregate receipt is returned for a partial or invalid envelope.
 func(s *ReadyCustody) PreserveBulkScheduled(ctx context.Context,r io.Reader,p bulk.Plan,a BulkMemberAdmission)([]CustodyReceipt,error){
  if a==nil{return nil,ErrInvalidBatch}
@@ -56,19 +56,19 @@ func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a
   n=0
   return nil
  }
- prepare:=func(d bulk.Descriptor,encoded []byte,slot *pendingReady)error{
+ prepare:=func(d bulk.Descriptor,encoded io.Reader,slot *pendingReady)error{
   if err:=ctx.Err();err!=nil{return err}
-  // Frame decoding checks the encoded hash and size; prepareReady
-  // checks the original SHA256 and validates/counts every record.
-  // Neither hash nor count is accepted from the manifest alone.
-  raw,err:=bulk.DecodeMemberPayload(d,encoded)
-  if err!=nil{return fmt.Errorf("%w: bulk member decoding",ErrInvalidBatch)}
-  pending,err:=s.prepareReady(Batch{SensorID:d.SensorID,Stream:Stream(d.Stream),SchemaVersion:d.SchemaVersion,BatchID:d.BatchID,Payload:raw},d.PayloadSHA256,d.RecordCount)
+  pending,err:=s.prepareReadyStream(ctx,d,encoded)
   if err!=nil{return err}
   *slot=pending
   return nil
  }
- err:=bulk.ReadMemberFrames(r,p,func(d bulk.Descriptor,encoded []byte)error{
+ // Small frames can be handed to independent workers. A future larger
+ // member streams directly from the bounded HTTP reader under a slot;
+ // it is never allocated as one large byte slice. Acquire before
+ // allocation, so the shared worker budget also bounds queued bytes.
+ const asyncEncodedLimit=8<<20
+ err:=bulk.ReadMemberStreams(r,p,func(d bulk.Descriptor,encoded io.Reader)error{
   if err:=ctx.Err();err!=nil{return err}
   slot:=&group[n]
   n++
@@ -76,14 +76,24 @@ func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a
    if err:=prepare(d,encoded,slot);err!=nil{return err}
   }else{
    if err:=a.AcquireBulkMember(ctx);err!=nil{return err}
-   wg.Add(1)
-   go func(){
-    defer wg.Done()
+   if d.EncodedBytes>asyncEncodedLimit{
+    e:=prepare(d,encoded,slot)
     var prepared int64
-    defer func(){a.ReleaseBulkMember(prepared)}()
-    if e:=prepare(d,encoded,slot);e!=nil{fail(e);return}
-    prepared=int64(d.PayloadBytes)
-   }()
+    if e==nil{prepared=int64(d.PayloadBytes)}
+    a.ReleaseBulkMember(prepared)
+    if e!=nil{return e}
+   }else{
+    frame:=make([]byte,d.EncodedBytes)
+    if _,e:=io.ReadFull(encoded,frame);e!=nil{a.ReleaseBulkMember(0);return e}
+    wg.Add(1)
+    go func(){
+     defer wg.Done()
+     var prepared int64
+     defer func(){a.ReleaseBulkMember(prepared)}()
+     if e:=prepare(d,bytes.NewReader(frame),slot);e!=nil{fail(e);return}
+     prepared=int64(d.PayloadBytes)
+    }()
+   }
   }
   if n==groupSize{return flush()}
   return nil
