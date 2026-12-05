@@ -26,6 +26,9 @@ const containerACKLimit = bulk.MaxManifestBytes + bulk.MaxResponseBytes + 1024
 type containerACK struct {
  Manifest bulk.Manifest
  Response bulk.Response
+ // LegacyReceipts marks a roster assembled from previously persisted
+ // individual authenticated receipts, not a new aggregate HTTP response.
+ LegacyReceipts bool `json:",omitempty"`
 }
 
 type containerMember struct {
@@ -57,7 +60,8 @@ type ContainerPool struct {
 // OpenContainerPool intentionally rejects legacy .batch/.ack objects.
 // A separate explicit migration transaction must move existing custody
 // before runtime can switch. Never silently adopt an unknown format.
-func OpenContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string)(*ContainerPool,error){
+func OpenContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string)(*ContainerPool,error){return openContainerPool(root,limit,wireLimit,budget,sensor,false)}
+func openContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string,migrating bool)(*ContainerPool,error){
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||limit<=containerACKLimit||wireLimit<1||wireLimit>bulk.MaxWireBytes||!identity.MatchString(sensor){return nil,ErrConflict}
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
  info,err:=os.Lstat(root);if err!=nil{return nil,err}
@@ -66,7 +70,7 @@ func OpenContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,se
  lock,err:=os.OpenFile(filepath.Join(root,".lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if err!=nil{return nil,err}
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{lock.Close();return nil,err}
  p:=&ContainerPool{root:root,sensor:sensor,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
- if err=p.recover();err!=nil{lock.Close();return nil,err}
+ if err=p.recover(migrating);err!=nil{lock.Close();return nil,err}
  return p,nil
 }
 
@@ -129,7 +133,7 @@ func(p *ContainerPool) rememberACK(id string,a containerACK,size int64)error{
 // coexist with its container after interruption. The ACK must match that
 // exact manifest; only then may recovery remove the container. Unsettled
 // payloads are not opened or decompressed during startup.
-func(p *ContainerPool) recover()error{
+func(p *ContainerPool) recover(migrating bool)error{
  entries,err:=os.ReadDir(p.root);if err!=nil{return err}
  var temporary []string
  for _,e:=range entries{
@@ -137,6 +141,7 @@ func(p *ContainerPool) recover()error{
   info,err:=e.Info();if err!=nil{return err}
   if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0{return ErrConflict}
   if strings.HasPrefix(name,".pending-"){temporary=append(temporary,name);continue}
+  if migrating&&(strings.HasSuffix(name,".batch")||strings.HasSuffix(name,".ack")){if !validDigest(strings.TrimSuffix(name,filepath.Ext(name))){return ErrConflict};continue}
   if strings.HasSuffix(name,".bulk-ack"){
    id:=strings.TrimSuffix(name,".bulk-ack");if !validDigest(id){return ErrConflict}
    a,_,n,err:=p.parseACK(id);if err!=nil{return err}
