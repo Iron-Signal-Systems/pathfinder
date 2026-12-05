@@ -1,0 +1,6 @@
+# Relational-only sensor SoR development
+Use the existing PostgreSQL schema and native COPY/readback architecture. Preserve original batch identity, replay guard, per-family processing and A/B independence. Remove the six raw JSONB columns and add typed facts not previously projected. The new 0011 SQL is intentionally staged, not registered in automatic migrations yet. It is empty-clone-only, with no legacy data conversion. Apply transactionally only after the writer and verifier pass the new catalog and complete evidence coverage tests.
+
+Gateway's sender is paused and producer is accumulating new releases. Discard only the disposable pathfinder_c1_clone and its associated receiver/worker state once the replacement is ready. Do not touch other databases, RP1, FI, Gateway releases, or PKI. No backup/migration of the old development clone is required.
+
+No application JSON/JSONB payload columns. Existing historical schema/tests remain available as engineering references, not as the target deployed storage model. Arrays are typed values, not serialized records; ordered DNS children, enrichment names, health interfaces, storage counters and lifecycle rows remain relational. The high-volume observation and conntrack parents retain the existing direct COPY pattern rather than introducing joins per packet.
