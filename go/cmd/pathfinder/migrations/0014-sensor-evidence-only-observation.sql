@@ -5,6 +5,8 @@ DO $flat$
 DECLARE
  old_oid oid := 'pathfinder.sensor_observation'::regclass;
  old_owner oid;
+ old_column_contract jsonb;
+ new_column_contract jsonb;
  owner_name text;
  table_comment text;
  keys text[] := ARRAY[]::text[];
@@ -49,7 +51,7 @@ BEGIN
    keys:=array_append(keys,format('ALTER TABLE pathfinder.sensor_observation ADD CONSTRAINT %I %s',item.conname,item.def));
   ELSIF item.contype='f' THEN
    outbound:=array_append(outbound,format('ALTER TABLE pathfinder.sensor_observation ADD CONSTRAINT %I %s',item.conname,item.def));
-  ELSIF item.contype<>'c' THEN RAISE EXCEPTION 'unexpected constraint %',item.conname; END IF;
+  ELSIF item.contype NOT IN ('c','n') THEN RAISE EXCEPTION 'unexpected constraint %',item.conname; END IF;
  END LOOP;
  IF cardinality(keys)<>2 OR cardinality(outbound)<>1 THEN RAISE EXCEPTION 'unexpected parent keys'; END IF;
  FOR item IN SELECT c.relname,i.indexrelid,i.indisunique,i.indisvalid
@@ -80,7 +82,12 @@ BEGIN
   THEN RAISE EXCEPTION 'unexpected observation grant'; END IF;
   grants:=array_append(grants,format('GRANT %s ON pathfinder.sensor_observation TO %I',item.privilege_type,item.rolname));
  END LOOP;
+ -- PostgreSQL 18 represents NOT NULL as named constraints. LIKE copies
+ -- nullability and CHECKs; compare the resulting column contract explicitly.
+ SELECT jsonb_agg(jsonb_build_array(attname,atttypid,atttypmod,attnotnull,attcollation,attidentity,attgenerated) ORDER BY attnum) INTO old_column_contract FROM pg_attribute WHERE attrelid=old_oid AND attnum>0 AND NOT attisdropped;
  CREATE TABLE pathfinder.sensor_observation_flat (LIKE pathfinder.sensor_observation INCLUDING ALL EXCLUDING INDEXES);
+ SELECT jsonb_agg(jsonb_build_array(attname,atttypid,atttypmod,attnotnull,attcollation,attidentity,attgenerated) ORDER BY attnum) INTO new_column_contract FROM pg_attribute WHERE attrelid='pathfinder.sensor_observation_flat'::regclass AND attnum>0 AND NOT attisdropped;
+ IF old_column_contract IS DISTINCT FROM new_column_contract THEN RAISE EXCEPTION 'replacement column contract differs'; END IF;
  DROP TABLE pathfinder.sensor_observation RESTRICT;
  ALTER TABLE pathfinder.sensor_observation_flat RENAME TO sensor_observation;
  FOREACH ddl IN ARRAY keys LOOP EXECUTE ddl; END LOOP;

@@ -274,12 +274,19 @@ jobs:
           for f in go/cmd/pathfinder/migrations/0008-* go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-* go/cmd/pathfinder/migrations/0012-* go/cmd/pathfinder/migrations/0013-*; do
             pg --single-transaction < "$f"
           done
-          pg --single-transaction < go/cmd/pathfinder/migrations/0014-sensor-evidence-only-observation.sql
           pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
+          pg --single-transaction < go/cmd/pathfinder/migrations/0014-sensor-evidence-only-observation.sql
           cd go
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
           echo 'PATHFINDER_EVIDENCE_ONLY_INDEX_EXPERIMENT'
           go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18(RelationalOnly|LargeManagedOriginal)$'
+      - name: Full million-record native V6 original on migrated SoR
+        working-directory: go
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
+          go test -tags pathfinder_pg18_integration -timeout 15m -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18MillionManagedOriginal$'
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
