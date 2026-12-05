@@ -22,7 +22,7 @@ func verifyProducerConfig(c Config,path string)error{
   Root string `json:"root"`
   MinFreeBytes uint64 `json:"min_free_bytes"`
   SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
-  Lanes map[string]struct{ReleaseBytes int64 `json:"release_bytes"`} `json:"lanes"`
+  Lanes map[string]struct{ReleaseBytes int64 `json:"release_bytes"`;BatchSafetyBytes int64 `json:"batch_safety_bytes"`} `json:"lanes"`
  }
  dec:=json.NewDecoder(io.LimitReader(f,256<<10))
  if err=dec.Decode(&producer);err!=nil{return err}
@@ -34,6 +34,7 @@ func verifyProducerConfig(c Config,path string)error{
  for _,stream:=range streams{
   lane,ok:=producer.Lanes[stream]
   if !ok||lane.ReleaseBytes<=0||lane.ReleaseBytes!=c.ReleaseBytes[stream]{return fmt.Errorf("producer/sender release capacity differs: %s",stream)}
+  if lane.BatchSafetyBytes!=0&&(c.BulkBytes<lane.BatchSafetyBytes+(4<<20)+12||c.PoolBytes<c.BulkBytes+(4<<20)){return fmt.Errorf("producer/sender large member requires sufficient streaming container and pool capacity: %s",stream)}
  }
  return nil
 }

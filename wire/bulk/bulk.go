@@ -22,8 +22,11 @@ const (
  MaxWireBytes int64 = 4 << 30
  MaxManifestBytes = 4 << 20
  MaxMembers = 4096
- MaxMemberBytes = 8 << 20
- MaxMemberRecords = 25000
+ MaxMemberBytes = 1 << 30
+ MaxMemberRecords = 1000000
+ // Full-buffer compatibility APIs are not the managed streaming path.
+ MaxBufferedMemberBytes = 8 << 20
+ MaxBufferedMemberRecords = 25000
  MaxRawBytes int64 = 8 << 30
  MaxRecords int64 = 10000000
 )
@@ -154,6 +157,7 @@ func ReadMemberFrames(r io.Reader,p Plan,visit func(Descriptor,[]byte)error)erro
  check,err:=BuildPlan(p.Manifest,MaxWireBytes)
  if err!=nil||check.ID!=p.ID||check.WireBytes!=p.WireBytes||check.RawBytes!=p.RawBytes||check.Records!=p.Records{return errors.New("bulk: invalid plan")}
  for _,d:=range check.Manifest.Members{
+  if d.EncodedBytes>MaxBufferedMemberBytes||d.PayloadBytes>MaxBufferedMemberBytes||d.RecordCount>MaxBufferedMemberRecords{return errors.New("bulk: large member requires streaming API")}
   payload:=make([]byte,d.EncodedBytes)
   if _,err=io.ReadFull(r,payload);err!=nil{return err}
   if err=visit(d,payload);err!=nil{return err}
@@ -180,6 +184,7 @@ func DecodeMember(d Descriptor,encoded []byte)([]byte,error){
 // complete validation API for other callers.
 func DecodeMemberPayload(d Descriptor,encoded []byte)([]byte,error){
  if err:=d.validate();err!=nil{return nil,err}
+ if d.EncodedBytes>MaxBufferedMemberBytes||d.PayloadBytes>MaxBufferedMemberBytes||d.RecordCount>MaxBufferedMemberRecords{return nil,errors.New("bulk: large member requires streaming API")}
  if len(encoded)!=d.EncodedBytes{return nil,errors.New("bulk: encoded length mismatch")}
  h:=sha256.Sum256(encoded)
  if hex.EncodeToString(h[:])!=d.EncodedSHA256{return nil,errors.New("bulk: encoded digest mismatch")}

@@ -15,6 +15,7 @@ import (
     "path/filepath"
     "sync"
     "time"
+    "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
 const ReadyFormat = "pathfinder-receiver-ready-v1"
@@ -217,7 +218,7 @@ func readReceiptAt(path,key string)(ReadyReceipt,error){
     if err=dec.Decode(&r);err!=nil{return r,ErrCustodyCorrupt}
     var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
     expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
-    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>MaxBatchRecords||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes{return r,ErrCustodyCorrupt}
+    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes{return r,ErrCustodyCorrupt}
     return r,nil
 }
 
@@ -225,6 +226,7 @@ func readReceiptAt(path,key string)(ReadyReceipt,error){
 // ReadReadyReceipt, never this data-reading path.
 func ReadReady(directory,key string)(ReadyReceipt,[]byte,error){
     r,err:=ReadReadyReceipt(directory,key);if err!=nil{return r,nil,err}
+    if r.RecordCount>MaxBatchRecords||r.PayloadBytes>MaxBatchBytes{return r,nil,ErrInvalidBatch}
     body,err:=readReadyFile(filepath.Join(directory,key+".ndjson"),MaxBatchBytes);if err!=nil{return r,nil,err}
     h:=sha256.Sum256(body)
     if len(body)!=r.PayloadBytes||hex.EncodeToString(h[:])!=r.SHA256||body[len(body)-1]!='\n'{return r,nil,fmt.Errorf("%w: READY payload mismatch",ErrCustodyCorrupt)}

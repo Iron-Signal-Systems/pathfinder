@@ -27,7 +27,7 @@ func(s *ReleaseSpool) openReleaseStream(key string)(*os.File,Release,int64,os.Fi
  f,err:=os.OpenFile(s.path(key),os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return nil,r,0,nil,err}
  fail:=func(e error)(*os.File,Release,int64,os.FileInfo,error){f.Close();return nil,Release{},0,nil,e}
  info,err:=f.Stat();if err!=nil{return fail(err)}
- if !info.Mode().IsRegular()||info.Size()<5||info.Size()>int64(MaxBatchBytes)+poolMetaLimit+4{return fail(ErrConflict)}
+ if !info.Mode().IsRegular()||info.Size()<5||info.Size()>int64(MaxManagedBatchBytes)+poolMetaLimit+4{return fail(ErrConflict)}
  var prefix [4]byte
  if _,err=io.ReadFull(f,prefix[:]);err!=nil{return fail(err)}
  n:=int(binary.BigEndian.Uint32(prefix[:]))

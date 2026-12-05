@@ -20,12 +20,15 @@ import (
     "regexp"
     "strings"
     "time"
+    "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
 const (
     BatchPath = "/v1/sensor/batches"
     MaxBatchBytes = 8 << 20
     MaxBatchRecords = 25000
+    MaxManagedBatchBytes = bulk.MaxMemberBytes
+    MaxManagedBatchRecords = bulk.MaxMemberRecords
     // Independent record safety bound, matching receiver and V6 archive.
     MaxManagedRecordBytes = 4 << 20
     maxReceiptBytes = 16 << 10
@@ -84,8 +87,8 @@ func supported(stream,version string) bool {
 }
 func (d Descriptor) validate() error {
     if !identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
-        !supported(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxBatchBytes||
-        d.RecordCount<1||d.RecordCount>MaxBatchRecords||d.EncodedBytes<1||d.EncodedBytes>MaxBatchBytes||
+        !supported(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxManagedBatchBytes||
+        d.RecordCount<1||d.RecordCount>MaxManagedBatchRecords||d.EncodedBytes<1||d.EncodedBytes>MaxManagedBatchBytes||
         !validDigest(d.PayloadSHA256)||!validDigest(d.EncodedSHA256)||
         (d.Encoding!="gzip"&&d.Encoding!="identity"){
         return errors.New("sender: invalid staged batch descriptor")
@@ -121,7 +124,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
-    if len(raw)!=d.PayloadBytes||len(raw)==0{return Descriptor{},nil,ErrConflict}
+    if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
     gz,e:=gzip.NewWriterLevel(&buf,gzip.BestSpeed)
     if e!=nil{return Descriptor{},nil,e}
@@ -140,6 +143,7 @@ func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
 // artifact. It is not an authentication or source-record validation operation.
 func ValidateArtifact(d Descriptor,encoded []byte)error{
     if e:=d.validate();e!=nil{return e}
+    if d.PayloadBytes>MaxBatchBytes||d.EncodedBytes>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return ErrConflict}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return errors.New("sender: encoded artifact mismatch")}
     var r io.Reader=bytes.NewReader(encoded)
     if d.Encoding=="gzip"{

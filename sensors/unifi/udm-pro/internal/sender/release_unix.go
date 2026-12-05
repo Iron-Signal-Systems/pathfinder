@@ -50,6 +50,7 @@ func(r Release) matches(d Descriptor)bool{
 func releaseFacts(sensor,stream,version,id string,raw []byte)(Release,error){
  r:=Release{SensorID:sensor,Stream:stream,SchemaVersion:version,BatchID:id,
  PayloadSHA256:digest(raw),PayloadBytes:len(raw),RecordCount:bytes.Count(raw,[]byte{'\n'})}
+ if len(raw)>MaxBatchBytes||r.RecordCount>MaxBatchRecords{return Release{},ErrConflict}
  if err:=r.descriptor().validate();err!=nil{return Release{},err}
  if raw[len(raw)-1]!='\n'{return Release{},errors.New("sender: incomplete release")}
  start:=0

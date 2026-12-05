@@ -13,6 +13,7 @@ import (
  "errors"
  "fmt"
  "io"
+ "log"
  "os"
  "path/filepath"
  "strings"
@@ -25,8 +26,9 @@ import (
 // own independent limit. No retention deletion is allowed in either area.
 type ActiveConfig struct{
  Root string
- MaxBytes int
+ MaxBytes int // hard safety ceiling in record/time mode
  MaxRecords int
+ RecordTimeOnly bool
  RolloverInterval time.Duration
  SyncInterval time.Duration
  Budget *VolumeBudget
@@ -69,9 +71,14 @@ type ActiveWriter struct{
  capacityWake chan struct{}
 }
 
+func validActiveLimits(c ActiveConfig)bool{
+ if c.MaxBytes<1||c.MaxRecords<1{return false}
+ if c.RecordTimeOnly{return c.ManagedReceipts&&c.LinkReleases&&!c.PipelineReleases&&c.MaxBytes<=MaxManagedBatchBytes&&c.MaxRecords<=MaxManagedBatchRecords}
+ return c.MaxBytes<=MaxBatchBytes&&c.MaxRecords<=MaxBatchRecords
+}
 func OpenActiveWriter(c ActiveConfig,s *ReleaseSpool)(*ActiveWriter,error){
  if s==nil||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||
- c.MaxBytes<1||c.MaxBytes>MaxBatchBytes||c.MaxRecords<1||c.MaxRecords>MaxBatchRecords||
+ !validActiveLimits(c)||
  c.RolloverInterval<=0||c.SyncInterval<=0||c.SyncInterval>c.RolloverInterval||
  overlaps(c.Root,s.root)||c.PipelineReleases&&!c.LinkReleases||c.LinkReleases&&!c.ManagedReceipts{return nil,errors.New("sender: invalid active writer configuration")}
  if err:=os.MkdirAll(c.Root,0700);err!=nil{return nil,err}
@@ -241,6 +248,7 @@ func(w *ActiveWriter) writePreparedRecord(record []byte,wait *<-chan struct{})(n
  now:=time.Now()
  if w.cfg.PipelineReleases{return w.writePipelineLocked(record,now)}
  if w.sealed||(w.count>0&&(w.size+len(record)>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){
+  if w.cfg.RecordTimeOnly&&!w.sealed&&w.size+len(record)>w.cfg.MaxBytes&&w.count<w.cfg.MaxRecords&&now.Sub(w.started)<w.cfg.RolloverInterval{log.Printf("PATHFINDER_BATCH_SAFETY_ROLLOVER stream=%s bytes=%d records=%d limit=%d",w.spool.stream,w.size,w.count,w.cfg.MaxBytes)}
   if err:=w.flushLocked();err!=nil{return 0,err}
  }
  if w.file==nil{if err:=w.createLocked(now);err!=nil{return 0,err}}
@@ -256,7 +264,7 @@ func(w *ActiveWriter) Maintain(now time.Time)error{
  if w.cfg.PipelineReleases{return w.maintainPipeline(now)}
  w.mu.Lock();defer w.mu.Unlock()
  if w.lock==nil||w.poisoned{return errors.New("sender: active writer not available")}
- if w.sealed||(w.count>0&&(w.size>=w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){return w.flushLocked()}
+ if w.sealed||(w.count>0&&((!w.cfg.RecordTimeOnly&&w.size>=w.cfg.MaxBytes)||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){return w.flushLocked()}
  if w.file!=nil&&now.Sub(w.lastSync)>=w.cfg.SyncInterval{return w.syncLocked(now)}
  return nil
 }

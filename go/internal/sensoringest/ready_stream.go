@@ -28,7 +28,7 @@ func(w *readyStreamWriter) validate(line []byte)error{
  // Preserve the existing ScanLines CRLF interpretation. The original
  // bytes remain unchanged, and relational admission still checks framing.
  if len(line)>0&&line[len(line)-1]=='\r'{line=line[:len(line)-1]}
- if len(line)==0||len(line)>MaxRecordBytes||w.count>=MaxBatchRecords{return ErrInvalidBatch}
+ if len(line)==0||len(line)>MaxRecordBytes||w.count>=bulk.MaxMemberRecords{return ErrInvalidBatch}
  var record Record
  var err error
  if w.allowV6&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="6"{
@@ -64,7 +64,7 @@ func(w *readyStreamWriter) Write(chunk []byte)(int,error){
 // schema have been proven. A failure removes only its own private temp.
 func(s *ReadyCustody) prepareReadyStream(ctx context.Context,d bulk.Descriptor,encoded io.Reader)(pendingReady,error){
  var zero pendingReady
- if ctx==nil||encoded==nil||d.PayloadBytes<1||d.PayloadBytes>MaxBatchBytes||d.RecordCount<1||d.RecordCount>MaxBatchRecords{return zero,ErrInvalidBatch}
+ if ctx==nil||encoded==nil||d.PayloadBytes<1||d.PayloadBytes>bulk.MaxMemberBytes||d.RecordCount<1||d.RecordCount>bulk.MaxMemberRecords||(!s.allowV6&&(d.PayloadBytes>MaxBatchBytes||d.RecordCount>MaxBatchRecords)){return zero,ErrInvalidBatch}
  batch:=Batch{SensorID:d.SensorID,Stream:Stream(d.Stream),SchemaVersion:d.SchemaVersion,BatchID:d.BatchID}
  key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
  f,err:=os.CreateTemp(s.directory,".pending-ready-");if err!=nil{return zero,err}

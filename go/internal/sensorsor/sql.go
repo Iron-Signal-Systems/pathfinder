@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+    "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
 // BatchSQL is already validated/preserved source material, not an unauthenticated
@@ -26,7 +27,9 @@ type BatchSQL struct {
 func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func (b BatchSQL) Validate() error {
-	if b.Evidence == nil || b.Evidence.Count == 0 || b.Evidence.Count > 25000 || b.Bytes < 1 || b.Bytes > 8<<20 {
+	maxRecords,maxBytes:=bulk.MaxBufferedMemberRecords,bulk.MaxBufferedMemberBytes
+    if b.Evidence.IsRelational(){maxRecords,maxBytes=bulk.MaxMemberRecords,bulk.MaxMemberBytes}
+	if b.Evidence == nil || b.Evidence.Count == 0 || b.Evidence.Count > maxRecords || b.Bytes < 1 || b.Bytes > maxBytes {
 		return fmt.Errorf("invalid batch limits")
 	}
 	for _, uuid := range []string{b.SensorUUID, b.SegmentUUID, b.BatchUUID} {

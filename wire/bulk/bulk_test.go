@@ -126,7 +126,7 @@ func TestFourGiBWireBoundary(t *testing.T){
  const ceiling int64=4<<30
  if MaxWireBytes!=ceiling{t.Fatal(MaxWireBytes)}
  base:=desc("fixture",[]byte("{}\n"))
- base.PayloadBytes=MaxMemberBytes;base.EncodedBytes=MaxMemberBytes
+ base.PayloadBytes=MaxBufferedMemberBytes;base.EncodedBytes=MaxBufferedMemberBytes
  m:=Manifest{}
  for i:=0;i<511;i++{
   d:=base;d.BatchID=fmt.Sprintf("large-%04d",i);m.Members=append(m.Members,d)
@@ -134,7 +134,7 @@ func TestFourGiBWireBoundary(t *testing.T){
  p,err:=BuildPlan(m,ceiling);if err!=nil{t.Fatal(err)}
  last:=base;last.BatchID="last"
  // Find the exact largest legal final member, including manifest bytes.
- low,high:=1,MaxMemberBytes
+ low,high:=1,MaxBufferedMemberBytes
  for low<high{
   mid:=low+(high-low+1)/2
   last.PayloadBytes=mid;last.EncodedBytes=mid

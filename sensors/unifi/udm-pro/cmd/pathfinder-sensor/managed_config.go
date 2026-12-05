@@ -9,10 +9,12 @@ import(
  "path/filepath"
  "regexp"
  "time"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
 type managedLaneConfig struct{
- BatchBytes int `json:"batch_bytes"`
+ BatchBytes int `json:"batch_bytes,omitempty"`
+ BatchSafetyBytes int `json:"batch_safety_bytes,omitempty"`
  BatchRecords int `json:"batch_records"`
  ReleaseBytes int64 `json:"release_bytes"`
  RolloverSeconds int64 `json:"rollover_seconds"`
@@ -52,8 +54,8 @@ func(c managedConfig) validate()error{
  for _,name:=range c.Interfaces{if name==""||seen[name]{return errors.New("invalid or duplicate capture interface")};seen[name]=true}
  for _,name:=range managedStreams{
   l,ok:=c.Lanes[name]
-  if !ok||l.BatchBytes<1||l.BatchBytes>8<<20||l.BatchRecords<1||l.BatchRecords>25000||
-   l.ReleaseBytes<int64(l.BatchBytes)+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds||!validAdmissionPolicy(l){
+  if !ok||!l.validBatchPolicy()||
+   l.ReleaseBytes<int64(l.byteCeiling())+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds||!validAdmissionPolicy(l){
    return fmt.Errorf("invalid managed lane %s",name)
   }
  }
@@ -77,3 +79,12 @@ func loadManagedConfig(path string)(managedConfig,error){
  return c,c.validate()
 }
 func seconds(n int64)time.Duration{return time.Duration(n)*time.Second}
+
+// Explicit safety-only profile: the configurable count and duration
+// control ordinary rollover; byte ceiling is an exceptional safety cap.
+func(l managedLaneConfig) byteCeiling()int{if l.BatchSafetyBytes!=0{return l.BatchSafetyBytes};return l.BatchBytes}
+func(l managedLaneConfig) validBatchPolicy()bool{
+ if l.BatchRecords<1{return false}
+ if l.BatchSafetyBytes!=0{return l.BatchBytes==0&&l.LinkReleases&&!l.PipelineReleases&&l.BatchSafetyBytes>0&&l.BatchSafetyBytes<=bulk.MaxMemberBytes&&l.BatchRecords<=bulk.MaxMemberRecords}
+ return l.BatchBytes>0&&l.BatchBytes<=bulk.MaxBufferedMemberBytes&&l.BatchRecords<=bulk.MaxBufferedMemberRecords
+}

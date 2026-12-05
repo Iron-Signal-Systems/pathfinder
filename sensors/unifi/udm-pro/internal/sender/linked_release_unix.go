@@ -55,12 +55,14 @@ func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,os.FileInfo
  offset:=int64(0)
  var prefix []byte
  if source.linked{offset=linkedPrefixBytes}
- if !info.Mode().IsRegular()||info.Size()<=offset||info.Size()-offset>int64(MaxBatchBytes){return Release{},nil,ErrConflict}
+ maxBytes,maxRecords:=MaxBatchBytes,MaxBatchRecords
+ if source.linked{maxBytes,maxRecords=MaxManagedBatchBytes,MaxManagedBatchRecords}
+ if !info.Mode().IsRegular()||info.Size()<=offset||info.Size()-offset>int64(maxBytes){return Release{},nil,ErrConflict}
  if source.linked&&source.sealed{
   prefix=make([]byte,linkedPrefixBytes)
   if _,err=io.ReadFull(f,prefix);err!=nil{return Release{},nil,err}
  }
- count,size,hash,err:=scanReleaseFacts(io.NewSectionReader(f,offset,info.Size()-offset),nil,MaxBatchRecords,int(info.Size()-offset))
+ count,size,hash,err:=scanReleaseFacts(io.NewSectionReader(f,offset,info.Size()-offset),nil,maxRecords,int(info.Size()-offset))
  if err!=nil{return Release{},nil,err}
  facts:=Release{SensorID:s.sensor,Stream:s.stream,SchemaVersion:s.version,BatchID:source.id,PayloadSHA256:hash,PayloadBytes:size,RecordCount:count}
  if err=facts.descriptor().validate();err!=nil{return Release{},nil,err}
