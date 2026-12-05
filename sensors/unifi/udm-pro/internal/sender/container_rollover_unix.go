@@ -29,6 +29,9 @@ type containerSource struct {
 // container membership (or an exact authenticated receipt), not merely
 // metadata existence. Publish must durably publish and register the
 // container before returning success. A failed callback retires no source.
+type preparedContainerPublication interface{
+ PublishPrepared(context.Context,bulk.Manifest,*os.File)(DurableContainer,error)
+}
 type ContainerPublication interface {
  Existing(Release)(bool,error)
  Publish(bulk.Manifest,func(bulk.Descriptor)(io.ReadCloser,error))(DurableContainer,error)
@@ -36,11 +39,10 @@ type ContainerPublication interface {
 
 // HandoffContainer compresses a bounded snapshot of one independent lane
 // directly into a durable wire container. There are no .batch artifacts.
-// A sequential scratch file is necessary because the canonical wire
-// manifest includes the encoded sizes and hashes and precedes the bytes.
-// Scratch is never a custody boundary; sources survive until the final
-// container is durably published and registered. The caller serializes
-// container publication/accounting against its own pool capacity.
+// The managed pool seals the compressed file in place, appending the
+// canonical manifest locally and exposing a manifest-first wire view.
+// Other publication implementations retain the original copy path.
+// Unpublished temporary files never authorize release retirement.
 func(s *ReleaseSpool) HandoffContainer(ctx context.Context,root string,limit int64,max int,publication ContainerPublication)(int,error){
  return s.handoffContainerSnapshot(ctx,root,limit,max,publication,nil)
 }
@@ -85,7 +87,7 @@ func(s *ReleaseSpool) handoffContainerSnapshot(ctx context.Context,root string,l
   source,exists,e:=s.prepareStreamMember(key,publication,func()(*os.File,error){
    if scratch==nil{
     // Keep the scratch and final container reservations independent.
-    reserve,e=s.budget.reserve(root,uint64(limit),false);if e!=nil{return nil,e}
+    reserve,e=s.budget.reserve(root,uint64(limit)+localFooterBytes,false);if e!=nil{return nil,e}
     scratch,e=os.CreateTemp(root,".pending-scratch-");if e!=nil{return nil,e}
    }
    return scratch,nil
@@ -115,13 +117,18 @@ func(s *ReleaseSpool) handoffContainerSnapshot(ctx context.Context,root string,l
  if len(manifest.Members)>0{
   plan,e:=bulk.BuildPlan(manifest,limit);if e!=nil{return 0,e}
   if plan.WireBytes!=wireBytes{return 0,ErrConflict}
+  var c DurableContainer
+  if prepared,ok:=publication.(preparedContainerPublication);ok{
+   c,e=prepared.PublishPrepared(ctx,manifest,scratch)
+  }else{
   byKey:=make(map[string]containerSource,len(manifest.Members))
   for _,v:=range sources{if v.descriptor.BatchID!=""{byKey[v.key]=v}}
-  c,e:=publication.Publish(manifest,func(d bulk.Descriptor)(io.ReadCloser,error){
+  c,e=publication.Publish(manifest,func(d bulk.Descriptor)(io.ReadCloser,error){
    if ctx.Err()!=nil{return nil,ctx.Err()}
    v,ok:=byKey[batchKey(Descriptor(d))];if !ok||v.descriptor!=d{return nil,ErrConflict}
    return io.NopCloser(io.NewSectionReader(scratch,v.offset,int64(d.EncodedBytes))),nil
   })
+  }
   if e!=nil{return 0,e}
   if c.Plan.ID!=plan.ID||c.Plan.WireBytes!=plan.WireBytes{return 0,ErrConflict}
  }

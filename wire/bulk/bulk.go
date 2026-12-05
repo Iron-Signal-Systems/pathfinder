@@ -100,11 +100,7 @@ func BuildPlan(m Manifest,limit int64)(Plan,error){
 func Write(w io.Writer,m Manifest,limit int64,open func(Descriptor)(io.ReadCloser,error))(Plan,error){
  p,err:=BuildPlan(m,limit);if err!=nil{return Plan{},err}
  if w==nil||open==nil{return Plan{},errors.New("bulk: missing writer/source")}
- raw,err:=json.Marshal(p.Manifest);if err!=nil{return Plan{},err}
- var prefix [12]byte
- copy(prefix[:8],magic[:]);binary.BigEndian.PutUint32(prefix[8:],uint32(len(raw)))
- if _,err=io.Copy(w,bytes.NewReader(prefix[:]));err!=nil{return Plan{},err}
- if _,err=io.Copy(w,bytes.NewReader(raw));err!=nil{return Plan{},err}
+ if err=writePlanHeader(w,p);err!=nil{return Plan{},err}
  for _,d:=range p.Manifest.Members{
   r,e:=open(d);if e!=nil{return Plan{},e}
   h:=sha256.New()
@@ -220,5 +216,23 @@ func ValidateResponse(p Plan,r Response)error{
   v:=r.Receipts[i]
   if v.SensorID!=d.SensorID||v.Stream!=d.Stream||v.BatchID!=d.BatchID||v.SHA256!=d.PayloadSHA256||v.RecordCount!=d.RecordCount{return errors.New("bulk: mismatched member receipt")}
  }
+ return nil
+}
+
+// WriteHeader writes exactly the canonical manifest-first wire prefix.
+// Local payload-first storage may expose these same bytes without rewriting
+// any compressed member. No new wire version is introduced.
+func WriteHeader(w io.Writer,m Manifest,limit int64)(Plan,error){
+ p,err:=BuildPlan(m,limit);if err!=nil{return Plan{},err}
+ if w==nil{return Plan{},errors.New("bulk: missing writer")}
+ if err=writePlanHeader(w,p);err!=nil{return Plan{},err}
+ return p,nil
+}
+func writePlanHeader(w io.Writer,p Plan)error{
+ raw,err:=json.Marshal(p.Manifest);if err!=nil{return err}
+ var prefix [12]byte
+ copy(prefix[:8],magic[:]);binary.BigEndian.PutUint32(prefix[8:],uint32(len(raw)))
+ if _,err=io.Copy(w,bytes.NewReader(prefix[:]));err!=nil{return err}
+ if _,err=io.Copy(w,bytes.NewReader(raw));err!=nil{return err}
  return nil
 }

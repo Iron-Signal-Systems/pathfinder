@@ -3,6 +3,7 @@
 package sender
 
 import (
+ "context"
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
@@ -91,7 +92,7 @@ func(p *ContainerPool) managed(d Descriptor)bool{
 }
 func(p *ContainerPool) ackPath(id string)string{return filepath.Join(p.root,id+".bulk-ack")}
 func(p *ContainerPool) syncDir()error{return (&Pool{root:p.root}).syncDir()}
-func containerCharge(c DurableContainer)int64{return c.Plan.WireBytes+containerACKLimit}
+func containerCharge(c DurableContainer)int64{n:=c.StoredBytes;if n==0{n=c.Plan.WireBytes};return n+containerACKLimit}
 func(p *ContainerPool) addUsed(n int64)error{
  if n<0||p.used>int64(^uint64(0)>>1)-n{return ErrPoolCapacity}
  p.used+=n;return nil
@@ -195,9 +196,21 @@ func(p *ContainerPool) Existing(r Release)(bool,error){
 }
 
 func(p *ContainerPool) Publish(m bulk.Manifest,open func(bulk.Descriptor)(io.ReadCloser,error))(DurableContainer,error){
+ return p.publishContainer(m,0,func(plan bulk.Plan)(DurableContainer,error){
+  return PublishDurableContainer(p.root,p.wireLimit,p.budget,plan.Manifest,open)
+ })
+}
+// PublishPrepared finalizes the already compressed private file in place.
+// The handoff owns its physical reservation through this call.
+func(p *ContainerPool) PublishPrepared(ctx context.Context,m bulk.Manifest,f *os.File)(DurableContainer,error){
+ return p.publishContainer(m,localFooterBytes,func(plan bulk.Plan)(DurableContainer,error){
+  return publishPreparedContainer(ctx,p.root,p.wireLimit,plan,f)
+ })
+}
+func(p *ContainerPool) publishContainer(m bulk.Manifest,overhead int64,write func(bulk.Plan)(DurableContainer,error))(DurableContainer,error){
  p.publishMu.Lock();defer p.publishMu.Unlock()
  plan,err:=bulk.BuildPlan(m,p.wireLimit);if err!=nil{return DurableContainer{},err}
- charge:=plan.WireBytes+containerACKLimit
+ charge:=plan.WireBytes+overhead+containerACKLimit
  p.mu.Lock()
  if err=p.valid();err!=nil{p.mu.Unlock();return DurableContainer{},err}
  for _,v:=range plan.Manifest.Members{
@@ -208,7 +221,7 @@ func(p *ContainerPool) Publish(m bulk.Manifest,open func(bulk.Descriptor)(io.Rea
  }
  if charge>p.limit-p.used-p.reserved{p.mu.Unlock();return DurableContainer{},ErrPoolCapacity}
  p.reserved+=charge;p.mu.Unlock()
- c,err:=PublishDurableContainer(p.root,p.wireLimit,p.budget,m,open)
+ c,err:=write(plan)
  p.mu.Lock();defer p.mu.Unlock()
  p.reserved-=charge
  if err!=nil{

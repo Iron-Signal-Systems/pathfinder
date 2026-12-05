@@ -19,6 +19,8 @@ type DurableContainer struct {
  Path string
  Plan bulk.Plan
  StagedAt time.Time
+ // StoredBytes includes local framing overhead, not just transmitted bytes.
+ StoredBytes int64
 }
 
 // OpenDurableContainer reads only the manifest and stat metadata.
@@ -27,10 +29,10 @@ func OpenDurableContainer(path string, limit int64)(DurableContainer,error){
  f,err:=os.OpenFile(path,os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return zero,err}
  defer f.Close()
  info,err:=f.Stat();if err!=nil{return zero,err}
- if !info.Mode().IsRegular()||info.Size()<1||info.Size()>limit||info.Mode().Perm()&0077!=0{return zero,ErrConflict}
- p,err:=bulk.ReadManifest(f,limit);if err!=nil{return zero,err}
- if p.WireBytes!=info.Size()||filepath.Base(path)!=p.ID+".bulk"{return zero,ErrConflict}
- return DurableContainer{Path:path,Plan:p,StagedAt:info.ModTime().UTC()},nil
+ if !info.Mode().IsRegular()||info.Size()<1||info.Mode().Perm()&0077!=0{return zero,ErrConflict}
+ p,_,_,err:=readStoredContainer(f,info.Size(),limit);if err!=nil{return zero,err}
+ if filepath.Base(path)!=p.ID+".bulk"{return zero,ErrConflict}
+ return DurableContainer{Path:path,Plan:p,StagedAt:info.ModTime().UTC(),StoredBytes:info.Size()},nil
 }
 
 // PublishDurableContainer checks encoded hashes while writing, then syncs
@@ -73,9 +75,14 @@ func(c DurableContainer) Open()(io.ReadCloser,error){
  f,err:=os.OpenFile(c.Path,os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return nil,err}
  fail:=func(e error)(io.ReadCloser,error){_ = f.Close();return nil,e}
  info,err:=f.Stat();if err!=nil{return fail(err)}
- if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0||info.Size()!=c.Plan.WireBytes{return fail(ErrConflict)}
- p,err:=bulk.ReadManifest(f,bulk.MaxWireBytes);if err!=nil{return fail(err)}
+ if !info.Mode().IsRegular()||info.Mode().Perm()&0077!=0{return fail(ErrConflict)}
+ if c.StoredBytes!=0&&info.Size()!=c.StoredBytes{return fail(ErrConflict)}
+ p,header,payload,err:=readStoredContainer(f,info.Size(),bulk.MaxWireBytes);if err!=nil{return fail(err)}
  if p.ID!=c.Plan.ID||p.WireBytes!=c.Plan.WireBytes||filepath.Base(c.Path)!=p.ID+".bulk"{return fail(ErrConflict)}
- if _,err=f.Seek(0,io.SeekStart);err!=nil{return fail(err)}
- return f,nil
+ if header==nil{
+  if _,err=f.Seek(0,io.SeekStart);err!=nil{return fail(err)}
+  return f,nil
+ }
+ view:=&localWireView{f:f,header:header,payload:payload}
+ return &localWireReader{SectionReader:io.NewSectionReader(view,0,p.WireBytes),f:f},nil
 }
