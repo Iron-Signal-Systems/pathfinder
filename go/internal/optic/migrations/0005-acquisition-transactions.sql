@@ -194,5 +194,23 @@ REVOKE ALL ON TABLE optic_runtime.acquisition_approval FROM PUBLIC;
 REVOKE ALL ON FUNCTION optic_runtime.begin_acquisition(bytea,text,text,text,text,bytea,timestamptz,integer,integer),
  optic_runtime.approve_acquisition(text,text,text,text,bytea),
  optic_runtime.finish_acquisition(bytea,bytea,timestamptz,timestamptz,bytea,bigint,bigint,text) FROM PUBLIC;
+-- Read-only recovery proof. Do not infer that an absent attempt is safe to
+-- retry while another transaction may still be running.
+CREATE FUNCTION optic_runtime.acquisition_state(p_id bytea)
+RETURNS TABLE (state text, collection_id bigint, retrieval_id bigint, next_due_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $fn$
+ SELECT CASE WHEN a.attempt_id IS NULL THEN 'ABSENT'
+             WHEN t.attempt_id IS NOT NULL THEN t.outcome
+             WHEN s.active_attempt_id=a.attempt_id THEN 'ACTIVE'
+             ELSE 'INCONSISTENT' END,
+        a.collection_id,t.retrieval_id,t.next_due_at
+ FROM (SELECT p_id AS id) q
+ LEFT JOIN optic_runtime.acquisition_attempt a ON a.attempt_id=q.id
+ LEFT JOIN optic_runtime.acquisition_terminal t ON t.attempt_id=a.attempt_id
+ LEFT JOIN optic_runtime.acquisition_schedule s ON s.collection_id=a.collection_id
+ WHERE octet_length(p_id)=16;
+$fn$;
+REVOKE ALL ON FUNCTION optic_runtime.acquisition_state(bytea) FROM PUBLIC;
+
 INSERT INTO optic_runtime.schema_revision(revision) VALUES(5);
 COMMIT;
