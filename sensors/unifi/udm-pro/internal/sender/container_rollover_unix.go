@@ -82,37 +82,33 @@ func(s *ReleaseSpool) handoffContainerSnapshot(ctx context.Context,root string,l
  for _,key:=range keys{
   if ctx.Err()!=nil{return 0,nil}
   if len(manifest.Members)>=bulk.MaxMembers{break}
-  prior,e:=os.Lstat(s.path(key));if e!=nil{return 0,e}
-  if !prior.Mode().IsRegular(){return 0,ErrConflict}
-  release,raw,e:=s.load(key);if e!=nil{return 0,e}
-  after,e:=os.Lstat(s.path(key));if e!=nil{return 0,e}
-  if !os.SameFile(prior,after)||prior.Size()!=after.Size()||!prior.ModTime().Equal(after.ModTime()){return 0,ErrConflict}
-  source:=containerSource{key:key,release:release,info:after}
-  exists,e:=publication.Existing(release);if e!=nil{return 0,e}
-  if exists{sources=append(sources,source);continue}
-  // s.load has just proven the raw hash, count, and record boundaries.
-  // Reuse those facts; compression does not need another raw scan/hash.
-  d,encoded,e:=sealVerifiedRelease(release.descriptor(),raw);if e!=nil{return 0,e}
-  if !release.matches(d){return 0,ErrConflict}
-  bd:=bulk.Descriptor(d)
-  metadata,e:=json.Marshal(bd);if e!=nil{return 0,e}
-  extra:=int64(len(metadata)+len(encoded))
-  if len(manifest.Members)>0{extra++}
-  if wireBytes+extra>limit||rawBytes+int64(d.PayloadBytes)>bulk.MaxRawBytes||records+int64(d.RecordCount)>bulk.MaxRecords{
-   if len(manifest.Members)==0&&len(sources)==0{return 0,ErrPoolCapacity}
+  source,exists,e:=s.prepareStreamMember(key,publication,func()(*os.File,error){
+   if scratch==nil{
+    // Keep the scratch and final container reservations independent.
+    reserve,e=s.budget.reserve(root,uint64(limit),false);if e!=nil{return nil,e}
+    scratch,e=os.CreateTemp(root,".pending-scratch-");if e!=nil{return nil,e}
+   }
+   return scratch,nil
+  },encodedBytes,limit-wireBytes)
+  if errors.Is(e,ErrPoolCapacity){
+   if len(sources)==0{return 0,e}
    break
   }
-  if scratch==nil{
-   // Scratch has a hard bound; the final publication reserves its own
-   // exact bytes separately. Both are included in physical admission.
-   reserve,e=s.budget.reserve(root,uint64(limit),false);if e!=nil{return 0,e}
-   scratch,e=os.CreateTemp(root,".pending-scratch-");if e!=nil{return 0,e}
+  if e!=nil{return 0,e}
+  if exists{sources=append(sources,source);continue}
+  bd:=source.descriptor
+  metadata,e:=json.Marshal(bd);if e!=nil{return 0,e}
+  extra:=int64(len(metadata))+int64(bd.EncodedBytes)
+  if len(manifest.Members)>0{extra++}
+  if wireBytes+extra>limit||rawBytes+int64(bd.PayloadBytes)>bulk.MaxRawBytes||records+int64(bd.RecordCount)>bulk.MaxRecords{
+   if e=truncateScratch(scratch,encodedBytes);e!=nil{return 0,e}
+   if len(sources)==0{return 0,ErrPoolCapacity}
+   break
   }
-  n,e:=scratch.Write(encoded);if e!=nil{return 0,e};if n!=len(encoded){return 0,io.ErrShortWrite}
-  source.offset=encodedBytes;source.descriptor=bd
+  source.offset=encodedBytes
   sources=append(sources,source)
   manifest.Members=append(manifest.Members,bd)
-  encodedBytes+=int64(n);wireBytes+=extra;rawBytes+=int64(d.PayloadBytes);records+=int64(d.RecordCount)
+  encodedBytes+=int64(bd.EncodedBytes);wireBytes+=extra;rawBytes+=int64(bd.PayloadBytes);records+=int64(bd.RecordCount)
  }
  if len(sources)==0{return 0,nil}
  if ctx.Err()!=nil{return 0,nil}
