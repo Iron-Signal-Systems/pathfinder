@@ -381,7 +381,6 @@ Ordered DNS answer/authority/additional child with preserved source record.
 | `record_class` | `text` | Nullable | observed.dns.{section}[].class |
 | `ttl_seconds` | `bigint` | Nullable | observed.dns.{section}[].ttl |
 | `value` | `text` | Nullable | observed.dns.{section}[].value |
-| `raw_record` | `jsonb` | Required | Queryable JSONB document; byte-exact original remains in custody |
 
 ### `pathfinder.sensor_conntrack_event` — migration 0008
 

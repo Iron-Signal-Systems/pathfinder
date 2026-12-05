@@ -47,7 +47,7 @@ def main():
     # 0012–0014 change keys/checks/indexes/partition layout, not columns.
     # Keep the original CREATE migration in the dictionary headings.
     relational = (SQL / "0011-sensor-relational-only.sql").read_text()
-    for change in re.finditer(r"ALTER TABLE pathfinder\.(sensor_[a-z_]+)\n(.*?);", relational, re.S):
+    for change in re.finditer(r"ALTER TABLE pathfinder\.(sensor_[a-z_]+)\s+(.*?);", relational, re.S):
         table, body = change.groups()
         _, columns = expected[table]
         for field in re.findall(r"DROP COLUMN (\w+)", body):
