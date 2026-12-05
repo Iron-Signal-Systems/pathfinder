@@ -8,10 +8,12 @@ import(
  "crypto/tls"
  "crypto/x509"
  "errors"
+ "fmt"
  "os"
  "path/filepath"
  "testing"
  "time"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
  "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
  "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
 )
@@ -73,4 +75,62 @@ func TestActualReceiverIntegration(t *testing.T){
  if n,err:=p.CompactReceipts(lane,1);err!=nil||n!=1{t.Fatal("receipt reclamation",n,err)}
  if q,err=p.Pending();err!=nil||len(q)!=0{t.Fatal(q,err)}
  t.Logf("ACTUAL_RECEIVER_INTEGRATION_PASS version=%s gzip=true lost_ack_replay=true conflict_rejected=true settled=true",version)
+}
+
+
+// Separate actual process; same bulk client and grouped settlement used by
+// Gateway. The backend deliberately loses the first complete response.
+func TestActualReceiverBulkIntegration(t *testing.T){
+ endpoint:=os.Getenv("PATHFINDER_TEST_RECEIVER")
+ if endpoint==""{t.Skip("isolated backend integration harness only")}
+ pair,err:=tls.LoadX509KeyPair(os.Getenv("PATHFINDER_TEST_CERT"),os.Getenv("PATHFINDER_TEST_KEY"));if err!=nil{t.Fatal(err)}
+ ca,err:=os.ReadFile(os.Getenv("PATHFINDER_TEST_CA"));if err!=nil{t.Fatal(err)}
+ roots:=x509.NewCertPool();if !roots.AppendCertsFromPEM(ca){t.Fatal("test CA")}
+ c,err:=NewClient(endpoint+BatchPath,"127.0.0.1",roots,pair,15*time.Second);if err!=nil{t.Fatal(err)}
+ defer c.CloseIdleConnections()
+ root:=filepath.Join(t.TempDir(),"pool")
+ p,err:=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ defer func(){if p!=nil{p.Close()}}()
+ for i:=0;i<65;i++{
+  var raw bytes.Buffer
+  for j:=0;j<100;j++{
+   o:=observation.New();o.SensorID="sensor-a";o.ObservedAt=time.Unix(1796390400,int64(i*100+j)+123456789).UTC()
+   o.Observed.Network.Protocol="tcp";o.Observed.Network.SourceIP="192.0.2.10";o.Observed.Transport.DestinationPort=443
+   row,e:=observationv6.Encode(o);if e!=nil{t.Fatal(e)}
+   raw.Write(row);raw.WriteByte('\n')
+  }
+  d,b,e:=Seal("sensor-a","observations","6",fmt.Sprintf("bulk-observation-%03d",i),raw.Bytes());if e!=nil{t.Fatal(e)}
+  if _,e=p.Stage(d,b);e!=nil{t.Fatal(e)}
+ }
+ headers,err:=p.pendingHeaders();if err!=nil{t.Fatal(err)}
+ plan,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||len(plan.Manifest.Members)!=65{t.Fatal(plan.ID,err)}
+ // ACK loss must leave every original local artifact intact.
+ if _,err=c.DeliverBulk(context.Background(),plan,p.openBulkMember);err==nil{t.Fatal("lost bulk ACK accepted")}
+ pending,err:=p.Pending();if err!=nil||len(pending)!=65{t.Fatal(len(pending),err)}
+ if err=p.Close();err!=nil{t.Fatal(err)}
+ p=nil
+ c.CloseIdleConnections()
+ p,err=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ headers,err=p.pendingHeaders();if err!=nil{t.Fatal(err)}
+ replay,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||replay.ID!=plan.ID{t.Fatal("reopen changed roster",err)}
+ response,err:=c.DeliverBulk(context.Background(),replay,p.openBulkMember)
+ if err!=nil{t.Fatal(err)}
+ for _,r:=range response.Receipts{if !r.AlreadyPreserved{t.Fatal("expected duplicate receipt",r)}}
+ // Malformed aggregate receipt must not settle any member.
+ bad:=response
+ bad.Receipts=append([]bulk.Receipt(nil),response.Receipts...)
+ bad.Receipts[0].RecordCount++
+ if bulk.ValidateResponse(replay,bad)==nil{t.Fatal("bad receipt accepted")}
+ for i:=0;i<len(replay.Manifest.Members);i+=64{
+  end:=min(i+64,len(replay.Manifest.Members))
+  var ds []Descriptor;var rs []Receipt
+  for j:=i;j<end;j++{ds=append(ds,Descriptor(replay.Manifest.Members[j]));rs=append(rs,Receipt(response.Receipts[j]))}
+  if err=p.settleGroup(ds,rs);err!=nil{t.Fatal(err)}
+ }
+ pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal(len(pending),err)}
+ if err=p.Close();err!=nil{t.Fatal(err)}
+ p=nil
+ p,err=OpenPool(root,32<<20);if err!=nil{t.Fatal(err)}
+ pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal("settlement not durable",len(pending),err)}
+ t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true grouped_settlement=true reopen=true")
 }

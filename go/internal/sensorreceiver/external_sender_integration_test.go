@@ -24,6 +24,7 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
  "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
  "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
 )
@@ -54,6 +55,7 @@ func TestExternalSenderIntegration(t *testing.T){
  if err=os.Chmod(ready,0750);err!=nil{t.Fatal(err)}
  store,err:=sensoringest.OpenReadyCustodyV6(ready);if err!=nil{t.Fatal(err)}
  h,err:=NewHandler(store,IdentityPolicy{uri.String():"sensor-a"});if err!=nil{t.Fatal(err)}
+ if err=h.EnableBulk(bulk.MaxWireBytes);err!=nil{t.Fatal(err)}
  var lost atomic.Bool
  var firstBatch atomic.Value
  // Run the unchanged handler through a response recorder. Only after it
@@ -63,7 +65,7 @@ func TestExternalSenderIntegration(t *testing.T){
   if !lost.Load(){
    rr:=httptest.NewRecorder();h.ServeHTTP(rr,r)
    if rr.Code==http.StatusCreated&&lost.CompareAndSwap(false,true){
-    firstBatch.Store(r.Header.Get("X-Pathfinder-Batch-ID"))
+    if r.URL.Path==bulk.Path{firstBatch.Store(r.Header.Get("X-Pathfinder-Manifest-SHA256"))}else{firstBatch.Store(r.Header.Get("X-Pathfinder-Batch-ID"))}
     hj,ok:=w.(http.Hijacker);if !ok{t.Error("test transport cannot drop response");return}
     conn,_,err:=hj.Hijack();if err!=nil{t.Error(err);return}
     conn.Close();return
@@ -176,6 +178,38 @@ func TestExternalSenderIntegration(t *testing.T){
  for _,entry:=range entries{if strings.HasSuffix(entry.Name(),".ready.json"){v6count++}}
  if v6count!=batches+2{t.Fatal("unexpected V6 custody publication count",v6count)}
  t.Log("EXTERNAL_V6_SENDER_READY_PASS records=100 ready_batches=1 exact=true lost_ack_replay=true conflict_rejected=true serial_linked=true")
+
+ // Actual bulk sender subprocess, lost aggregate ACK, exact re-opened
+ // custody replay and independent verification across group boundaries.
+ lost.Store(false)
+ firstBatch.Store("")
+ bulkCtx,stopBulk:=context.WithTimeout(context.Background(),60*time.Second);defer stopBulk()
+ bulkRun:=exec.CommandContext(bulkCtx,binary,"-test.run=^TestActualReceiverBulkIntegration$","-test.v","-test.count=1")
+ bulkRun.Env=append(os.Environ(),"PATHFINDER_TEST_RECEIVER="+srv.URL,"PATHFINDER_TEST_CERT="+certPath,"PATHFINDER_TEST_KEY="+keyPath,"PATHFINDER_TEST_CA="+caPath)
+ bulkOut,e:=bulkRun.CombinedOutput()
+ if e!=nil||!strings.Contains(string(bulkOut),"ACTUAL_BULK_RECEIVER_PASS"){t.Fatalf("bulk sender integration: %v\n%s",e,bulkOut)}
+ t.Log(string(bulkOut))
+ if !lost.Load(){t.Fatal("bulk lost acknowledgement not exercised")}
+ manifest,ok:=firstBatch.Load().(string);if !ok||len(manifest)!=64{t.Fatal("missing bulk manifest identity")}
+ for i:=0;i<65;i++{
+  id:=fmt.Sprintf("bulk-observation-%03d",i)
+  name,e:=sensoringest.ReadyKey("sensor-a",sensoringest.Observations,id);if e!=nil{t.Fatal(e)}
+  receipt,raw,e:=sensoringest.ReadReady(ready,name)
+  if e!=nil||receipt.SchemaVersion!="6"||receipt.RecordCount!=100{t.Fatal(id,receipt,e)}
+  var want bytes.Buffer
+  for j:=0;j<100;j++{
+   o:=observation.New();o.SensorID="sensor-a";o.ObservedAt=time.Unix(1796390400,int64(i*100+j)+123456789).UTC()
+   o.Observed.Network.Protocol="tcp";o.Observed.Network.SourceIP="192.0.2.10";o.Observed.Transport.DestinationPort=443
+   row,e:=observationv6.Encode(o);if e!=nil{t.Fatal(e)}
+   want.Write(row);want.WriteByte('\n')
+  }
+  if !bytes.Equal(raw,want.Bytes()){t.Fatal("bulk original changed",id)}
+ }
+ entries,e=os.ReadDir(ready);if e!=nil{t.Fatal(e)}
+ bulkCount:=0
+ for _,entry:=range entries{if strings.HasSuffix(entry.Name(),".ready.json"){bulkCount++}}
+ if bulkCount!=v6count+65{t.Fatal("unexpected bulk custody count",bulkCount)}
+ t.Log("EXTERNAL_BULK_READY_PASS members=65 records=6500 exact=true lost_ack_replay=true SQL_writes=0")
 
 }
 func expectedIntegrationRow(mode,stream string,trial,i int)[]byte{

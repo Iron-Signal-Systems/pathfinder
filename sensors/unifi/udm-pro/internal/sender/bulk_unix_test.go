@@ -7,6 +7,7 @@ import(
  "errors"
  "io"
  "os"
+ "path/filepath"
  "testing"
  "time"
 
@@ -24,7 +25,7 @@ func(t *bulkTestTransport) DeliverBulk(ctx context.Context,p bulk.Plan,open func
  return r,nil
 }
 func TestBulkDeliveryPreservesAndSettlesOriginals(t *testing.T){
- p,err:=OpenPool(t.TempDir(),32<<20);if err!=nil{t.Fatal(err)}
+ p,err:=OpenPool(filepath.Join(t.TempDir(),"pool"),32<<20);if err!=nil{t.Fatal(err)}
  defer p.Close()
  for _,id:=range []string{"one","two","three"}{
   d,b,e:=Seal("Gateway","observations","6",id,[]byte("{}\n"));if e!=nil{t.Fatal(e)}
@@ -38,7 +39,7 @@ func TestBulkDeliveryPreservesAndSettlesOriginals(t *testing.T){
  pending,err:=p.Pending();if err!=nil||len(pending)!=0||n!=3||transport.calls!=1{t.Fatal(len(pending),n,transport.calls,err)}
 }
 func TestBulkDeliveryEndpointBackoff(t *testing.T){
- p,err:=OpenPool(t.TempDir(),32<<20);if err!=nil{t.Fatal(err)}
+ p,err:=OpenPool(filepath.Join(t.TempDir(),"pool"),32<<20);if err!=nil{t.Fatal(err)}
  defer p.Close()
  for _,id:=range []string{"one","two","three"}{
   d,b,e:=Seal("Gateway","observations","6",id,[]byte("{}\n"));if e!=nil{t.Fatal(e)}
@@ -51,7 +52,7 @@ func TestBulkDeliveryEndpointBackoff(t *testing.T){
  pending,err:=p.Pending();if err!=nil||len(pending)!=3||transport.calls!=1{t.Fatal(len(pending),transport.calls,err)}
 }
 func TestGroupSettlementRejectsMismatchedReceipt(t *testing.T){
- p,err:=OpenPool(t.TempDir(),32<<20);if err!=nil{t.Fatal(err)}
+ p,err:=OpenPool(filepath.Join(t.TempDir(),"pool"),32<<20);if err!=nil{t.Fatal(err)}
  defer p.Close()
  d,b,err:=Seal("Gateway","observations","6","one",[]byte("{}\n"));if err!=nil{t.Fatal(err)}
  if _,err=p.Stage(d,b);err!=nil{t.Fatal(err)}
