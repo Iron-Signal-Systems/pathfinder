@@ -31,6 +31,7 @@ type managedConfig struct{
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
  Interfaces []string `json:"interfaces"`
  ObservationQueue int `json:"observation_queue"`
+ ObservationWriteBytes int `json:"observation_write_bytes,omitempty"`
  PacketSocketBytes int `json:"packet_socket_bytes"`
  ConntrackSocketBytes int `json:"conntrack_socket_bytes"`
  IdentityIntervalSeconds int64 `json:"identity_interval_seconds"`
@@ -50,6 +51,7 @@ func(c managedConfig) validate()error{
  !filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath)||len(c.Lanes)!=4{
   return errors.New("invalid managed sensor configuration")
  }
+ if c.ObservationWriteBytes!=0&&(c.ObservationWriteBytes<4<<10||c.ObservationWriteBytes>256<<10||c.Lanes["observations"].BatchSafetyBytes==0||c.Lanes["observations"].PipelineReleases){return errors.New("invalid managed observation write coalescing")}
  seen:=map[string]bool{}
  for _,name:=range c.Interfaces{if name==""||seen[name]{return errors.New("invalid or duplicate capture interface")};seen[name]=true}
  for _,name:=range managedStreams{

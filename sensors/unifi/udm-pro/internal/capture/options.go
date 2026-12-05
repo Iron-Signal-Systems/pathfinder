@@ -11,6 +11,7 @@ type Options struct {
 	Interfaces        []string
 	Metrics           *Metrics
 	ObservationQueue  int
+ ObservationWriteBytes int // zero retains one-record writes
 	Output            io.Writer
 	SocketBufferBytes int
 }

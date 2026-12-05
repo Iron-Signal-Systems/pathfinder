@@ -170,9 +170,10 @@ func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,proof os.File
 // the exact input accepted by this writer, not whatever happens to be read
 // from storage later. The independent sender proves the stored payload
 // before compressed custody; recovered sources still require full proof.
-func(w *ActiveWriter) acceptRecord(record []byte){
- if w.activeDigest!=nil{_,_=w.activeDigest.Write(record)}
- w.size+=len(record);w.count++;w.written++
+func(w *ActiveWriter) acceptRecord(record []byte){w.acceptRecords(record,1)}
+func(w *ActiveWriter) acceptRecords(data []byte,count int){
+ if w.activeDigest!=nil{_,_=w.activeDigest.Write(data)}
+ w.size+=len(data);w.count+=count;w.written+=uint64(count)
 }
 func(w *ActiveWriter) sealFacts()(Release,error){
  if w.activeDigest==nil{
