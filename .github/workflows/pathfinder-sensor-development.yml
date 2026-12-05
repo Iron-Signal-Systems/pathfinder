@@ -195,6 +195,73 @@ jobs:
           go test -tags pathfinder_pg18_integration \
             -count=1 -v ./internal/sensorc1 \
             -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions|TestActualPostgres18ContinuousV6'
+      - name: Recreate empty relational-only test schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg() { docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          pg -c 'DROP SCHEMA pathfinder CASCADE; CREATE SCHEMA pathfinder; GRANT USAGE ON SCHEMA pathfinder TO pathfinder_app, pathfinder_c1_verifier;'
+          for f in go/cmd/pathfinder/migrations/0008-* go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-*; do
+            pg --single-transaction < "$f"
+          done
+          pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
+          pg <<'SQL'
+          DO $
+          BEGIN
+            IF EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relname LIKE 'sensor_%' AND a.attnum>0 AND NOT a.attisdropped AND (a.atttypid IN ('json'::regtype,'jsonb'::regtype) OR a.attname IN ('raw_record','raw_endpoint'))) THEN
+              RAISE EXCEPTION 'JSON column remains in sensor SoR';
+            END IF;
+          END $;
+          SQL
+      - name: Relational-only READY to final tables and independent B proof
+        working-directory: go
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
+          go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18RelationalOnly
+        if: always()
+        shell: bash
+        run: docker rm -fv pathfinder-c1-pg18 || true
+
+
+  deployment-packages:
+    runs-on: ubuntu-24.04
+    needs: [sensor-contract, postgres18-clone]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Build same-source deployment stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/pathfinder-v6-packages"
+          mkdir "$stage"
+          for script in deploy/sensor-v6-c220/*.sh deploy/sensor-v6-c220/rc.d/*; do sh -n "$script"; done
+          sh deploy/sensor-v6-c220/build-package.sh "$GITHUB_SHA" "$stage/c220"
+          digest="$(sha256sum "$stage/c220/SHA256SUMS" | cut -d' ' -f1)"
+          sh "$stage/c220/verify-package.sh" "$stage/c220" "$GITHUB_SHA" "$digest"
+          if sh "$stage/c220/verify-package.sh" "$stage/c220" "$GITHUB_SHA" "$(printf '%064d' 0)"; then exit 1; fi
+          file "$stage/c220/bin/"*
+          (cd sensors/unifi/udm-pro && sh deploy/build-package.sh "$stage/udm")
+          grep -Fx "SOURCE_COMMIT=$GITHUB_SHA" "$stage/udm/BUILD-INFO"
+          tar -C "$stage/c220" -czf "$stage/c220.tar.gz" .
+          tar -C "$stage/udm" -czf "$stage/udm.tar.gz" .
+          {
+            echo "Source: $GITHUB_SHA"
+            echo "C220 manifest SHA256: $digest"
+            echo "UDM manifest SHA256: $(sha256sum "$stage/udm/SHA256SUMS" | cut -d' ' -f1)"
+            sha256sum "$stage/"*.tar.gz
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-v6-development-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-v6-packages/*.tar.gz
+          if-no-files-found: error
+
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
