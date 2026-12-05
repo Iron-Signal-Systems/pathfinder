@@ -11,8 +11,8 @@ For current implementation sequence, [`ROADMAP.md`](ROADMAP.md) governs.
 For current operational architecture, these documents govern their defined boundaries:
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
-- [`docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; no reporting, analysis or derived intelligence in SoR
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; no reporting, analysis or derived intelligence in SoR
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The Phase 0 reconciliation remains the authority for conflicts among earlier Phase 0 semantic wording:
