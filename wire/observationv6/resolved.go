@@ -29,7 +29,9 @@ func DecodeVerifiedResolvedWithTextState(raw []byte,expectedSensorID string)(Res
  return decodeResolvedWithOracle(raw,expectedSensorID,true)
 }
 func decodeResolvedWithOracle(raw []byte,expectedSensorID string,oracle bool)(ResolvedRecord,uint64,uint64,error){
- r,err:=decodeWire(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
+ decode:=decodeNativeWire
+ if oracle{decode=decodeWire}
+ r,err:=decode(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
  if oracle{if _,err=ToV5(r);err!=nil{return ResolvedRecord{},0,0,err}}
  unknown,noRecord:=r.UnknownText,r.NoRecordText
  // The decoded record owns its fields. Restore text in place, but first

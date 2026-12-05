@@ -20,6 +20,17 @@ func DecodeCanonical(raw []byte,expectedSensorID string)(Record,v5.Observation,e
  restored,err:=ToV5(r);if err!=nil{return Record{},v5.Observation{},err}
  return r,restored,nil
 }
+// Native consumers use the direct compact decoder, with the historical
+// strict implementation as fallback. The independent offline oracle stays unchanged.
+func decodeNativeWire(raw []byte,expectedSensorID string)(Record,error){
+ if len(raw)>0&&len(raw)<=MaxArchiveRecordBytes{
+  if r,ok:=decodePlainWire(raw);ok{
+   if r.SchemaVersion!=Version||r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord||(expectedSensorID!=""&&r.SensorID!=expectedSensorID){return Record{},errors.New("v6 invalid wire identity or version")}
+   return r,nil
+  }
+ }
+ return decodeWire(raw,expectedSensorID)
+}
 func decodeWire(raw []byte,expectedSensorID string)(Record,error){
  var r Record
  if len(raw)==0||len(raw)>MaxArchiveRecordBytes{return r,errors.New("v6 invalid wire record size")}

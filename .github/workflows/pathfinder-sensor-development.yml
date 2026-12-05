@@ -43,6 +43,8 @@ jobs:
           GOWORK=off go vet ./...
           GOWORK=off go test -run '^$' -bench BenchmarkAppendCanonical -benchmem -benchtime=500ms ./observationv6
           GOWORK=off go test -run '^$' -fuzz FuzzAppendCanonicalString -fuzztime=5s ./observationv6
+          GOWORK=off go test -run '^$' -fuzz FuzzPlainWireDecoder -fuzztime=10s ./observationv6
+          GOWORK=off go test -run '^$' -bench BenchmarkPlainWireDecode -benchmem -benchtime=500ms ./observationv6
       - name: Backend shared V6 contract and closed admission gate
         working-directory: go
         run: |
