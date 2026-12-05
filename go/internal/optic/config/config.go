@@ -17,6 +17,11 @@ type Config struct {
 	Storage Storage `json:"storage"`
 	Resources Resources `json:"resources"`
 	Workers Workers `json:"workers"`
+	Processing Processing `json:"processing"`
+	ValidityDays ValidityDays `json:"validity_days"`
+	RetentionDays RetentionDays `json:"retention_days"`
+	Correlation Correlation `json:"correlation"`
+	Assessment Assessment `json:"assessment"`
 }
 
 type Storage struct {
@@ -53,6 +58,47 @@ type Workers struct {
 	Historical WorkerRange `json:"historical"`
 	Assessment WorkerRange `json:"assessment"`
 	Maintenance WorkerRange `json:"maintenance"`
+}
+
+type Processing struct {
+	MaxBatchRecords int `json:"max_batch_records"`
+	MaxBatchMiB int `json:"max_batch_mib"`
+	OperationTimeoutSeconds int `json:"operation_timeout_seconds"`
+}
+
+type ValidityDays struct {
+	IPAddress int `json:"ip_address"`
+	Endpoint int `json:"endpoint"`
+	NetworkRange int `json:"network_range"`
+	Domain int `json:"domain"`
+	URL int `json:"url"`
+	FileHash int `json:"file_hash"`
+	Certificate int `json:"certificate"`
+}
+
+type RetentionDays struct {
+	Assertions int `json:"assertions"`
+	SourceArtifacts int `json:"source_artifacts"`
+	ProcessingHistory int `json:"processing_history"`
+	CompletedWork int `json:"completed_work"`
+	Assessments int `json:"assessments"`
+	RuntimeLogs int `json:"runtime_logs"`
+}
+
+type Correlation struct {
+	ObservationRefreshSeconds int `json:"observation_refresh_seconds"`
+	BatchRecords int `json:"batch_records"`
+	MaxBatchMiB int `json:"max_batch_mib"`
+	// Zero means all available history, not unlimited materialization.
+	// A pointer distinguishes an explicitly chosen zero from an omitted key.
+	LookbackDays *int `json:"lookback_days"`
+	OperationTimeoutSeconds int `json:"operation_timeout_seconds"`
+}
+
+type Assessment struct {
+	RefreshSeconds int `json:"refresh_seconds"`
+	GroupingHours int `json:"grouping_hours"`
+	ReopenHours int `json:"reopen_hours"`
 }
 
 var configKey = regexp.MustCompile("^[a-z][a-z0-9_]*$")
@@ -125,5 +171,34 @@ func (c Config) Validate() error {
 	for _, w := range []WorkerRange{c.Workers.Acquisition,c.Workers.Processing,c.Workers.Database,c.Workers.Lifecycle,c.Workers.Incremental,c.Workers.Historical,c.Workers.Assessment,c.Workers.Maintenance} {
 		if w.Min < 1 || w.Max < w.Min || w.Max > 16 { return fmt.Errorf("invalid worker range") }
 	}
+	p := c.Processing
+	if !validBatch(p.MaxBatchRecords, p.MaxBatchMiB, p.OperationTimeoutSeconds) {
+		return fmt.Errorf("invalid processing batch bounds")
+	}
+	for _, n := range []int{c.ValidityDays.IPAddress,c.ValidityDays.Endpoint,c.ValidityDays.NetworkRange,c.ValidityDays.Domain,c.ValidityDays.URL,c.ValidityDays.FileHash,c.ValidityDays.Certificate} {
+		if n < 1 || n > 36500 { return fmt.Errorf("invalid fallback validity") }
+	}
+	for _, n := range []int{c.RetentionDays.Assertions,c.RetentionDays.SourceArtifacts,c.RetentionDays.ProcessingHistory,c.RetentionDays.CompletedWork,c.RetentionDays.Assessments,c.RetentionDays.RuntimeLogs} {
+		if n < 1 || n > 36500 { return fmt.Errorf("invalid retention period") }
+	}
+	q := c.Correlation
+	if !validBatch(q.BatchRecords, q.MaxBatchMiB, q.OperationTimeoutSeconds) ||
+		q.ObservationRefreshSeconds < 1 || q.ObservationRefreshSeconds > 86400 ||
+		q.LookbackDays == nil || *q.LookbackDays < 0 || *q.LookbackDays > 36500 {
+		return fmt.Errorf("invalid correlation policy")
+	}
+	a := c.Assessment
+	if a.RefreshSeconds < 1 || a.RefreshSeconds > 86400 || a.GroupingHours < 1 ||
+		a.GroupingHours > 8760 || a.ReopenHours < 1 || a.ReopenHours > 8760 {
+		return fmt.Errorf("invalid assessment policy")
+	}
+	if int64(p.MaxBatchMiB) > c.Resources.MemoryMiB || int64(q.MaxBatchMiB) > c.Resources.MemoryMiB {
+		return fmt.Errorf("batch byte bound exceeds memory budget")
+	}
 	return nil
+}
+
+func validBatch(records, mib, timeout int) bool {
+	return records >= 1 && records <= 1000000 && mib >= 1 && mib <= 1024 &&
+		timeout >= 1 && timeout <= 86400
 }
