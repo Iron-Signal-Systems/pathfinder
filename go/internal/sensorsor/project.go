@@ -412,6 +412,7 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			Dying           bool   `json:"dying"`
 			Offload         bool   `json:"offload"`
 			HardwareOffload bool   `json:"hardware_offload"`
+            Unreplied bool `json:"unreplied"`
 			TimeoutSeconds  uint64 `json:"timeout_seconds"`
 			Status          uint64 `json:"status"`
 			Mark            uint64 `json:"mark"`
@@ -422,6 +423,10 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 				DestinationIP   string `json:"destination_ip"`
 				SourcePort      int    `json:"source_port"`
 				DestinationPort int    `json:"destination_port"`
+                ProtocolNumber uint8 `json:"protocol_number"`
+                ICMPID uint16 `json:"icmp_id"`
+                ICMPType uint8 `json:"icmp_type"`
+                ICMPCode uint8 `json:"icmp_code"`
 			} `json:"original"`
 			Reply struct {
 				Family          string `json:"family"`
@@ -430,6 +435,10 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 				DestinationIP   string `json:"destination_ip"`
 				SourcePort      int    `json:"source_port"`
 				DestinationPort int    `json:"destination_port"`
+                ProtocolNumber uint8 `json:"protocol_number"`
+                ICMPID uint16 `json:"icmp_id"`
+                ICMPType uint8 `json:"icmp_type"`
+                ICMPCode uint8 `json:"icmp_code"`
 			} `json:"reply"`
 			OriginalCounters struct {
 				Present bool   `json:"present"`
@@ -481,7 +490,21 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			null(r.Reply.Family), null(r.Reply.Protocol), ri, rd, projectPort(r.Reply.Protocol, r.Reply.SourcePort), projectPort(r.Reply.Protocol, r.Reply.DestinationPort),
 			r.SourceNAT, r.DestinationNAT, null(r.TCPState), r.Assured, r.Confirmed, r.SeenReply, r.Dying, r.Offload, r.HardwareOffload,
 			r.TimeoutSeconds, r.Status, r.Mark, oc.Present, op, ob, rc.Present, rp, rb, e.rawCell(raw))
-		if err := e.add("sensor_conntrack_event", row...); err != nil {
+		if e.relational {
+            // Preserve zero ports and counter values even when the presence
+            // flags are false. Presence and value are distinct wire facts.
+            row[7]=r.TimestampSource
+            row[10],row[11]=r.Original.Family,r.Original.Protocol
+            row[14],row[15]=r.Original.SourcePort,r.Original.DestinationPort
+            row[16],row[17]=r.Reply.Family,r.Reply.Protocol
+            row[20],row[21]=r.Reply.SourcePort,r.Reply.DestinationPort
+            row[24]=r.TCPState
+            row[35],row[36],row[38],row[39]=oc.Packets,oc.Bytes,rc.Packets,rc.Bytes
+            row=append(row,r.Unreplied,int(r.Original.ProtocolNumber),int(r.Original.ICMPID),int(r.Original.ICMPType),int(r.Original.ICMPCode),
+                int(r.Reply.ProtocolNumber),int(r.Reply.ICMPID),int(r.Reply.ICMPType),int(r.Reply.ICMPCode),
+                relationalTextState(r.Original.SourceIP,r.Original.DestinationIP,r.Reply.SourceIP,r.Reply.DestinationIP))
+        }
+        if err := e.add("sensor_conntrack_event", row...); err != nil {
 			return err
 		}
 	case "identity":
@@ -508,7 +531,9 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			return fmt.Errorf("identity expected_interval_seconds missing/invalid")
 		}
 		snapshot := id
-		if err := e.add("sensor_identity_snapshot", snapshot, ctx.SensorUUID, ctx.BatchUUID, order, segOrd, at, observed.UnixNano(), r.ExpectedIntervalSeconds, requiredText(r.Source), requiredText(r.SourcePath), e.rawCell(raw)); err != nil {
+		row:=[]any{snapshot,ctx.SensorUUID,ctx.BatchUUID,order,segOrd,at,observed.UnixNano(),r.ExpectedIntervalSeconds,requiredText(r.Source),requiredText(r.SourcePath),e.rawCell(raw)}
+        if e.relational {row[8],row[9]=r.Source,r.SourcePath;row=append(row,r.Endpoints==nil)}
+        if err := e.add("sensor_identity_snapshot", row...); err != nil {
 			return err
 		}
 		for i, ep := range r.Endpoints {
@@ -524,11 +549,16 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			if err != nil {
 				return err
 			}
-			original, err := json.Marshal(ep)
-			if err != nil {
-				return err
-			}
-			if err := e.add("sensor_identity_endpoint", snapshot, i, ip, mac, null(ep.Hostname), null(ep.FQDN), expires, json.RawMessage(original)); err != nil {
+			var original json.RawMessage
+            if !e.relational {original,err=json.Marshal(ep);if err!=nil{return err}}
+            row:=[]any{snapshot,i,ip,mac,null(ep.Hostname),null(ep.FQDN),expires,original}
+            if e.relational {
+                row[4],row[5]=ep.Hostname,ep.FQDN
+                var ns any
+                if t,ok:=expires.(time.Time);ok {row[6]=t.Truncate(time.Second);ns=t.Nanosecond()}
+                row=append(row,int(relationalTextState(ep.IP,ep.MAC,ep.LeaseExpiresAt)),ns)
+            }
+            if err := e.add("sensor_identity_endpoint",row...); err != nil {
 				return err
 			}
 		}
