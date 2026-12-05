@@ -1,28 +1,22 @@
-# Pathfinder V6 backend acceptance
+# Pathfinder evidence backend acceptance
 
-## Current live development build — 2026-12-05
+The current V6 backend is integrated into main and has been exercised on C220 in the isolated PostgreSQL 18 development clone. Acceptance does not authorize a production release or certify the sensor implementation.
 
-Receiver 346c5fefb559340847ec1e655309bd6e73f2eecc (CI 162); C1 0ef32d228abe339995208a99e6a71bd145bd9044 (CI 163, all jobs passed). C220 PostgreSQL 18.6 isolated clone. No canonical database or production release acceptance. Sensor readiness is evaluated separately.
-
-| Gate | Evidence / result |
+| Gate | Current status |
 |---|---|
-| Relational schema | Explicit 0011–0014 applied; flat observation, partitioned conntrack, 1M batch count |
-| CI large original | 1M mixed records with 250k DNS children, one original commit, independent B, exact replay; CI 162 A 20.985s, B 19.301s |
-| CI mixed-stream connection reuse | PASS CI 163 |
-| Receiver + A live | All four streams committed |
-| A short backlog throughput | 408,544 at 19:23:52Z → 4,520,885 at 19:24:52Z = 68,539.0 obs/s over 60s |
-| A faster window | 2,228,995 at 19:24:27Z → 4,520,885 at 19:24:52Z = 91,675.6 obs/s over 25s |
-| B recovery | 59 batches / 6,701,552 records, zero deferred; initial health 1 / 5 also verified |
-| Reconciliation | A 60 / 6,701,557 = B 60 / 6,701,557 at snapshot |
-| B adaptive growth | 1→9 workers; logged host CPU peak 44.6%; backlog drained |
-| Retirement | Receiver logs verified retirement; READY fell to 340 KiB before new arrivals |
-| Persistent startup configuration | Three services boot-enabled; PostgreSQL dependency ordered; both nullfs mounts persistent |
-| Actual full reboot | Pending |
-| Sustained concurrent end-to-end 50k / 100k stretch | Pending |
-| B final lag ≤60s preferred ≤30s | Pending timed measurement under sustained load |
-| Extended stability and CRL lifecycle | Pending |
+| Current relational schema | Pass: flat observation, partitioned conntrack, typed evidence and 1M original record limit |
+| Million-record original | Pass: exact atomic commit, independent verification and replay |
+| Mixed-stream connection reuse | Pass |
+| Live ingestion and independent verification | Pass for observed development workload |
+| Exact custody retirement and replay | Pass for observed development workload |
+| Persistent startup configuration | Configured; actual controlled reboot remains open |
+| Sustained receiver-to-B throughput | Open: at least 50k records/s; 100k stretch |
+| Final B lag | Open: at most 60 seconds, preferred 30 seconds |
+| Extended stability and CRL lifecycle | Open |
+| Clean-host installation and production release | Open |
+| Sensor readiness | Separate acceptance |
 
-These are observed development results, not a certified capacity rating. A's short commit-rate window is not receiver-to-B throughput. No claim of measured B rate from untimestamped scan logs. The sensor has separate readiness work.
+Measure current acceptance against the exact deployed executable identities and approved configuration. Record run evidence with the test artifacts, not as a running narrative of superseded development iterations. Short A-only commit bursts are not proof of sustained end-to-end capacity.
 
 ## Operational verification
 

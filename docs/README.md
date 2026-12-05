@@ -1,17 +1,6 @@
 # Pathfinder Documentation
 
-Pathfinder documentation is divided into two categories:
-
-```text
-CURRENT IMPLEMENTATION DIRECTION
-    what the project is building now
-
-SEMANTIC / HISTORICAL CONTRACTS
-    the preserved design contracts that define meaning,
-    provenance, authority, history, and failure behavior
-```
-
-A roadmap reset does not erase the semantic contracts that have already been completed.
+Current documentation defines the implemented product boundaries, current semantic contracts, planned capabilities and outstanding acceptance gates. Do not retain superseded development versions or alternative experimental diagrams as current documentation. Git retains development revisions; released versions receive their own release documentation.
 
 ## Current Implementation Direction
 
@@ -91,43 +80,17 @@ current knowledge does not rewrite historical knowledge
 confidence is not authorization
 ```
 
-## Completed Implementation Records
+## Foundation Contracts
 
-Completed Phase 1 implementation records document what was actually built and accepted.
-
-Examples include:
-
-```text
-PHASE-1.1-PLATFORM-FOUNDATION.md
-PHASE-1.2-SOURCE-FOUNDATION.md
-PHASE-1.3-SOURCE-PRESERVATION.md
-PHASE-1.4-FIRST-EXTERNAL-COLLECTOR.md
-PHASE-1-FRESH-INSTALL-ACCEPTANCE.md
-```
-
-These remain historical implementation records even when later roadmap priorities change.
+The existing foundation documents describe the runtime, source model, preservation and collector requirements. Use current architecture and deployment instructions for installation; phase records are not alternative operational instructions.
 
 ## Sensor Documentation
 
-Sensor-specific documentation lives with each sensor.
-
-Current sensor:
-
-[`../sensors/unifi/udm-pro/README.md`](../sensors/unifi/udm-pro/README.md)
-
-The sensor's local ring and diagnostic query tools are not the intended primary organization-wide historical query path. Server-side sensor ingestion and indexing are defined by the current implementation architecture.
+Sensor implementation and acceptance are governed independently. The current backend contract is [sensor observation ingestion](SENSOR-OBSERVATION-INGESTION.md).
 
 ## Documentation Precedence
 
-When documents appear to conflict:
-
-1. a narrowly scoped later committed reconciliation governs the scope it explicitly refines;
-2. current `ROADMAP.md` governs implementation sequence;
-3. current operational architecture documents govern the implementation boundaries they define;
-4. Phase 0 reconciliation governs conflicts among earlier Phase 0 semantic wording;
-5. historical phase-completion documents remain authoritative for what was built and accepted at that time.
-
-Do not silently rewrite historical completion records to make them appear to have anticipated later design decisions.
+Current architecture governs component boundaries; the roadmap governs implementation order; the data dictionary governs actual schema; the deployment contract governs installation; semantic contracts govern product meaning. Reconcile conflicts in the current documents rather than preserving obsolete pre-release guidance.
 
 ## Product Boundary
 
