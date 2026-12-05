@@ -1,0 +1,98 @@
+//go:build pathfinder_pg18_integration
+
+package sensorc1
+
+import(
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "fmt"
+ "io"
+ "os"
+ "path/filepath"
+ "testing"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
+ v5 "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
+ v6 "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
+)
+
+// Repeat an immutable fixture without constructing a full batch-sized
+// buffer. Each invocation is independent, including exact replay.
+type repeatedLargeRecord struct{line []byte;remaining,offset int}
+func(r *repeatedLargeRecord)Read(p []byte)(int,error){
+ n:=0
+ for len(p)>0&&r.remaining>0{
+  k:=copy(p,r.line[r.offset:]);n+=k;p=p[k:];r.offset+=k
+  if r.offset==len(r.line){r.remaining--;r.offset=0}
+ }
+ if n==0{return 0,io.EOF};return n,nil
+}
+func TestActualPostgres18LargeManagedOriginal(t *testing.T){
+ requireIntegration(t)
+ ctx,cancel:=context.WithTimeout(context.Background(),180*time.Second);defer cancel()
+ socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
+ sensor:=LiveSensor{SensorID:"ci-large-managed",SensorUUID:sensorsor.ID("ci-large-managed",sensorUUID)}
+ pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','%s','unifi','Large original');",sensor.SensorUUID,sensor.SensorID))
+ dir:=filepath.Join(t.TempDir(),"ready");if e:=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
+ if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ w,e:=OpenLocalPGWriter(ctx,socket,"pathfinder_app",CloneWriteAuthorization,true);if e!=nil{t.Fatal(e)};defer w.Close(ctx)
+ b,e:=OpenLocalPGVerifier(ctx,socket,"pathfinder_c1_verifier",true);if e!=nil{t.Fatal(e)};defer b.Close(ctx)
+ // The database limit is verified with actual transactional inserts.
+ // Metadata-only boundary probes never enter durable evidence.
+ pgAdminIntegration(t,fmt.Sprintf(`DO $bounds$
+ DECLARE n bigint;
+ BEGIN
+  FOREACH n IN ARRAY ARRAY[0::bigint,1000001::bigint] LOOP
+   BEGIN
+    INSERT INTO pathfinder.sensor_batch(sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at)
+    VALUES('%s','observations','invalid-'||n,'6',repeat('0',64),1,n,now(),'boundary',now(),now());
+    RAISE EXCEPTION 'invalid count admitted: %%',n;
+   EXCEPTION WHEN check_violation THEN
+    IF SQLERRM NOT LIKE '%%sensor_batch_managed_record_count_check%%' THEN RAISE; END IF;
+   END;
+  END LOOP;
+ END $bounds$;`,sensor.SensorUUID))
+ pgAdminIntegration(t,fmt.Sprintf("BEGIN; INSERT INTO pathfinder.sensor_batch(sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at) VALUES('%s','observations','max-count','6',repeat('0',64),1,1000000,now(),'boundary',now(),now()); ROLLBACK;",sensor.SensorUUID))
+ // Cross both original legacy thresholds with actual receiver streaming
+ // custody, then use A and independent B against one original SQL identity.
+ const count=25001
+ o:=v5.New();o.SensorID=sensor.SensorID;o.ObservedAt=time.Date(2026,11,20,10,0,0,123,time.UTC)
+ o.Observed.Network.Protocol="tcp";o.Observed.Network.SourceIP="192.0.2.1"
+ o.Observed.DNS.Questions=[]v5.DNSQuestion{{Name:"large.example",Type:"A"}}
+ raw,e:=v6.Encode(o);if e!=nil{t.Fatal(e)}
+ line:=append(raw,'\n')
+ // A realistic-size record must exceed the old 8 MiB member threshold.
+ if len(line)*count<=bulk.MaxBufferedMemberBytes{t.Fatal("fixture below byte threshold",len(line))}
+ reader:=func()io.Reader{return &repeatedLargeRecord{line:line,remaining:count}}
+ h:=sha256.New();n,e:=io.Copy(h,reader());if e!=nil{t.Fatal(e)}
+ sum:=hex.EncodeToString(h.Sum(nil));wire:="large-25001"
+ d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"observations",SchemaVersion:"6",BatchID:wire,PayloadSHA256:sum,PayloadBytes:int(n),RecordCount:count,Encoding:"identity",EncodedSHA256:sum,EncodedBytes:int(n)}
+ plan,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+ for i:=0;i<2;i++{
+  got,e:=store.PreserveBulk(ctx,reader(),plan);if e!=nil||len(got)!=1||got[0].RecordCount!=count||got[0].AlreadyPreserved!=(i==1){t.Fatal("custody",i,got,e)}
+ }
+ key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,wire);if e!=nil{t.Fatal(e)}
+ if _,_,e=sensoringest.ReadReady(dir,key);e==nil{t.Fatal("legacy reader admitted oversized original")}
+ started:=time.Now()
+ result,e:=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
+ if e!=nil||result.NewBatches!=1||result.NewRecords!=count||result.CopyCalls<7{t.Fatalf("A %+v %v",result,e)}
+ aElapsed:=time.Since(started);started=time.Now()
+ if e=b.verifyLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ bElapsed:=time.Since(started)
+ result,e=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
+ if e!=nil||result.ReplayedBatches!=1||result.ReplayedRecords!=count||result.CopyCalls!=0{t.Fatalf("replay %+v %v",result,e)}
+ var batches,parents,complete int64
+ id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,"observations",wire)
+ if e=b.conn.QueryRow(ctx,`SELECT
+ (SELECT count(*) FROM pathfinder.sensor_batch WHERE batch_id=$1::text::uuid AND record_count=$2),
+ (SELECT count(*) FROM pathfinder.sensor_observation WHERE batch_id=$1::text::uuid),
+ (SELECT indexed_record_count FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)`,id,int64(count)).Scan(&batches,&parents,&complete);e!=nil||batches!=1||parents!=count||complete!=count{t.Fatal(batches,parents,complete,e)}
+ if bytes.Count(line,[]byte{'\n'})!=1{t.Fatal("fixture framing")}
+ t.Logf("PATHFINDER_LARGE_ORIGINAL_PASS records=%d bytes=%d A=%s B=%s original_batches=%d",count,n,aElapsed,bElapsed,batches)
+}

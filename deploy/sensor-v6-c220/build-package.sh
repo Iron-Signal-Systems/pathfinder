@@ -20,9 +20,9 @@ for name in pathfinder_v6_receiver pathfinder_v6_a pathfinder_v6_b; do
  cp "deploy/sensor-v6-c220/rc.d/$name" "$out/rc.d/$name"
  chmod 0555 "$out/rc.d/$name"
 done
-cp go/cmd/pathfinder/migrations/0010-sensor-wire-v6.sql go/cmd/pathfinder/migrations/0011-sensor-relational-only.sql go/cmd/pathfinder/migrations/0012-sensor-ingest-indexes.sql "$out/sql/"
+cp go/cmd/pathfinder/migrations/0010-sensor-wire-v6.sql go/cmd/pathfinder/migrations/0011-sensor-relational-only.sql go/cmd/pathfinder/migrations/0012-sensor-ingest-indexes.sql go/cmd/pathfinder/migrations/0013-sensor-large-managed-batches.sql "$out/sql/"
 cp deploy/sensor-v6-c220/INSTALL.md deploy/sensor-v6-c220/verify-package.sh deploy/sensor-v6-c220/install-files.sh "$out/"
 chmod 0555 "$out/verify-package.sh" "$out/install-files.sh"
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSTATUS=isolated-development-only\n' "$want" > "$out/BUILD-INFO"
-(cd "$out"; LC_ALL=C sha256sum BUILD-INFO INSTALL.md verify-package.sh install-files.sh bin/sensor-receiver bin/sensor-c1-live rc.d/pathfinder_v6_receiver rc.d/pathfinder_v6_a rc.d/pathfinder_v6_b sql/0010-sensor-wire-v6.sql sql/0011-sensor-relational-only.sql sql/0012-sensor-ingest-indexes.sql > SHA256SUMS; sha256sum -c SHA256SUMS)
+(cd "$out"; LC_ALL=C sha256sum BUILD-INFO INSTALL.md verify-package.sh install-files.sh bin/sensor-receiver bin/sensor-c1-live rc.d/pathfinder_v6_receiver rc.d/pathfinder_v6_a rc.d/pathfinder_v6_b sql/0010-sensor-wire-v6.sql sql/0011-sensor-relational-only.sql sql/0012-sensor-ingest-indexes.sql sql/0013-sensor-large-managed-batches.sql > SHA256SUMS; sha256sum -c SHA256SUMS)
 echo "PATHFINDER_V6_C220_STAGE_PASS source=$want activation=false"
