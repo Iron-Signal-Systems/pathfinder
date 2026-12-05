@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "storage": {
+    "pool_role": "warm",
+    "pool_name": "work",
+    "quota_gib": 250,
+    "database_gib": 100,
+    "artifacts_gib": 100,
+    "staging_gib": 10,
+    "jail_gib": 10,
+    "runtime_gib": 5,
+    "recovery_gib": 25,
+    "warning_percent": 75,
+    "high_percent": 85,
+    "critical_percent": 90
+  },
+  "resources": {
+    "host_cpu_percent": 25,
+    "memory_mib": 8192
+  },
+  "workers": {
+    "acquisition": {
+      "min": 1,
+      "max": 4
+    },
+    "processing": {
+      "min": 1,
+      "max": 4
+    },
+    "database": {
+      "min": 1,
+      "max": 2
+    },
+    "lifecycle": {
+      "min": 1,
+      "max": 2
+    },
+    "incremental": {
+      "min": 1,
+      "max": 4
+    },
+    "historical": {
+      "min": 1,
+      "max": 4
+    },
+    "assessment": {
+      "min": 1,
+      "max": 4
+    },
+    "maintenance": {
+      "min": 1,
+      "max": 1
+    }
+  }
+}
