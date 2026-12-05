@@ -38,7 +38,10 @@ func testLargeManagedOriginal(t *testing.T,count int,mixed bool){
  requireIntegration(t)
  ctx,cancel:=context.WithTimeout(context.Background(),600*time.Second);defer cancel()
  socket:=filepath.Join(os.Getenv("RUNNER_TEMP"),"pathfinder-pg18-socket")
- sensorKey:=fmt.Sprintf("ci-large-%d",count)
+ // Preserve the original diagnostic fixture identity; only the new
+ // full-size test needs its own sensor key.
+ sensorKey:="ci-large-managed"
+ if mixed{sensorKey=fmt.Sprintf("ci-large-%d",count)}
  sensor:=LiveSensor{SensorID:sensorKey,SensorUUID:sensorsor.ID(sensorKey,sensorUUID)}
  pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES ('%s','%s','unifi','Large original');",sensor.SensorUUID,sensor.SensorID))
  dir:=filepath.Join(t.TempDir(),"ready");if e:=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
