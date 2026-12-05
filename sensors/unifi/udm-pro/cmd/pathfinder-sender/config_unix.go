@@ -22,6 +22,9 @@ type Config struct{
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
  ReleaseBytes map[string]int64 `json:"release_bytes"`
  PoolBytes int64 `json:"pool_bytes"`
+ BacklogTargetSeconds int64 `json:"backlog_target_seconds,omitempty"`
+ BacklogWarningPercent int `json:"backlog_warning_percent,omitempty"`
+ BacklogCriticalPercent int `json:"backlog_critical_percent,omitempty"`
  Workers int `json:"workers"`
  BulkBytes int64 `json:"bulk_bytes,omitempty"`
  RolloverSeconds int64 `json:"rollover_seconds"`
@@ -59,6 +62,8 @@ func(c Config) validate()error{
   return errors.New("invalid sender configuration")
  }
  if c.BulkBytes!=0&&(c.BulkBytes<8<<20||c.BulkBytes>4<<30||c.Workers!=1||c.TimeoutSeconds<60||c.TimeoutSeconds>1800){return errors.New("bulk requires 8 MiB..4 GiB, one streaming worker, timeout 60..1800 seconds")}
+ if err:=c.backlogPolicy().Validate();err!=nil{return err}
+ if c.BacklogTargetSeconds<0||c.BacklogTargetSeconds>31536000||c.BacklogTargetSeconds==0&&(c.BacklogWarningPercent!=0||c.BacklogCriticalPercent!=0)||c.BacklogTargetSeconds>0&&c.BulkBytes==0{return errors.New("invalid backlog policy; streaming container mode required")}
  if c.ReceiverIntermediates!=""&&!validPath(c.ReceiverIntermediates){return errors.New("invalid receiver intermediate path")}
  if c.CRLSourceURL!=""{
   u,err:=url.Parse(c.CRLSourceURL)
@@ -82,3 +87,5 @@ func loadConfig(path string)(Config,error){
  if err=dec.Decode(&extra);err!=io.EOF{return c,errors.New("trailing sender configuration")}
  return c,c.validate()
 }
+
+func(c Config)backlogPolicy()sender.BacklogPolicy{return sender.BacklogPolicy{Target:secs(c.BacklogTargetSeconds),WarningPercent:c.BacklogWarningPercent,CriticalPercent:c.BacklogCriticalPercent}}

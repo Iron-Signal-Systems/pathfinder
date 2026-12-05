@@ -53,6 +53,7 @@ type ContainerPool struct {
  fault error
  compactAfter string
  used,reserved int64
+ stagedWireBytes uint64 // new durable publications since pool open, not replay
  pending map[string]DurableContainer
  members map[string]containerMember
  acks map[string]containerACK
@@ -229,6 +230,7 @@ func(p *ContainerPool) publishContainer(m bulk.Manifest,overhead int64,write fun
   return DurableContainer{},err
  }
  if err=p.addPending(c);err!=nil{p.fault=err;return DurableContainer{},err}
+ if uint64(c.Plan.WireBytes)>^uint64(0)-p.stagedWireBytes{p.stagedWireBytes=^uint64(0)}else{p.stagedWireBytes+=uint64(c.Plan.WireBytes)}
  return c,nil
 }
 

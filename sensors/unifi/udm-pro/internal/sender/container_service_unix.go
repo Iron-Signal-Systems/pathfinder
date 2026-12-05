@@ -6,6 +6,7 @@ import(
  "context"
  "errors"
  "fmt"
+ "os"
  "sync"
  "time"
 
@@ -67,7 +68,11 @@ func(p *ContainerPool) containerSnapshot(c *containerCounters,lanes []*ReleaseSp
   // Health reporting must not block a producer or a retiring rollover.
   lock,err:=s.lock(".release-lock",true)
   if err!=nil{fail();continue}
-  keys,used,e:=s.keysAndUsed();lock.Close()
+  keys,used,e:=s.keysAndUsed()
+  if e==nil&&len(keys)>0{
+   info,x:=os.Lstat(s.path(keys[0]));if x!=nil||!info.Mode().IsRegular(){fail()}else{t:=info.ModTime().UTC();l.OldestReleaseAt=&t}
+  }
+  lock.Close()
   if e!=nil{fail();continue}
   l.ReleaseBatches=len(keys);l.ReleaseBytes=used
  }
@@ -83,6 +88,7 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
  c.Delivery.BulkBytes!=p.wireLimit||c.Delivery.Workers!=1||c.Delivery.PollInterval<=0||c.Delivery.RetryBackoff<=0||c.Delivery.TransferTimeout<=0||
  c.Rollover.Interval<=0||c.Rollover.MaxReleasesPerIteration<1||c.Rollover.MaxReceiptsPerIteration<1||
  c.Delivery.Report!=nil||c.Rollover.Report!=nil{return errors.New("sender: invalid container service configuration")}
+ if err:=c.Backlog.validate();err!=nil{return err}
  counters:=&containerCounters{serviceCounters:serviceCounters{lanes:map[string]*LaneStatus{}}}
  roots:=map[string]bool{}
  for _,s:=range lanes{
@@ -99,7 +105,17 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
  defer func(){p.mu.Lock();p.running=false;p.mu.Unlock()}()
  child,cancel:=context.WithCancel(ctx);defer cancel()
  started:=time.Now().UTC()
- if err:=c.Emit(p.containerSnapshot(counters,lanes,started,false));err!=nil{return err}
+ report:=func(final bool)error{
+  st:=p.containerSnapshot(counters,lanes,started,final)
+  if c.Backlog.Target>0{
+   p.mu.Lock();staged:=p.stagedWireBytes;p.mu.Unlock()
+   var free *uint64
+   if p.budget!=nil{n,e:=p.budget.free();if e!=nil{st.SnapshotComplete=false;st.SnapshotError="filesystem_capacity_unavailable"}else{free=&n}}
+   st.Backlog=buildBacklogStatus(st,c.Backlog,staged,free,p.budget)
+  }
+  return c.Emit(st)
+ }
+ if err:=report(false);err!=nil{return err}
  done:=make(chan error,len(lanes)+2)
  go func(){done<-p.deliverContainers(child,c.Delivery,t,counters)}()
  for _,lane:=range lanes{
@@ -127,12 +143,12 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
    if e==nil&&ctx.Err()==nil{e=errors.New("sender: container loop exited unexpectedly")}
    result=errors.Join(result,e);running=false
   case <-ticker.C:
-   if e:=c.Emit(p.containerSnapshot(counters,lanes,started,false));e!=nil{result=e;running=false}
+   if e:=report(false);e!=nil{result=e;running=false}
   }
  }
  cancel()
  for exited<len(lanes)+2{result=errors.Join(result,<-done);exited++}
- return errors.Join(result,c.Emit(p.containerSnapshot(counters,lanes,started,true)))
+ return errors.Join(result,report(true))
 }
 
 func(p *ContainerPool) deliverContainers(ctx context.Context,c DeliveryConfig,t BulkContainerTransport,counters *containerCounters)error{

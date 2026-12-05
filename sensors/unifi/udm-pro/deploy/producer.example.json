@@ -1,8 +1,8 @@
 {
   "sensor_id": "Gateway",
   "root": "/data/pathfinder-managed/custody",
-  "min_free_bytes": 1073741824,
-  "settlement_reserve_bytes": 16777216,
+  "min_free_bytes": 214748364800,
+  "settlement_reserve_bytes": 67108864,
   "interfaces": [
     "br0",
     "eth8"
@@ -16,48 +16,48 @@
   "hosts_path": "",
   "lanes": {
     "observations": {
-      "batch_bytes": 4194304,
-      "batch_records": 2500,
-      "release_bytes": 1610612736,
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 1,
       "link_releases": true,
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
-      "admission_retry_ms": 25
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
     },
     "conntrack": {
-      "batch_bytes": 4194304,
-      "batch_records": 2500,
-      "release_bytes": 67108864,
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 1,
       "link_releases": true,
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
-      "admission_retry_ms": 25
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
     },
     "identity": {
-      "batch_bytes": 4194304,
-      "batch_records": 2500,
-      "release_bytes": 33554432,
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 1,
       "link_releases": true,
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
-      "admission_retry_ms": 25
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
     },
     "health": {
-      "batch_bytes": 4194304,
-      "batch_records": 2500,
-      "release_bytes": 33554432,
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 1,
       "link_releases": true,
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
-      "admission_retry_ms": 25
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
     }
   }
 }

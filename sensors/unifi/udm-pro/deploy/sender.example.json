@@ -1,20 +1,20 @@
 {
   "sensor_id": "Gateway",
   "root": "/data/pathfinder-managed/custody",
-  "min_free_bytes": 1073741824,
-  "settlement_reserve_bytes": 16777216,
+  "min_free_bytes": 214748364800,
+  "settlement_reserve_bytes": 67108864,
   "release_bytes": {
-    "observations": 1610612736,
-    "conntrack": 67108864,
-    "identity": 33554432,
-    "health": 33554432
+    "observations": 2147483648,
+    "conntrack": 2147483648,
+    "identity": 2147483648,
+    "health": 2147483648
   },
-  "pool_bytes": 8589934592,
-  "workers": 4,
+  "pool_bytes": 21474836480,
+  "workers": 1,
   "rollover_seconds": 300,
   "poll_seconds": 1,
   "retry_seconds": 5,
-  "timeout_seconds": 60,
+  "timeout_seconds": 300,
   "health_seconds": 60,
   "max_releases_per_iteration": 512,
   "max_receipts_per_iteration": 1024,
@@ -29,5 +29,9 @@
   "receiver_intermediates": "",
   "crl_source_url": "",
   "crl_source_ca": "",
-  "crl_refresh_seconds": 0
+  "crl_refresh_seconds": 0,
+  "bulk_bytes": 4294967296,
+  "backlog_target_seconds": 43200,
+  "backlog_warning_percent": 75,
+  "backlog_critical_percent": 90
 }

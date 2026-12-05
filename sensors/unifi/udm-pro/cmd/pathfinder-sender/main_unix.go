@@ -119,7 +119,7 @@ func run(args []string)error{
  serviceConfig:=sender.ServiceConfig{
   Delivery:sender.DeliveryConfig{BulkBytes:c.BulkBytes,Workers:c.Workers,PollInterval:secs(c.PollSeconds),RetryBackoff:secs(c.RetrySeconds),TransferTimeout:secs(c.TimeoutSeconds)},
   Rollover:sender.RolloverConfig{Interval:secs(c.RolloverSeconds),MaxReleasesPerIteration:c.MaxReleases,MaxReceiptsPerIteration:c.MaxReceipts},
-  HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{
+  HealthInterval:secs(c.HealthSeconds),Backlog:c.backlogPolicy(),Emit:func(st sender.ServiceStatus)error{
    return enc.Encode(struct{sender.ServiceStatus; PKI credentialStatus `json:"pki"`}{st,client.status()})
   },
  }

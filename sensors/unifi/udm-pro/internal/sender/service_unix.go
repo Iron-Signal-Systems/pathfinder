@@ -20,6 +20,7 @@ type LaneStatus struct{
  PendingRecords uint64 `json:"pending_records"`
  PendingEncodedBytes uint64 `json:"pending_encoded_bytes"`
  OldestPendingAt *time.Time `json:"oldest_pending_at,omitempty"`
+ OldestReleaseAt *time.Time `json:"oldest_release_at,omitempty"`
  HandoffBatches uint64 `json:"handoff_batches"`
  HandoffFailures uint64 `json:"handoff_failures"`
  ReceiptsReclaimed uint64 `json:"receipts_reclaimed"`
@@ -38,11 +39,13 @@ type ServiceStatus struct{
  SnapshotError string `json:"snapshot_error,omitempty"`
  Lanes []LaneStatus `json:"lanes"`
  Containers *ContainerStatus `json:"containers,omitempty"`
+ Backlog *BacklogStatus `json:"backlog,omitempty"`
 }
 type ServiceConfig struct{
  Delivery DeliveryConfig
  Rollover RolloverConfig
  HealthInterval time.Duration
+ Backlog BacklogPolicy
  // Emit is called only on the service coordinator. Output should be
  // consumed promptly; no per-batch log file is created by the service.
  Emit func(ServiceStatus)error
