@@ -46,6 +46,7 @@ type ContainerPool struct {
  budget *VolumeBudget
  lock *os.File
  fault error
+ compactAfter string
  used,reserved int64
  pending map[string]DurableContainer
  members map[string]containerMember
@@ -118,7 +119,7 @@ func(p *ContainerPool) rememberACK(id string,a containerACK,size int64)error{
  if _,ok:=p.acks[id];ok{return ErrConflict}
  for _,v:=range a.Manifest.Members{
   d:=Descriptor(v);key:=batchKey(d)
-  if old,ok:=p.acknowledged[key];ok&&old!=d{return ErrConflict}
+  if _,ok:=p.acknowledged[key];ok{return ErrConflict}
   p.acknowledged[key]=d
  }
  p.acks[id]=a;return p.addUsed(size)
