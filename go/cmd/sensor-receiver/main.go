@@ -45,7 +45,7 @@ func run() error {
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
-	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 256 MiB")
+	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 4 GiB")
  bulkTimeout := flag.Duration("development-bulk-timeout",10*time.Minute,"bounded bulk HTTP transfer and custody timeout")
  flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }

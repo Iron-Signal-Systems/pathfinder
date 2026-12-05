@@ -58,7 +58,7 @@ func(c Config) validate()error{
  !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||!validPath(c.CRLCheckpoint)||c.CRLCheckpoint==c.ReceiverCRL||c.CRLCheckpoint==c.Certificate||c.CRLCheckpoint==c.PrivateKey||c.CRLCheckpoint==c.TrustCA||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
   return errors.New("invalid sender configuration")
  }
- if c.BulkBytes!=0&&(c.BulkBytes<8<<20||c.BulkBytes>256<<20||c.Workers!=1||c.TimeoutSeconds<60||c.TimeoutSeconds>1800){return errors.New("bulk requires 8..256 MiB, one streaming worker, timeout 60..1800 seconds")}
+ if c.BulkBytes!=0&&(c.BulkBytes<8<<20||c.BulkBytes>4<<30||c.Workers!=1||c.TimeoutSeconds<60||c.TimeoutSeconds>1800){return errors.New("bulk requires 8 MiB..4 GiB, one streaming worker, timeout 60..1800 seconds")}
  if c.ReceiverIntermediates!=""&&!validPath(c.ReceiverIntermediates){return errors.New("invalid receiver intermediate path")}
  if c.CRLSourceURL!=""{
   u,err:=url.Parse(c.CRLSourceURL)

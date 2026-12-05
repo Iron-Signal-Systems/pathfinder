@@ -49,6 +49,7 @@ func TestLimitsAndIdentity(t *testing.T){
 // allocating a complete 256 MiB container. NoCompression makes the gzip
 // fixture large reproducibly; this is a wire test, not a sensor benchmark.
 func TestNear256MiBStreaming(t *testing.T){
+ const testWireLimit int64=256<<20
  raw:=bytes.Repeat([]byte("{\"fixture\":\""+string(bytes.Repeat([]byte("x"),1000))+"\"}\n"),8200)
  if len(raw)>MaxMemberBytes{t.Fatal("fixture too large")}
  var compressed bytes.Buffer
@@ -63,21 +64,21 @@ func TestNear256MiBStreaming(t *testing.T){
  for i:=0;i<64;i++{
   d:=base;d.BatchID=fmt.Sprintf("near-limit-%03d",i)
   candidate:=Manifest{Members:append(append([]Descriptor(nil),m.Members...),d)}
-  if _,err=BuildPlan(candidate,MaxWireBytes);err!=nil{break}
+  if _,err=BuildPlan(candidate,testWireLimit);err!=nil{break}
   m=candidate
  }
- plan,err:=BuildPlan(m,MaxWireBytes)
- if err!=nil||plan.WireBytes<MaxWireBytes-(8<<20){t.Fatal(plan.WireBytes,err)}
+ plan,err:=BuildPlan(m,testWireLimit)
+ if err!=nil||plan.WireBytes<testWireLimit-(8<<20){t.Fatal(plan.WireBytes,err)}
  if _,err=BuildPlan(m,plan.WireBytes-1);err==nil{t.Fatal("one-byte overflow accepted")}
  pr,pw:=io.Pipe()
  done:=make(chan error,1)
  started:=time.Now()
  go func(){
-  _,e:=Write(pw,m,MaxWireBytes,func(Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(encoded)),nil})
+  _,e:=Write(pw,m,testWireLimit,func(Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(encoded)),nil})
   _=pw.CloseWithError(e);done<-e
  }()
  defer pr.Close()
- got,err:=ReadManifest(pr,MaxWireBytes);if err!=nil{t.Fatal(err)}
+ got,err:=ReadManifest(pr,testWireLimit);if err!=nil{t.Fatal(err)}
  if got.ID!=plan.ID||got.WireBytes!=plan.WireBytes{t.Fatal("manifest changed")}
  n:=0
  err=ReadMembers(pr,got,func(d Descriptor,b []byte)error{
@@ -116,4 +117,37 @@ func TestFrameDecodeAndOriginalVerificationBoundaries(t *testing.T){
  if err=ReadMemberFrames(bytes.NewReader(corrupt),p,func(d Descriptor,b []byte)error{
   _,e:=DecodeMemberPayload(d,b);return e
  });err==nil{t.Fatal("worker accepted corrupt frame")}
+}
+
+// Verify the actual 4 GiB envelope boundary with descriptor arithmetic,
+// without a 4 GiB memory allocation or artificial multi-GiB CI disk I/O.
+// The unchanged 256 MiB streaming test exercises physical frame transfer.
+func TestFourGiBWireBoundary(t *testing.T){
+ const ceiling int64=4<<30
+ if MaxWireBytes!=ceiling{t.Fatal(MaxWireBytes)}
+ base:=desc("fixture",[]byte("{}\n"))
+ base.PayloadBytes=MaxMemberBytes;base.EncodedBytes=MaxMemberBytes
+ m:=Manifest{}
+ for i:=0;i<511;i++{
+  d:=base;d.BatchID=fmt.Sprintf("large-%04d",i);m.Members=append(m.Members,d)
+ }
+ p,err:=BuildPlan(m,ceiling);if err!=nil{t.Fatal(err)}
+ last:=base;last.BatchID="last"
+ // Find the exact largest legal final member, including manifest bytes.
+ low,high:=1,MaxMemberBytes
+ for low<high{
+  mid:=low+(high-low+1)/2
+  last.PayloadBytes=mid;last.EncodedBytes=mid
+  candidate:=Manifest{Members:append(append([]Descriptor(nil),m.Members...),last)}
+  if _,e:=BuildPlan(candidate,ceiling);e==nil{low=mid}else{high=mid-1}
+ }
+ last.PayloadBytes=low;last.EncodedBytes=low
+ m.Members=append(m.Members,last)
+ p,err=BuildPlan(m,ceiling);if err!=nil||p.WireBytes<ceiling-1||p.WireBytes>ceiling{t.Fatal(p.WireBytes,err)}
+ var header bytes.Buffer
+ got,err:=WriteHeader(&header,m,ceiling);if err!=nil||got.ID!=p.ID{t.Fatal(err)}
+ recovered,err:=ReadManifest(&header,ceiling);if err!=nil||recovered.WireBytes!=p.WireBytes||recovered.ID!=p.ID{t.Fatal(recovered.WireBytes,err)}
+ if _,err=BuildPlan(m,p.WireBytes-1);err==nil{t.Fatal("configured ceiling ignored")}
+ m.Members[len(m.Members)-1].EncodedBytes+=2;m.Members[len(m.Members)-1].PayloadBytes+=2
+ if _,err=BuildPlan(m,ceiling);err==nil{t.Fatal("4 GiB overflow accepted")}
 }
