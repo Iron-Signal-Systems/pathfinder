@@ -271,11 +271,10 @@ jobs:
           set -euo pipefail
           pg() { docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
           pg -c 'DROP SCHEMA pathfinder CASCADE; CREATE SCHEMA pathfinder; GRANT USAGE ON SCHEMA pathfinder TO pathfinder_app, pathfinder_c1_verifier;'
-          python3 go/internal/sensorc1/testdata/flat_observation_schema.py go/cmd/pathfinder/migrations/0008-sensor-observation-sor.sql | pg --single-transaction
-          for f in go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-* go/cmd/pathfinder/migrations/0012-* go/cmd/pathfinder/migrations/0013-*; do
+          for f in go/cmd/pathfinder/migrations/0008-* go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-* go/cmd/pathfinder/migrations/0012-* go/cmd/pathfinder/migrations/0013-*; do
             pg --single-transaction < "$f"
           done
-          pg --single-transaction < go/internal/sensorc1/testdata/evidence_only_indexes.sql
+          pg --single-transaction < go/cmd/pathfinder/migrations/0014-sensor-evidence-only-observation.sql
           pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
           cd go
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
