@@ -9,8 +9,12 @@ var relationalExtras = map[string][]string{
  "sensor_conntrack_event":{"unreplied","original_protocol_number","original_icmp_id","original_icmp_type","original_icmp_code","reply_protocol_number","reply_icmp_id","reply_icmp_type","reply_icmp_code","source_text_state"},
  "sensor_identity_snapshot":{"endpoints_null"},
  "sensor_identity_endpoint":{"source_text_state","lease_expires_nanosecond"},
+ "sensor_health":{"capture_started_nanosecond","capture_queue_capacity","capture_queue_high_water","capture_interfaces_null","conntrack_started_at","conntrack_started_nanosecond","conntrack_datagrams_truncated","conntrack_destroy_events","conntrack_events_written","conntrack_messages_ignored","conntrack_new_events","conntrack_parse_rejected","conntrack_receive_errors","conntrack_update_events","conntrack_write_failures","conntrack_socket_buffer_bytes","conntrack_socket_buffer_mode","conntrack_socket_buffer_requested","identity_enabled","identity_interval_seconds","identity_last_snapshot_at","identity_read_failures","identity_snapshots_written","identity_write_failures","storage_enabled","lifecycle_present"},
 }
 var relationalChildren = map[string][]string{
+ "sensor_health_interface":{"health_id","interface_ordinal","interface_name","decode_rejected","kernel_drops","kernel_packets","kernel_statistics_status","kernel_timestamped_frames","observations_decoded","observations_queued","socket_receive_buffer_bytes","socket_receive_buffer_mode","socket_receive_buffer_requested","timestamp_control_failures","timestamp_mode","userspace_frames","userspace_timestamp_fallback_frames"},
+ "sensor_health_storage":{"health_id","storage_kind","active_bytes","completed_bytes","completed_segments","compressed_segments","compression_active","compression_backlog","compression_completed","compression_failures","compression_mode","raw_completed_segments","retention_deletes"},
+ "sensor_health_lifecycle":{"health_id","lifecycle_ordinal","stream","state","since_at","since_nanosecond","pressure_retries","pressure_expired"},
  "sensor_enrichment_name":{"observation_at","observation_id","name_side","name_ordinal","name_observed_at","name_observed_nanosecond","name_source","name_value"},
 }
 func relationalRawColumn(s string)bool{return s=="raw_record"||s=="raw_endpoint"}

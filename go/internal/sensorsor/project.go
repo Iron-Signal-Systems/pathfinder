@@ -563,6 +563,7 @@ func (e *Evidence) appendRecord(stream string, ctx Context, segmentOrdinal int64
 			}
 		}
 	case "health":
+        if e.relational{return e.appendRelationalHealth(ctx,segmentOrdinal,raw,expectedSensor)}
 		var r struct {
 			projectionHeader
 			ExpectedIntervalSeconds int64 `json:"expected_interval_seconds"`
