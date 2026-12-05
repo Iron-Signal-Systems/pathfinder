@@ -53,10 +53,13 @@ type Report struct {
 	RecordType              string                 `json:"record_type"`
 	SchemaVersion           string                 `json:"schema_version"`
 	Storage                 Storage                `json:"storage"`
+ ProducerLifecycle []ProducerLifecycle `json:"producer_lifecycle,omitempty"`
 }
 
 // RecorderOptions configures persisted health history.
 type RecorderOptions struct {
+	// Store transfers ownership on successful construction. Mutually exclusive with rolling storage options.
+	Store storage.RecordStore
 	Compression  string
 	Directory    string
 	Interval     time.Duration
@@ -69,7 +72,7 @@ type RecorderOptions struct {
 // Recorder writes reports to a separate bounded immutable rolling store.
 type Recorder struct {
 	interval  time.Duration
-	ring      *storage.Ring
+	ring storage.RecordStore
 	writeErrs atomic.Uint64
 	writes    atomic.Uint64
 }
@@ -125,20 +128,23 @@ type Index struct {
 
 // NewRecorder creates a health-history recorder.
 func NewRecorder(options RecorderOptions) (*Recorder, error) {
-	if options.Directory == "" {
+	if options.Store != nil && (options.Directory != "" || options.Compression != "" || options.SegmentBytes != 0 || options.MaxBytes != 0 || options.MinFreeBytes != 0) {
+		return nil, fmt.Errorf("record store and rolling storage options are mutually exclusive")
+	}
+	if options.Store == nil && options.Directory == "" {
 		return nil, fmt.Errorf("health history directory is required")
 	}
 	if options.Interval < time.Second {
 		return nil, fmt.Errorf("health interval must be at least one second")
 	}
-	if options.SegmentBytes == 0 {
+	if options.Store == nil && options.SegmentBytes == 0 {
 		return nil, fmt.Errorf("health segment size must be greater than zero")
 	}
-	if options.MaxBytes < options.SegmentBytes {
+	if options.Store == nil && options.MaxBytes < options.SegmentBytes {
 		return nil, fmt.Errorf("health max size must be at least one segment")
 	}
 
-	ring, err := storage.NewRing(storage.RingOptions{
+	ring, err := storage.SelectRecordStore(options.Store, storage.RingOptions{
 		Compression:  options.Compression,
 		Directory:    options.Directory,
 		MaxBytes:     options.MaxBytes,
@@ -337,6 +343,7 @@ func (index *Index) Qualify(
 	if hasBefore {
 		coverageStart = before.ObservedAt
 	}
+ if !lifecycleCovers(after,"observations",coverageStart)||hasBefore&&!lifecycleCovers(before,"observations",before.ObservedAt){return Qualification{CoverageStart:coverageStart,CoverageEnd:after.ObservedAt,Status:QualificationInsufficient}}
 
 	wanAfter, wanOK := interfaceStats(after.Capture, wanInterface)
 	lanAfter, lanOK := interfaceStats(after.Capture, lanInterface)
@@ -456,7 +463,8 @@ func (index *Index) QualifyConntrack(at time.Time) ConntrackQualification {
 	if after.ObservedAt.Sub(at) > grace {
 		return ConntrackQualification{Status: ConntrackQualificationInsufficient}
 	}
-	if !after.Conntrack.Enabled {
+	if !lifecycleCovers(after,"conntrack",at){return ConntrackQualification{CoverageEnd:after.ObservedAt,Status:ConntrackQualificationInsufficient}}
+ if !after.Conntrack.Enabled {
 		return ConntrackQualification{
 			CoverageEnd: after.ObservedAt,
 			Status:      ConntrackQualificationDisabled,
@@ -477,11 +485,13 @@ func (index *Index) QualifyConntrack(at time.Time) ConntrackQualification {
 			candidate.Conntrack.StartedAt.Equal(after.Conntrack.StartedAt) &&
 			!candidate.ObservedAt.After(at) &&
 			at.Sub(candidate.ObservedAt) <= grace {
-			before = candidate.Conntrack
+			if !lifecycleCovers(candidate,"conntrack",candidate.ObservedAt){return ConntrackQualification{Status:ConntrackQualificationInsufficient}}
+ before = candidate.Conntrack
 			coverageStart = candidate.ObservedAt
 		}
 	}
 
+ if !lifecycleCovers(after,"conntrack",coverageStart){return ConntrackQualification{CoverageStart:coverageStart,CoverageEnd:after.ObservedAt,Status:ConntrackQualificationInsufficient}}
 	overruns, ok := delta(before.ReceiveOverruns, after.Conntrack.ReceiveOverruns)
 	if !ok {
 		return ConntrackQualification{Status: ConntrackQualificationInsufficient}

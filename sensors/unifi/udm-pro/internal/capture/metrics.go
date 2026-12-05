@@ -52,6 +52,9 @@ type Metrics struct {
 	observationsWritten       uint64
 	startedAt                 time.Time
 	writeFailures             uint64
+ queueDepth func()int
+ queueBlocked uint64
+ queueBlockedTime,queueBlockedMax,writerMax time.Duration
 }
 
 // NewMetrics creates an empty metric set for the requested interfaces.
@@ -189,9 +192,19 @@ func (metrics *Metrics) addWriteFailure() {
 	metrics.mu.Unlock()
 }
 
-func (metrics *Metrics) addWritten() {
+// QueueDiagnostics is operational telemetry, not a change to the health wire schema.
+type QueueDiagnostics struct{Depth,Capacity,HighWater int;Blocked uint64;BlockedTime,BlockedMax,WriterMax time.Duration}
+func (metrics *Metrics) QueueDiagnostics()QueueDiagnostics{
+ metrics.mu.Lock();defer metrics.mu.Unlock()
+ q:=QueueDiagnostics{Capacity:metrics.observationQueueCapacity,HighWater:metrics.observationQueueHighWater,Blocked:metrics.queueBlocked,BlockedTime:metrics.queueBlockedTime,BlockedMax:metrics.queueBlockedMax,WriterMax:metrics.writerMax}
+ if metrics.queueDepth!=nil{q.Depth=metrics.queueDepth()};return q
+}
+func(metrics *Metrics)setQueueDepth(depth func()int){metrics.mu.Lock();defer metrics.mu.Unlock();metrics.queueDepth=depth}
+func(metrics *Metrics)addQueueBlocked(elapsed time.Duration){metrics.mu.Lock();defer metrics.mu.Unlock();metrics.queueBlocked++;metrics.queueBlockedTime+=elapsed;if elapsed>metrics.queueBlockedMax{metrics.queueBlockedMax=elapsed};metrics.observationQueueHighWater=metrics.observationQueueCapacity}
+func (metrics *Metrics) addWritten(elapsed ...time.Duration) {
 	metrics.mu.Lock()
 	metrics.observationsWritten++
+ if len(elapsed)>0&&elapsed[0]>metrics.writerMax{metrics.writerMax=elapsed[0]}
 	metrics.mu.Unlock()
 }
 

@@ -1,0 +1,63 @@
+{
+  "sensor_id": "Gateway",
+  "root": "/data/pathfinder-managed/custody",
+  "min_free_bytes": 214748364800,
+  "settlement_reserve_bytes": 67108864,
+  "interfaces": [
+    "br0",
+    "eth8"
+  ],
+  "observation_queue": 8192,
+  "packet_socket_bytes": 8388608,
+  "conntrack_socket_bytes": 8388608,
+  "identity_interval_seconds": 60,
+  "health_interval_seconds": 60,
+  "lease_path": "/REPLACE/WITH/VERIFIED/DHCP/LEASE/PATH",
+  "hosts_path": "",
+  "lanes": {
+    "observations": {
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
+    },
+    "conntrack": {
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
+    },
+    "identity": {
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
+    },
+    "health": {
+      "batch_records": 1000000,
+      "release_bytes": 2147483648,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25,
+      "batch_safety_bytes": 1073741824
+    }
+  }
+}
