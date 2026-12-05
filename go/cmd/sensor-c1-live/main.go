@@ -1,0 +1,40 @@
+package main
+import(
+ "context"
+ "flag"
+ "fmt"
+ "os"
+ "os/signal"
+ "syscall"
+ "time"
+ "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorc1"
+)
+func main(){
+ var o sensorc1.LiveOptions
+ flag.StringVar(&o.Directory,"ready-dir","","receiver-owned read-only READY directory")
+ flag.StringVar(&o.StateDir,"state-dir","","private side-specific checkpoint directory")
+ flag.StringVar(&o.Socket,"socket","","local PostgreSQL Unix socket directory")
+ flag.StringVar(&o.Role,"role","","dedicated database role")
+ flag.StringVar(&o.Side,"side","","a (writer) or b (verifier)")
+ flag.StringVar(&o.Authorization,"authorization","","explicit isolated clone authorization")
+ flag.StringVar(&o.Sensor.SensorID,"sensor-id","","registered sensor key")
+ flag.StringVar(&o.Sensor.SensorUUID,"sensor-uuid","","registered sensor UUID")
+ flag.IntVar(&o.Workers,"workers",0,"legacy fixed worker count 1-16 (exclusive with adaptive bounds)")
+ flag.IntVar(&o.MinWorkers,"min-workers",0,"minimum adaptive workers, default 1")
+ flag.IntVar(&o.MaxWorkers,"max-workers",0,"maximum adaptive workers, default 16")
+ flag.DurationVar(&o.PollInterval,"poll",5*time.Second,"reconciliation interval")
+ flag.BoolVar(&o.Relational,"relational-only",false,"require fresh relational-only SoR catalog")
+ flag.StringVar(&o.VerificationRoot,"verified-dir","","B-only proof publication directory; empty disables retirement")
+ flag.Parse()
+ fixed,adaptive:=false,false
+ flag.Visit(func(f *flag.Flag){switch f.Name{case "workers":fixed=true;case "min-workers","max-workers":adaptive=true}})
+ if !fixed{
+  if o.MinWorkers==0{o.MinWorkers=1}
+  if o.MaxWorkers==0{o.MaxWorkers=16}
+ }
+ if fixed&&(adaptive||o.Workers<1){fmt.Fprintln(os.Stderr,"invalid fixed/adaptive worker configuration");os.Exit(2)}
+ if flag.NArg()!=0{fmt.Fprintln(os.Stderr,"unexpected positional arguments");os.Exit(2)}
+ o.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_LIVE side=%s completed=%d records=%d deferred=%d\n",p.Side,p.Completed,p.Records,p.Deferred)}
+ ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
+ if err:=sensorc1.RunLive(ctx,o);err!=nil{fmt.Fprintln(os.Stderr,"PATHFINDER_LIVE_FAILED:",err);os.Exit(1)}
+}

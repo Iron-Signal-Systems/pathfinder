@@ -10,6 +10,10 @@ sh install.sh --config /path/to/pathfinder.conf
 
 Phase 1 is still under development. `install.sh` intentionally refuses a partial installation until every required Phase 1 construction stage is automated and clean-host validated. It provides clean-host preflight and installed-system verification routing.
 
+## Current V6 backend deployment
+
+The C220 development backend uses the separately packaged receiver and C1 A/B executable. Follow [V6 C220 installation and boot contract](sensor-v6-c220/INSTALL.md). The general Phase 1 installer below is not the live V6 installer. The current development runtime is not a production release.
+
 ## Current Contents
 
 ```text
