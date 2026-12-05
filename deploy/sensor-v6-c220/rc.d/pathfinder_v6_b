@@ -11,6 +11,7 @@ load_rc_config "$name"
 : ${pathfinder_v6_b_flags:=""}
 : ${pathfinder_v6_b_runtime:=""}
 pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
 command=/usr/sbin/daemon
 procname="${pathfinder_v6_b_runtime}/sensor-c1-live"
 start_precmd=validate_start
@@ -19,13 +20,21 @@ validate_start(){
  case "${pathfinder_v6_b_runtime}" in /usr/local/libexec/pathfinder-v6-*) ;; *) warn "invalid runtime"; return 1;; esac
  [ -x "$procname" ] && [ ! -L "$procname" ] || return 1
  [ "$(id -u "$app_user")" -gt 0 ] || return 1
+ # The root daemon supervisor owns diagnostic output; the service user
+ # cannot modify the log or redirect it to an arbitrary path.
+ [ ! -L "$logfile" ] || { warn "unsafe service log"; return 1; }
+ if [ ! -e "$logfile" ]; then
+  install -o root -g wheel -m 0600 /dev/null "$logfile" || return 1
+ fi
+ [ -f "$logfile" ] && [ "$(stat -f '%u:%g:%Lp' "$logfile")" = "0:0:600" ] ||
+  { warn "unsafe service log ownership or permissions"; return 1; }
 }
 # rc.subr normally passes name_flags to command; those are application
 # flags, not daemon flags. Move them behind the application executable.
 app_user="${pathfinder_v6_b_user}"
 app_flags="${pathfinder_v6_b_flags}"
 pathfinder_v6_b_flags=""
-command_args="-p $pidfile -u ${pathfinder_v6_b_user} $procname -side b $app_flags"
+command_args="-p $pidfile -o $logfile -m 3 -u ${pathfinder_v6_b_user} $procname -side b $app_flags"
 # daemon runs as root solely to drop privileges to the configured identity.
 unset pathfinder_v6_b_user
 run_rc_command "$1"
