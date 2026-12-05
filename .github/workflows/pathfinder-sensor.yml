@@ -2,10 +2,10 @@ name: Pathfinder sensor and sender
 on:
   push:
     branches: [main]
-    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/pathfinder-sensor.yml']
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
   pull_request:
     branches: [main]
-    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/pathfinder-sensor.yml']
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read
