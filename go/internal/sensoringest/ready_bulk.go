@@ -31,6 +31,7 @@ func(s *ReadyCustody) PreserveBulkScheduled(ctx context.Context,r io.Reader,p bu
 }
 func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a BulkMemberAdmission)([]CustodyReceipt,error){
  if s==nil||ctx==nil{return nil,ErrInvalidBatch}
+ s.retireMu.RLock();defer s.retireMu.RUnlock()
  ctx,cancel:=context.WithCancel(ctx)
  defer cancel()
  const groupSize=64

@@ -37,6 +37,8 @@ type ReadyCustody struct {
     allowV6 bool
     hintMu sync.Mutex
     hintFailed bool
+    retireMu sync.RWMutex
+    retirement bool
 }
 
 // Provision the directory with receiver ownership and a dedicated reader
@@ -116,6 +118,14 @@ func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount
     digest:=hex.EncodeToString(sum[:])
     if expectedSHA!=""&&(digest!=expectedSHA||count!=expectedCount){return zero,fmt.Errorf("%w: original differs from source pin",ErrInvalidBatch)}
     r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:digest,RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
+    if s.retirement{
+        prior,e:=ReadRetiredReceipt(s.directory,key)
+        if e==nil{
+            if prior.SensorID!=r.SensorID||prior.Stream!=r.Stream||prior.BatchID!=r.BatchID||prior.SchemaVersion!=r.SchemaVersion||prior.SHA256!=r.SHA256||prior.RecordCount!=r.RecordCount||prior.PayloadBytes!=r.PayloadBytes{return zero,ErrBatchConflict}
+            return pendingReady{key:key,receipt:prior.CustodyReceipt,retired:true},nil
+        }
+        if !errors.Is(e,os.ErrNotExist){return zero,e}
+    }
     payload:=filepath.Join(s.directory,key+".ndjson")
     receipt:=filepath.Join(s.directory,key+".receipt.json")
     created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return zero,err}
@@ -141,6 +151,7 @@ type pendingReady struct {
     receipt CustodyReceipt
     previous []byte
     created bool
+    retired bool
 }
 
 // Each underlying payload/receipt file has already been fsynced before
@@ -150,6 +161,7 @@ func(s *ReadyCustody) publishReadyGroup(group []pendingReady)([]CustodyReceipt,e
     if len(group)==0{return nil,nil}
     if err:=syncDirectory(s.directory);err!=nil{return nil,err}
     for _,p:=range group{
+        if p.retired{continue}
         receipt:=filepath.Join(s.directory,p.key+".receipt.json")
         ready:=filepath.Join(s.directory,p.key+".ready.json")
         err:=os.Link(receipt,ready)
@@ -164,12 +176,14 @@ func(s *ReadyCustody) publishReadyGroup(group []pendingReady)([]CustodyReceipt,e
     for _,p:=range group{
         r:=p.receipt;r.AlreadyPreserved=!p.created
         receipts=append(receipts,r)
-        s.publishHint(p.key)
+        if !p.retired{s.publishHint(p.key)}
     }
     return receipts,nil
 }
 
 func(s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
+    if s==nil{return CustodyReceipt{},ErrInvalidBatch}
+    s.retireMu.RLock();defer s.retireMu.RUnlock()
     p,err:=s.prepareReady(batch,expectedSHA,expectedCount)
     if err!=nil{return CustodyReceipt{},err}
     receipts,err:=s.publishReadyGroup([]pendingReady{p})
@@ -184,7 +198,11 @@ func ReadReadyReceipt(directory,key string)(ReadyReceipt,error){
     var r ReadyReceipt
     if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory||len(key)!=64{return r,ErrInvalidBatch}
     decoded,err:=hex.DecodeString(key);if err!=nil||hex.EncodeToString(decoded)!=key{return r,ErrInvalidBatch}
-    raw,err:=readReadyFile(filepath.Join(directory,key+".ready.json"),64<<10);if err!=nil{return r,err}
+    return readReceiptAt(filepath.Join(directory,key+".ready.json"),key)
+}
+func readReceiptAt(path,key string)(ReadyReceipt,error){
+    var r ReadyReceipt
+    raw,err:=readReadyFile(path,64<<10);if err!=nil{return r,err}
     dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
     if err=dec.Decode(&r);err!=nil{return r,ErrCustodyCorrupt}
     var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
