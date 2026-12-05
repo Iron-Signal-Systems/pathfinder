@@ -46,7 +46,7 @@ def main():
     # The live relational profile includes explicit migration 0011 ALTERs.
     # 0010, 0012–0014 change constraints/indexes/physical layout, not columns.
     relational = SQL / "0011-sensor-relational-only.sql"
-    for alter in re.finditer(r"ALTER TABLE pathfinder\.([a-z_]+)\n(.*?);",
+    for alter in re.finditer(r"ALTER TABLE pathfinder\.([a-z_]+)\s+(.*?);",
                              relational.read_text(), re.S):
         name = alter.group(1)
         _, cols = expected[name]

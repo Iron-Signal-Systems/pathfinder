@@ -1,0 +1,46 @@
+name: Pathfinder backend documentation and build gates
+on:
+  push:
+    branches:
+      - dev/v6-backend-current-20261205
+    paths:
+      - 'docs/**'
+      - 'go/**'
+      - 'wire/**'
+      - 'tools/verify_db_dictionary.py'
+      - 'deploy/sensor-v6-c220/**'
+      - '.github/workflows/pathfinder-v6-backend-docs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dictionary-and-deployment:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Current schema dictionary
+        run: python3 tools/verify_db_dictionary.py
+      - name: Backend startup contracts
+        run: |
+          set -eu
+          for f in deploy/sensor-v6-c220/*.sh deploy/sensor-v6-c220/rc.d/*; do sh -n "$f"; done
+          for side in a b; do
+            grep -Fx '# REQUIRE: NETWORKING postgresql' "deploy/sensor-v6-c220/rc.d/pathfinder_v6_$side"
+          done
+          grep -F 'pathfinder-receiver' deploy/sensor-v6-c220/install-files.sh
+          grep -F 'pathfinder-receiver.fstab' deploy/sensor-v6-c220/INSTALL.md
+          grep -F 'pathfinder-sor.fstab' deploy/sensor-v6-c220/INSTALL.md
+  backend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - run: GOWORK=off go test ./...
+      - run: GOWORK=off go vet ./...
+      - run: GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver ./cmd/sensor-c1-live
