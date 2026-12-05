@@ -1,0 +1,43 @@
+name: Pathfinder backend documentation and deployment contract
+on:
+  push:
+    branches:
+      - dev/v6-backend-docs-20261205
+      - main
+    paths:
+      - 'docs/**'
+      - 'go/cmd/pathfinder/migrations/**'
+      - 'tools/verify_db_dictionary.py'
+      - 'deploy/sensor-v6-c220/**'
+      - '.github/workflows/pathfinder-backend-docs.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'go/cmd/pathfinder/migrations/**'
+      - 'tools/verify_db_dictionary.py'
+      - 'deploy/sensor-v6-c220/**'
+      - '.github/workflows/pathfinder-backend-docs.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend-contract:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Effective database dictionary
+        run: python3 tools/verify_db_dictionary.py
+      - name: Backend shell and persistent startup contract
+        run: |
+          set -eu
+          for f in deploy/sensor-v6-c220/*.sh deploy/sensor-v6-c220/rc.d/*; do
+            sh -n "$f"
+          done
+          test -x deploy/sensor-v6-c220/install-files.sh
+          grep -Fx '# REQUIRE: NETWORKING postgresql' deploy/sensor-v6-c220/rc.d/pathfinder_v6_a
+          grep -Fx '# REQUIRE: NETWORKING postgresql' deploy/sensor-v6-c220/rc.d/pathfinder_v6_b
+          grep -F 'ing=/fast/jails/roots/pathfinder-receiver' deploy/sensor-v6-c220/install-files.sh
+          grep -F '/var/db/pathfinder-v6-verified' deploy/sensor-v6-c220/INSTALL.md
+          grep -F '/mnt/pathfinder-v6-ready' deploy/sensor-v6-c220/INSTALL.md

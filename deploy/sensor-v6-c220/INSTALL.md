@@ -10,7 +10,7 @@ CI publishes a same-source FreeBSD amd64 package and UDM-Pro Linux arm64 package
 
     sh /absolute/package/install-files.sh /absolute/package EXACT_SHA TRUSTED_MANIFEST_SHA256
 
-The stage installs binaries in /usr/local/libexec/pathfinder-v6-EXACT_SHA and three new rc.d scripts. Existing runtime and service paths block installation. Partial failure requires inspection; no automatic deletion or overwrite. This does not enable or start any service.
+For fresh staging the installer creates binaries in /usr/local/libexec/pathfinder-v6-EXACT_SHA and three new rc.d scripts. Existing development upgrades use the replacement procedure below. Existing runtime and service paths block installation. Partial failure requires inspection; no automatic deletion or overwrite. This does not enable or start any service.
 
 ## Operator preflight (no automatic database changes)
 
@@ -40,7 +40,7 @@ In pathfinder-sor:
     pathfinder_v6_a_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-a -socket /tmp -role pf-c1-sor -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only"
     pathfinder_v6_b_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-b -socket /tmp -role pf-c1-verifier -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only -verified-dir /var/db/pathfinder-v6-verified"
 
-Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. Native FreeBSD start/stop, daemon lifecycle and logs have been exercised on C220. Boot enable is configured on C220; actual reboot remains untested. Only then use UDM-Pro deployment plan/probe/register/activate with legacy collection stopped. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
+Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. Native FreeBSD start/stop, daemon lifecycle and logs have been exercised on C220. Boot enable is configured on C220; actual reboot remains untested. Sensor deployment and capture acceptance are independently controlled; this backend runbook does not authorize changes to the sensor. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
 
 ## Acceptance
 
