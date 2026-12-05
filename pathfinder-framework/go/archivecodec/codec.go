@@ -21,6 +21,8 @@ const (
 	MaxRawBytes = int64(1 << 30)
 	MaxEncodedBytes = MaxRawBytes + (16 << 20)
 	MaxRecords = int64(1000000)
+	MinLevel = 1
+	MaxLevel = 22
 )
 
 type RawProof struct {
@@ -101,10 +103,15 @@ func command(ctx context.Context, executable string, args ...string) (*exec.Cmd,
 // on failure, even if some bytes were written. RawProof must come from an
 // independently pinned READY receipt, not from the input being compressed.
 func Encode(ctx context.Context, executable string, level int, raw io.Reader, dst io.Writer, expected RawProof) (EncodedProof, error) {
-	if raw == nil || dst == nil || !expected.valid() || level < 1 || level > 19 {
+	if raw == nil || dst == nil || !expected.valid() || level < MinLevel || level > MaxLevel {
 		return EncodedProof{}, errors.New("archive: invalid encode parameters")
 	}
-	c, err := command(ctx, executable, "-q", "-c", "-T1", "--check", "-"+strconv.Itoa(level))
+	args := []string{"-q", "-c", "-T1", "--check"}
+	if level > 19 {
+		args = append(args, "--ultra")
+	}
+	args = append(args, "-"+strconv.Itoa(level))
+	c, err := command(ctx, executable, args...)
 	if err != nil { return EncodedProof{}, err }
 	in := newMeter(io.Discard, expected.Bytes)
 	out := newMeter(dst, MaxEncodedBytes)

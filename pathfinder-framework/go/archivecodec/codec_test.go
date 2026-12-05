@@ -22,7 +22,7 @@ func TestZstdRoundTrip(t *testing.T) {
 	defer cancel()
 	raw := bytes.Repeat([]byte("{\"sensor\":\"test\",\"value\":123}\n"), 4096)
 	p := proof(raw)
-	for _, level := range []int{3,9,19} {
+	for _, level := range []int{1,3,5,8,19,22} {
 		t.Run(fmt.Sprint(level),func(t *testing.T){
 			var encoded, restored bytes.Buffer
 			e, err := Encode(ctx,zstd,level,bytes.NewReader(raw),&encoded,p)
@@ -49,7 +49,7 @@ func TestZstdRoundTrip(t *testing.T) {
 func TestRejectInvalidParameters(t *testing.T) {
 	ctx:=context.Background()
 	p:=proof([]byte("{}\n"))
-	for _,level:=range []int{0,20} {
+	for _,level:=range []int{0,23} {
 		if _,err:=Encode(ctx,"/nonexistent",level,bytes.NewReader(nil),io.Discard,p);err==nil {t.Fatal("invalid level accepted")}
 	}
 	p.Bytes=MaxRawBytes+1
