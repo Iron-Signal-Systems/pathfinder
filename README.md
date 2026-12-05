@@ -408,7 +408,7 @@ Phase 1.4
 
 The current roadmap separates evidence ingestion from downstream operational intelligence.
 
-The evidence backend is documented as live in the isolated development database. Managed sensor/sender CI is accepted; Gateway development testing is recorded in [sensor efficiency PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8), whose efficiency changes are not yet part of this baseline. Full live throughput, lag, reboot and extended stability gates remain open. OPTIC continues independently on its working branch; the existing platform CISA KEV foundation is retained. Broader intelligence implementation continues with:
+The evidence backend is documented as live in the isolated development database. The current Gateway managed sensor uses observation write coalescing and one-second sender release discovery, as recorded in [sensor efficiency PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The running development profile is the operational documentation reference; the source integration of these latest improvements is tracked separately. Full live throughput, lag, reboot and extended stability gates remain open. OPTIC continues independently on its working branch; the existing platform CISA KEV foundation is retained. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization

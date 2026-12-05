@@ -1,6 +1,6 @@
 # Managed Pathfinder UDM-Pro deployment — development package
 
-This is a pre-release development package, not blanket authorization for live installation or production release. The managed producer and sender are integrated in main and pass CI, including receiver integration. The managed observation lane uses schema 6; conntrack and identity use schema 1, and health uses schema 2. Gateway has documented live development test evidence in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8); that PR's efficiency changes remain separate from this baseline. Full device and production acceptance remain open. Existing deployments require explicit change approval; this fresh-install procedure does not replace or remove legacy or managed custody.
+This is a pre-release development package, not blanket authorization for live installation or production release. The managed producer and sender are integrated in main and pass CI, including receiver integration. The managed observation lane uses schema 6; conntrack and identity use schema 1, and health uses schema 2. Gateway is running the managed development profile with observation write coalescing and immediate release discovery, as documented in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The current operational reference is that running profile; its source integration is still tracked separately. Full device and production acceptance remain open. Existing deployments require explicit change approval; this fresh-install procedure does not replace or remove legacy or managed custody.
 
 ## Package and target checks
 
@@ -69,7 +69,13 @@ The packaged examples select the linked serial producer profile, independently c
 
 ### Independent producer and sender timers
 
-In the main examples, each producer lane rolls over after 1,000,000 records or 300 seconds, subject to byte limits. The sender independently scans completed raw releases at its `rollover_seconds` cadence (300 seconds in main), then prepares durable compressed custody. `poll_seconds` (1 second) controls delivery polling for prepared containers, not discovery of raw releases. `retry_seconds` (5 seconds) governs failed transfer retry; one delivery worker is configured. The faster raw-release scan and observation write coalescing under PR #8 are not assumed part of the accepted source baseline. Existing deployments must explicitly reconcile their installed version and configuration before applying changes.
+The current Gateway development profile uses independent producer rollover after 1,000,000 records or 300 seconds per lane, subject to byte limits. The sender scans completed raw releases at `rollover_seconds: 1`, prepares durable compressed custody and polls prepared containers at `poll_seconds: 1`. `retry_seconds: 5` governs failed transfer retry; one delivery worker is configured. These are separate timers; one-second discovery is a scheduling target, not an end-to-end latency guarantee.
+
+The older main package example still uses `rollover_seconds: 300` for the sender until PR #8 integrates. Do not use that older default to overwrite Gateway's tested setting. Verify the exact binary and configuration on the target before any install or upgrade.
+
+### Current observation write coalescing
+
+The Gateway development profile uses `observation_write_bytes: 65536` (64 KiB) for the serial linked observation lane. The optional setting in the live-tested code supports 4096–262144 bytes; omitted or zero disables it. The existing queue is drained opportunistically up to 64 records without waiting for more traffic; records retain their individual encoding, ordering and batch boundaries. A complete filesystem write is required before counting records as accepted. Short or uncertain writes poison the writer; no unsafe publication or retry. Sync and final durable sealing are unchanged. `PATHFINDER_CAPTURE_WRITES` reports accepted records and payload write calls, excluding metadata and header I/O. This setting requires the live-tested coalescing implementation (PR #8), not the older main binary.
 
 ### Active evidence synchronization
 

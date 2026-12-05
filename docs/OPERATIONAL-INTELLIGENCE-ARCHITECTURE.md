@@ -34,7 +34,7 @@ flowchart LR
   V -. "Verification lineage" .-> P
 ```
 
-The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
+The managed sensor, sender and evidence backend are integrated in main; the current Gateway development profile includes observation write coalescing and one-second release discovery (see [sensor architecture](../pathfinder-sensors/unifi/udm-pro/README.md)). Operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
 
 The live sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
 

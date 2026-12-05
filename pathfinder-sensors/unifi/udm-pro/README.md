@@ -96,7 +96,7 @@ The integrated managed runtime consists of two independent processes: `pathfinde
 ```mermaid
 flowchart TB
   subgraph S["UDM-Pro: managed producer"]
-    O["Observations / DNS / TLS"] --> OR["Observation lane"]
+    O["Observations / DNS / TLS"] --> OR["Observation lane: 64 KiB coalescing"]
     C["Conntrack"] --> CR["Conntrack lane"]
     I["Endpoint identity"] --> IR["Identity lane"]
     H["Health / coverage"] --> HR["Health lane"]
@@ -106,7 +106,7 @@ flowchart TB
     HR --> L
   end
   subgraph X["Independent sender"]
-    P["Discover and verify releases"] --> K["Durable compressed container pool"]
+    P["Discover and verify releases: 1 s"] --> K["Durable compressed container pool"]
     K --> W["Single delivery worker"]
     D["Authenticate and settle receipts"] --> F["Retire settled custody"]
   end
@@ -118,24 +118,29 @@ flowchart TB
 
 Raw custody may be retired only after the sender has durably established equivalent compressed custody. A failed transfer retains compressed custody; an authenticated, matching receiver receipt permits sender settlement. Receiver custody retirement is a separate backend event gated on exact B-side verification. Backpressure and health evidence remain visible; no age-based eviction or silent discard is authorized.
 
-### Packaged development configuration
+### Current Gateway development profile
 
-| Setting | Main example |
+The operational reference is the running Gateway profile recorded in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8), not the older pre-integration package defaults. The tested rollover, synchronization, coalescing and delivery settings are listed below. Capacity values are the managed deployment example and must be checked against installed configuration; they have not been independently re-read from the device.
+
+| Setting | Current profile |
 |---|---:|
 | Producer record limit per lane | 1,000,000 |
 | Producer time rollover per lane | 300 s |
 | Active evidence synchronization | 15 s |
+| Observation write target (`observation_write_bytes`) | 65,536 bytes |
 | Raw safety ceiling per original | 1 GiB |
 | Raw release allowance per lane | 2 GiB |
 | Sender compressed pool | 20 GiB |
 | Free-space floor | 200 GiB |
-| Sender release discovery/rollover interval | 300 s |
+| Sender release discovery/rollover interval | 1 s |
 | Prepared container delivery poll | 1 s |
 | Delivery retry | 5 s |
 | Delivery workers | 1 |
 | Backlog planning target | 12 h |
 
-The producer rollover and sender release discovery timers are independent. The delivery poll is not the raw release discovery timer. The selected serial hard-link publication mode avoids copying sealed raw payloads; no fallback or live mode conversion is authorized. Values are configuration examples, not verified live settings or outage guarantees. See [installation and configuration](deploy/INSTALL.md). The Gateway development results and proposed observation write coalescing / faster release discovery are tracked in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8); do not infer those changes are merged or production accepted.
+The producer rollover and sender release discovery timers are independent. The delivery poll is not the raw release discovery timer. The selected serial hard-link publication mode avoids copying sealed raw payloads; no fallback or live mode conversion is authorized. See [installation and configuration](deploy/INSTALL.md).
+
+Observation write coalescing drains up to 64 available records without waiting for additional traffic, retaining order and each original's record/time/byte boundaries. It does not add another capture queue or change sync, wire schema or receipt semantics. The recorded Gateway test observed 1,388,615 accepted observations and 169,601 payload writes (87.79% fewer than one write per record), with exact reconciliation of a 357,046-record original. This is development evidence, not a general performance guarantee. The running changes are tracked for main integration in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). Until that integration passes, main's older package lacks the coalescing setting and uses a 300-second raw-release discovery interval; do not replace the running configuration with those defaults.
 
 Broad historical queries belong to a separate verified reporting projection, not the sensor ring or the ingest SoR. See the [sensor ingestion contract](../../../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
