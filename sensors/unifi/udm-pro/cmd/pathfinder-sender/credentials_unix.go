@@ -156,3 +156,14 @@ func(m *credentialManager) DeliverBulk(ctx context.Context,p bulk.Plan,open func
  if g.ctx.Err()!=nil{return bulk.Response{},sender.ErrRevocation}
  return response,err
 }
+
+func(m *credentialManager) DeliverBulkBody(ctx context.Context,p bulk.Plan,open func()(io.ReadCloser,error))(bulk.Response,error){
+ m.mu.RLock();g:=m.current;m.mu.RUnlock()
+ if g==nil||g.ctx.Err()!=nil{return bulk.Response{},sender.ErrRevocation}
+ delivery,cancel:=context.WithCancel(ctx);defer cancel()
+ stop:=context.AfterFunc(g.ctx,cancel);defer stop()
+ if g.ctx.Err()!=nil{return bulk.Response{},sender.ErrRevocation}
+ response,err:=g.client.DeliverBulkBody(delivery,p,open)
+ if g.ctx.Err()!=nil{return bulk.Response{},sender.ErrRevocation}
+ return response,err
+}

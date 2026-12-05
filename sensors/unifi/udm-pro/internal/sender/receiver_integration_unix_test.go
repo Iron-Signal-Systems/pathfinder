@@ -104,8 +104,13 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  }
  headers,err:=p.pendingHeaders();if err!=nil{t.Fatal(err)}
  plan,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||len(plan.Manifest.Members)!=65{t.Fatal(plan.ID,err)}
+ // Publish one actual durable container, then use exactly that file
+ // for the original request and the replay after reopening the pool.
+ containers:=filepath.Join(filepath.Dir(root),"containers")
+ if err=os.Mkdir(containers,0700);err!=nil{t.Fatal(err)}
+ container,err:=PublishDurableContainer(containers,bulk.MaxWireBytes,nil,plan.Manifest,p.openBulkMember);if err!=nil{t.Fatal(err)}
  // ACK loss must leave every original local artifact intact.
- if _,err=c.DeliverBulk(context.Background(),plan,p.openBulkMember);err==nil{t.Fatal("lost bulk ACK accepted")}
+ if _,err=c.DeliverBulkBody(context.Background(),plan,container.Open);err==nil{t.Fatal("lost bulk ACK accepted")}
  pending,err:=p.Pending();if err!=nil||len(pending)!=65{t.Fatal(len(pending),err)}
  if err=p.Close();err!=nil{t.Fatal(err)}
  p=nil
@@ -113,7 +118,8 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  headers,err=p.pendingHeaders();if err!=nil{t.Fatal(err)}
  replay,err:=selectBulkPlan(headers,bulk.MaxWireBytes);if err!=nil||replay.ID!=plan.ID{t.Fatal("reopen changed roster",err)}
- response,err:=c.DeliverBulk(context.Background(),replay,p.openBulkMember)
+ container,err=OpenDurableContainer(container.Path,bulk.MaxWireBytes);if err!=nil{t.Fatal(err)}
+ response,err:=c.DeliverBulkBody(context.Background(),replay,container.Open)
  if err!=nil{t.Fatal(err)}
  for _,r:=range response.Receipts{if !r.AlreadyPreserved{t.Fatal("expected duplicate receipt",r)}}
  // Malformed aggregate receipt must not settle any member.
@@ -132,5 +138,5 @@ func TestActualReceiverBulkIntegration(t *testing.T){
  p=nil
  p,err=OpenBulkPoolWithBudget(root,32<<20,nil,"sensor-a");if err!=nil{t.Fatal(err)}
  pending,err=p.Pending();if err!=nil||len(pending)!=0{t.Fatal("settlement not durable",len(pending),err)}
- t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true grouped_settlement=true reopen=true")
+ t.Log("ACTUAL_BULK_RECEIVER_PASS members=65 records=6500 lost_ack_replay=true grouped_settlement=true reopen=true durable_container=true")
 }
