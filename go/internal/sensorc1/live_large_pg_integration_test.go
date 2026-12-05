@@ -82,7 +82,11 @@ func TestActualPostgres18LargeManagedOriginal(t *testing.T){
  started:=time.Now()
  result,e:=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
  if e!=nil||result.NewBatches!=1||result.NewRecords!=count||result.CopyCalls<7{t.Fatalf("A %+v %v",result,e)}
- aElapsed:=time.Since(started);started=time.Now()
+ aElapsed:=time.Since(started)
+ t.Logf("PATHFINDER_A_PHASES records=%d windows=%d rows=%d copy_calls=%d copy_estimated_bytes=%d summary=%s source_projection=%s copy_preparation=%s inspect=%s register=%s copy=%s completion=%s commit=%s transaction=%s total=%s",count,result.ProjectionWindows,result.EvidenceRows,result.CopyCalls,result.CopyBytes,result.SourceSummaryTime,result.SourceProjectionTime,result.CopyPreparationTime,result.InspectTime,result.MetadataTime,result.CopyTime,result.CompletionTime,result.CommitTime,result.TransactionTime,aElapsed)
+ for _,name:=range localOrder(true){if m,ok:=result.CopyTables[name];ok{t.Logf("PATHFINDER_A_TABLE table=%s rows=%d calls=%d estimated_bytes=%d copy=%s",name,m.Rows,m.Calls,m.Bytes,m.Time)}}
+ if result.ProjectionWindows<2||result.SourceSummaryTime<=0||result.SourceProjectionTime<=0||result.CopyTime<=0||result.CopyPreparationTime<0{t.Fatalf("invalid phase accounting %+v",result)}
+ started=time.Now()
  if e=b.verifyLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  bElapsed:=time.Since(started)
  result,e=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)

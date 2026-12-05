@@ -60,7 +60,9 @@ func sameLiveOriginalSummary(a,b sensorsor.BatchSQL)bool{
 // source proof, and any later error rolls back all earlier COPY units.
 func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
  if w==nil||w.conn==nil||!w.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("C1 live: invalid streaming writer")}
+ summaryStart:=time.Now()
  plan,err:=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
+ result.SourceSummaryTime=time.Since(summaryStart)
  plans:=[]sensorsor.BatchSQL{plan}
  transactionStart:=time.Now()
  tx,err:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if err!=nil{return result,err}
@@ -86,7 +88,12 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  result.MetadataTime=time.Since(began)
  result.CopyTables=make(map[string]localBulkTableMetrics)
  next:=1
+ projectionStart:=time.Now()
+ var callbackTime time.Duration
  actual,err:=prepareLiveRelational(ctx,directory,key,sensor,false,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{
+  callbackStart:=time.Now()
+  defer func(){callbackTime+=time.Since(callbackStart)}()
+  result.ProjectionWindows++
   if chunk.First!=next{return errors.New("C1 live: COPY ordinal discontinuity")}
   part:=plan;part.Evidence=chunk.Evidence
   if e:=w.validateBulkOriginal(part);e!=nil{return e}
@@ -94,6 +101,8 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   next+=chunk.Evidence.Count
   return nil
  })
+ result.SourceProjectionTime=time.Since(projectionStart)-callbackTime
+ result.CopyPreparationTime=callbackTime-result.CopyTime
  if err!=nil{return result,err}
  if !sameLiveOriginalSummary(plan,actual)||next!=plan.Evidence.Count+1{return result,errors.New("C1 live: original changed between metadata and COPY passes")}
  began=time.Now()

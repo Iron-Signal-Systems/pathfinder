@@ -18,6 +18,8 @@ type localBulkCommitResult struct {
     EvidenceRows, CopyCalls int64
     InspectTime, CopyTime, CommitTime time.Duration
     MetadataTime, CompletionTime, TransactionTime time.Duration
+    SourceSummaryTime, SourceProjectionTime, CopyPreparationTime time.Duration
+    ProjectionWindows int
     CopyBytes int64
     CopyTables map[string]localBulkTableMetrics
 }
