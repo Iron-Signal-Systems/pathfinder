@@ -1,0 +1,13 @@
+# Pathfinder bounded bulk custody transport — development contract
+
+The first live V6 recovery (2026-12-05) reached 16,500 records/s over a five-second window, with a reported average of 9,061 records/s after approximately 3.4 million additional indexed records. Gateway had significant I/O wait; C220 remained lightly loaded. Individual POSTs and individual durable settlements are avoidable overhead. These observations do not isolate a single bottleneck.
+
+Owner direction: send backlog in approximately 128 MiB compressed chunks. Keep continuous producers and five-minute rollover, preserve existing immutable compressed members. No sensor archive or live custody deletion.
+
+## Contract
+- Configurable maximum wire size with 128 MiB initial ceiling, including manifest/framing; a partial container is delivered at rollover without waiting for 128 MiB. Use bounded member count, aggregate decoded bytes and record count; no unbounded decompression.
+- One per-sensor sender, shared endpoint backoff, independent producer lanes. Start with one streaming bulk transfer worker before measuring. No per-member network retry storm; retry an endpoint only after its backoff. Preserve per-member failure/receipt identity and distinguish endpoint failure from permanent evidence conflict.
+- Existing .batch artifacts are inputs. Do not decompress/recompress or rewrite identities to migrate. Aggregate into a durable compressed container (or stream directly from immutable custody during transition); steady-state storage should be sequential container writes, grouped durability/settlement, not thousands of independent synchronous deletes. Bound staging overlap and use existing reserve accounting.
+- New mTLS /v1/sensor/bulk protocol, no automatic downgrade or authorization change. Manifest binds original member identities, lengths, schemas, hashes, counts and encoded order. Sender/receiver authenticate each other and recheck revocation as today.
+- Receiver must durably preserve aggregate compressed custody, validate bounded individual members and exact source facts, then issue a matching receipt for the complete roster. No ACK on partial transfer or malformed member. Retry after lost response must be idempotent; do not overwrite an existing conflicting member. Group durability and settlement need crash tests. A/B continue consuming verified READY members; aggregate custody ACK is not SQL or B acceptance.
+- Initial wire implementation is only a streaming framing and encoded hash contract. It has no sender/receiver runtime integration, aggregate receipt, receiver durable container storage, grouped settlement or migration yet. Keep deployed sender paused only within producer capacity; do not deploy until both ends pass the relevant tests.
