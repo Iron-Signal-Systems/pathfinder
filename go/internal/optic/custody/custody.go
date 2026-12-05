@@ -74,3 +74,12 @@ func(s Store) existing(ctx context.Context,path string,count int64,digest [32]by
  if err=syncDir(s.ArtifactDir);err!=nil{return Receipt{},err};return Receipt{digest,count,n,true},nil
 }
 func syncDir(path string)error{f,err:=os.Open(path);if err!=nil{return err};defer f.Close();return f.Sync()}
+
+// VerifyReceipt rechecks a published artifact against an exact terminal
+// receipt before replay. It never trusts a content-addressed filename alone.
+func(s Store)VerifyReceipt(ctx context.Context,r Receipt)error{
+ if r.OriginalBytes<0||r.OriginalBytes>1<<30||r.StoredBytes<1||r.StoredBytes>2<<30||!filepath.IsAbs(s.ZstdPath){return errors.New("invalid custody receipt")}
+ if err:=privateDir(s.ArtifactDir);err!=nil{return err}
+ p:=filepath.Join(s.ArtifactDir,hex.EncodeToString(r.SHA256[:])+".zst")
+ n,err:=s.verify(ctx,p,r.OriginalBytes,r.SHA256,r.StoredBytes);if err!=nil{return err};if n!=r.StoredBytes{return errors.New("stored byte count mismatch")};return syncDir(s.ArtifactDir)
+}
