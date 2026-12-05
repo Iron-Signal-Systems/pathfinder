@@ -38,6 +38,18 @@ threat source
   -> explainable query result
 ```
 
+## Current V6 Backend
+
+- [Backend architecture and diagrams](PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md)
+- [Database dictionary, current relational profile](DB-DATA-DICTIONARY.md)
+- [Live acceptance and remaining gates](SENSOR-SOR-ACCEPTANCE.md)
+- [C220 deployment and boot configuration](../deploy/sensor-v6-c220/INSTALL.md)
+- [Receiver trust and custody](SENSOR-RECEIVER-DEVELOPMENT.md)
+- [Native efficiency and worker policy](pathfinder-v6-native-efficiency.md)
+- [Relational SoR contract](pathfinder-relational-sor.md)
+
+Current backend documentation replaces superseded experimental designs. Git retains earlier revisions; legacy architectures are not alternate supported runtimes. Sensor and sender development and acceptance are separate.
+
 ## Semantic Foundation
 
 The Phase 0 contracts remain the semantic foundation unless a later committed reconciliation explicitly refines them.

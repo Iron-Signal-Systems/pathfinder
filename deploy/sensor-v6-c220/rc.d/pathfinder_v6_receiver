@@ -1,0 +1,40 @@
+#!/bin/sh
+# PROVIDE: pathfinder_v6_receiver
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_v6_receiver
+rcvar=${name}_enable
+load_rc_config "$name"
+: ${pathfinder_v6_receiver_enable:=NO}
+: ${pathfinder_v6_receiver_user:=pf-c1-receiver}
+: ${pathfinder_v6_receiver_flags:=""}
+: ${pathfinder_v6_receiver_runtime:=""}
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
+command=/usr/sbin/daemon
+procname="${pathfinder_v6_receiver_runtime}/sensor-receiver"
+start_precmd=validate_start
+validate_start(){
+ [ -n "$app_flags" ] && [ -n "${pathfinder_v6_receiver_runtime}" ] || { warn "explicit runtime and flags required"; return 1; }
+ case "${pathfinder_v6_receiver_runtime}" in /usr/local/libexec/pathfinder-v6-*) ;; *) warn "invalid runtime"; return 1;; esac
+ [ -x "$procname" ] && [ ! -L "$procname" ] || return 1
+ [ "$(id -u "$app_user")" -gt 0 ] || return 1
+ # The root daemon supervisor owns diagnostic output; the service user
+ # cannot modify the log or redirect it to an arbitrary path.
+ [ ! -L "$logfile" ] || { warn "unsafe service log"; return 1; }
+ if [ ! -e "$logfile" ]; then
+  install -o root -g wheel -m 0600 /dev/null "$logfile" || return 1
+ fi
+ [ -f "$logfile" ] && [ "$(stat -f '%u:%g:%Lp' "$logfile")" = "0:0:600" ] ||
+  { warn "unsafe service log ownership or permissions"; return 1; }
+}
+# rc.subr normally passes name_flags to command; those are application
+# flags, not daemon flags. Move them behind the application executable.
+app_user="${pathfinder_v6_receiver_user}"
+app_flags="${pathfinder_v6_receiver_flags}"
+pathfinder_v6_receiver_flags=""
+command_args="-p $pidfile -o $logfile -m 3 -u ${pathfinder_v6_receiver_user} $procname -development-v6 $app_flags"
+# daemon runs as root solely to drop privileges to the configured identity.
+unset pathfinder_v6_receiver_user
+run_rc_command "$1"

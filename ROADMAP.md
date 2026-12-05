@@ -26,6 +26,10 @@ assessment
 historical reprocessing
 ```
 
+## Current backend milestone
+
+The V6 receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) and [acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
+
 ## Product Objective
 
 Pathfinder must be able to answer:

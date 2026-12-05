@@ -1,5 +1,9 @@
 # Pathfinder Operational Intelligence Architecture
 
+## Implemented evidence boundary
+
+The live V6 sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [V6 backend architecture](PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
+
 ## Purpose
 
 This document defines Pathfinder's current implementation architecture after validation of the first Pathfinder network sensor.

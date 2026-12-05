@@ -12,6 +12,7 @@ For current operational architecture, these documents govern their defined bound
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
 - [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md`](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) — current live evidence backend; no reporting, analysis or derived intelligence in SoR
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The Phase 0 reconciliation remains the authority for conflicts among earlier Phase 0 semantic wording:
