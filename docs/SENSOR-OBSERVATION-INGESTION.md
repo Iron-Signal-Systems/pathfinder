@@ -1,5 +1,9 @@
 # Pathfinder Sensor Observation Ingestion
 
+## Implemented server boundary
+
+The current V6 receiver and independent relational A/B SoR are deployed on C220. The server preserves source evidence, not interpretation. A commits one original atomically; B independently verifies exact typed evidence; the receiver retires only after a matching durable B proof. The SoR is not a reporting/analysis engine. See [actual backend architecture](PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md), [acceptance](SENSOR-SOR-ACCEPTANCE.md) and [deployment](../deploy/sensor-v6-c220/INSTALL.md). The sensor implementation has its own contract and readiness gates.
+
 ## Purpose
 
 This document defines the intended boundary between Pathfinder sensors and the Pathfinder server.

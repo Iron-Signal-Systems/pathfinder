@@ -1,24 +1,24 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** All database tables in embedded SQL migrations 0001–0009, with sensor SoR tables created by migration 0008. **Status: DEVELOPMENT SCHEMA ONLY**; no live Pathfinder PostgreSQL instance has been created or validated on the C220.
+**Scope:** Current isolated V6 relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`. This dictionary includes retained foundation and inactive legacy tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
-**Authoritative source:** `go/cmd/pathfinder/migrations/*.sql`, registered by `go/cmd/pathfinder/migrations.go`. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
+**Authoritative source:** `go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
 ## Data model boundaries
 
-The existing threat-intelligence tables (migrations 0001–0007) are NOT the sensor evidence store. The sensor area has independent identities, captured-file and batch provenance, immutable event/snapshot history and rebuildable connection/NAT correlation. Source custody has exact raw bytes; JSONB retains parsed source values but is not byte-identical to the JSONL files. Only packet observations v5 contain an inline sensor_id; conntrack v1, endpoint identity v1 and health v2 require a batch identity bound to an authenticated sensor.
+The threat-intelligence foundation (0001–0007) is separate from sensor evidence. The active V6 sensor path stores only source-provided typed evidence and batch provenance; source bytes remain in READY until independent B verification and exact retirement proof. Retired receipts retain replay identity. Observations V6, conntrack v1, identity v1 and health v2 are bound to authenticated sensor identity. Legacy connection/correlation tables remain in the schema but are not populated by V6. Reporting/analysis must use a separate governed projection.
 
-**Conventions:** Required means SQL NOT NULL or PRIMARY KEY; nullable means absence / unknown may remain SQL NULL. Numeric zero, boolean false and VLAN 0 are valid values, not missing. JSON source strings no_record/not_known must map to NULL when the target type is inet/macaddr/timestamptz, without altering custody. PostgreSQL timestamptz preserves microseconds, so the *observed_at_ns* bigint field separately preserves original nanoseconds. Batch/segment ordinals are one-based; nested array ordinals zero-based. Parent partition PKs include observed_at. All new evidence tables have runtime SELECT/INSERT but not UPDATE/DELETE privileges.
+**Conventions:** Required means SQL NOT NULL or PRIMARY KEY; nullable means absence / unknown may remain SQL NULL. Numeric zero, boolean false and VLAN 0 are valid values, not missing. JSON source strings no_record/not_known must map to NULL when the target type is inet/macaddr/timestamptz, without altering custody. PostgreSQL timestamptz preserves microseconds, so the *observed_at_ns* bigint field separately preserves original nanoseconds. Batch/segment ordinals are one-based; nested array ordinals zero-based. Observation and conntrack identity keys include observed_at; only conntrack remains partitioned. All new evidence tables have runtime SELECT/INSERT but not UPDATE/DELETE privileges.
 
 ## Logical relationships
 
 ```text
 sensor --< sensor_segment
 sensor --< sensor_batch --1:0..1--> sensor_batch_index_completion
-sensor_batch --< sensor_observation --< sensor_dns_question / sensor_dns_record
+sensor_batch --< sensor_observation --< sensor_dns_question / sensor_dns_record / sensor_enrichment_name
 sensor_batch --< sensor_conntrack_event
 sensor_batch --< sensor_identity_snapshot --< sensor_identity_endpoint
-sensor_batch --< sensor_health
+sensor_batch --< sensor_health --< sensor_health_interface / sensor_health_storage / sensor_health_lifecycle
 sensor --< sensor_connection
 sensor_connection --< sensor_connection_observation_evidence --> sensor_observation
 sensor_connection --< sensor_connection_conntrack_evidence --> sensor_conntrack_event
@@ -248,10 +248,10 @@ Immutable source batch identity, digest, custody reference, and declared record 
 | `sensor_id` | `uuid` | Required | Registered sensor UUID; must match batch |
 | `stream` | `text` | Required | One of four source streams |
 | `wire_batch_id` | `text` | Required | Stable sender retry identity scoped by sensor and stream |
-| `schema_version` | `text` | Required | Version of supported stream schema |
+| `schema_version` | `text` | Required | Version of supported stream schema (live observations 6; conntrack/identity 1; health 2) |
 | `payload_sha256` | `character(64)` | Required | SHA-256 of original JSONL batch bytes |
 | `payload_bytes` | `bigint` | Required | Batch uncompressed JSONL length |
-| `record_count` | `bigint` | Required | Record count claimed / verified by ingest transaction |
+| `record_count` | `bigint` | Required | Original count 1–1,000,000, verified in same transaction |
 | `preserved_at` | `timestamptz` | Required | Server durable custody timestamp |
 | `custody_reference` | `text` | Required | Server-controlled immutable external file locator |
 | `segment_id` | `uuid` | Nullable | Optional original segment UUID |
@@ -272,7 +272,7 @@ Indexing completion marker committed atomically with all records.
 
 ### `pathfinder.sensor_observation` — migration 0008
 
-Immutable packet/ARP/DNS/TLS/network metadata, partitioned by observation timestamp.
+Immutable typed packet/ARP/DNS/TLS/network metadata; flat observation parent.
 
 | Column | PostgreSQL type | Null | Meaning / source mapping |
 |---|---|---|---|
@@ -309,7 +309,48 @@ Immutable packet/ARP/DNS/TLS/network metadata, partitioned by observation timest
 | `tls_sni` | `text` | Nullable | observed.tls.sni |
 | `arp_operation` | `text` | Nullable | observed.arp.operation |
 | `kernel_offload_suspected` | `boolean` | Required | context.kernel_offload_suspected |
-| `raw_record` | `jsonb` | Required | Queryable JSONB document; byte-exact original remains in custody |
+| `wire_kind` | `text` | Required | Native V6 record kind |
+| `wire_blocks` | `integer` | Required | Presence bitmask for native V6 blocks |
+| `wire_unknown_text` | `bigint` | Required | Bitmask of unknown source text fields |
+| `wire_no_record_text` | `bigint` | Required | Bitmask of no-record source text fields |
+| `ethernet_frame_format` | `text` | Required | Source ethernet frame format |
+| `ethernet_ieee8023_length` | `integer` | Required | Source ethernet ieee8023 length |
+| `ethernet_llc_protocol` | `text` | Required | Source ethernet llc protocol |
+| `ethernet_vlan_id` | `integer` | Required | Source ethernet vlan id |
+| `ethernet_vlan_priority` | `integer` | Required | Source ethernet vlan priority |
+| `ip_dscp` | `integer` | Nullable | Source ip dscp |
+| `ip_ecn` | `integer` | Nullable | Source ip ecn |
+| `ip_fragmented` | `boolean` | Nullable | Source ip fragmented |
+| `ip_hop_limit` | `integer` | Nullable | Source ip hop limit |
+| `ip_length` | `bigint` | Nullable | Source ip length |
+| `tcp_flags` | `text[]` | Nullable | Source tcp flags |
+| `icmp_type` | `integer` | Nullable | Source icmp type |
+| `icmp_code` | `integer` | Nullable | Source icmp code |
+| `residual_source_port` | `integer` | Nullable | Source-provided residual transport source port |
+| `residual_destination_port` | `integer` | Nullable | Source-provided residual transport destination port |
+| `residual_tcp_flags` | `text[]` | Nullable | Source residual tcp flags |
+| `residual_icmp_type` | `integer` | Nullable | Source residual icmp type |
+| `residual_icmp_code` | `integer` | Nullable | Source residual icmp code |
+| `arp_sender_ip` | `inet` | Nullable | Source arp sender ip |
+| `arp_sender_mac` | `macaddr` | Nullable | Source arp sender mac |
+| `arp_target_ip` | `inet` | Nullable | Source arp target ip |
+| `arp_target_mac` | `macaddr` | Nullable | Source arp target mac |
+| `dns_authoritative` | `boolean` | Nullable | Source dns authoritative |
+| `dns_recursion_available` | `boolean` | Nullable | Source dns recursion available |
+| `dns_recursion_desired` | `boolean` | Nullable | Source dns recursion desired |
+| `dns_truncated` | `boolean` | Nullable | Source dns truncated |
+| `dns_response_code` | `text` | Nullable | Source dns response code |
+| `dns_transaction_id` | `text` | Nullable | Source dns transaction id |
+| `dns_response_addresses` | `text[]` | Nullable | Source dns response addresses |
+| `dns_response_names` | `text[]` | Nullable | Source dns response names |
+| `dns_collection_null_mask` | `integer` | Nullable | DNS collection null-state bitmask |
+| `dns_edns_present` | `boolean` | Nullable | Source dns edns present |
+| `dns_edns_dnssec_ok` | `boolean` | Nullable | Source dns edns dnssec ok |
+| `dns_edns_extended_rcode` | `integer` | Nullable | Source dns edns extended rcode |
+| `dns_edns_option_count` | `integer` | Nullable | Source dns edns option count |
+| `dns_edns_udp_size` | `integer` | Nullable | Source dns edns udp size |
+| `dns_edns_version` | `integer` | Nullable | Source dns edns version |
+| `enrichment_collection_null_mask` | `integer` | Nullable | Source enrichment collection null-state bitmask |
 
 ### `pathfinder.sensor_dns_question` — migration 0008
 
@@ -382,12 +423,21 @@ Immutable conntrack original/reply tuples, lifecycle, flags, counters and NAT, t
 | `conntrack_status` | `bigint` | Nullable | status |
 | `mark` | `bigint` | Nullable | mark |
 | `original_counters_present` | `boolean` | Required | original_counters.present |
-| `original_packets` | `bigint` | Nullable | original_counters.packets |
-| `original_bytes` | `bigint` | Nullable | original_counters.bytes |
+| `original_packets` | `numeric(20,0)` | Nullable | original_counters.packets |
+| `original_bytes` | `numeric(20,0)` | Nullable | original_counters.bytes |
 | `reply_counters_present` | `boolean` | Required | reply_counters.present |
-| `reply_packets` | `bigint` | Nullable | reply_counters.packets |
-| `reply_bytes` | `bigint` | Nullable | reply_counters.bytes |
-| `raw_record` | `jsonb` | Required | Queryable JSONB document; byte-exact original remains in custody |
+| `reply_packets` | `numeric(20,0)` | Nullable | reply_counters.packets |
+| `reply_bytes` | `numeric(20,0)` | Nullable | reply_counters.bytes |
+| `unreplied` | `boolean` | Required | Source unreplied |
+| `original_protocol_number` | `integer` | Required | Source original protocol number |
+| `original_icmp_id` | `integer` | Required | Source original icmp id |
+| `original_icmp_type` | `integer` | Required | Source original icmp type |
+| `original_icmp_code` | `integer` | Required | Source original icmp code |
+| `reply_protocol_number` | `integer` | Required | Source reply protocol number |
+| `reply_icmp_id` | `integer` | Required | Source reply icmp id |
+| `reply_icmp_type` | `integer` | Required | Source reply icmp type |
+| `reply_icmp_code` | `integer` | Required | Source reply icmp code |
+| `source_text_state` | `bigint` | Required | Packed source text-state flags preserving absence/unknown distinctions |
 
 ### `pathfinder.sensor_identity_snapshot` — migration 0008
 
@@ -406,7 +456,7 @@ Historical point-in-time identity snapshot, not current endpoint state.
 | `expected_interval_seconds` | `bigint` | Required | expected_interval_seconds |
 | `identity_source` | `text` | Required | source |
 | `identity_source_path` | `text` | Required | source_path |
-| `raw_record` | `jsonb` | Required | Queryable JSONB document; byte-exact original remains in custody |
+| `endpoints_null` | `boolean` | Required | True if original endpoint collection is null |
 
 ### `pathfinder.sensor_identity_endpoint` — migration 0008
 
@@ -421,7 +471,8 @@ Ordered endpoint entry of an identity snapshot.
 | `hostname` | `text` | Nullable | endpoints[].hostname |
 | `fqdn` | `text` | Nullable | endpoints[].fqdn |
 | `lease_expires_at` | `timestamptz` | Nullable | endpoints[].lease_expires_at |
-| `raw_endpoint` | `jsonb` | Required | Entire source endpoint JSONB |
+| `source_text_state` | `integer` | Required | Packed source text-state flags preserving absence/unknown distinctions |
+| `lease_expires_nanosecond` | `integer` | Nullable | Source lease expiry nanosecond component |
 
 ### `pathfinder.sensor_health` — migration 0008
 
@@ -440,13 +491,38 @@ Historical sensor, kernel, conntrack, storage and capture health snapshot.
 | `capture_started_at` | `timestamptz` | Required | capture.started_at |
 | `expected_interval_seconds` | `bigint` | Required | expected_interval_seconds |
 | `final` | `boolean` | Required | final |
-| `observations_written` | `bigint` | Required | capture.observations_written |
-| `observations_discarded` | `bigint` | Required | capture.observations_discarded |
-| `capture_write_failures` | `bigint` | Required | capture.write_failures |
+| `observations_written` | `numeric(20,0)` | Required | capture.observations_written |
+| `observations_discarded` | `numeric(20,0)` | Required | capture.observations_discarded |
+| `capture_write_failures` | `numeric(20,0)` | Required | capture.write_failures |
 | `conntrack_enabled` | `boolean` | Required | conntrack.enabled |
-| `conntrack_events_received` | `bigint` | Nullable | conntrack.events_received |
-| `conntrack_receive_overruns` | `bigint` | Nullable | conntrack.receive_overruns |
-| `raw_record` | `jsonb` | Required | Queryable JSONB document; byte-exact original remains in custody |
+| `conntrack_events_received` | `numeric(20,0)` | Nullable | conntrack.events_received |
+| `conntrack_receive_overruns` | `numeric(20,0)` | Nullable | conntrack.receive_overruns |
+| `capture_started_nanosecond` | `integer` | Required | Capture start timestamp nanosecond component |
+| `capture_queue_capacity` | `integer` | Required | Source capture queue capacity |
+| `capture_queue_high_water` | `integer` | Required | Source capture queue high water |
+| `capture_interfaces_null` | `boolean` | Required | True if original capture interface collection is null |
+| `conntrack_started_at` | `timestamptz` | Required | Source conntrack started at |
+| `conntrack_started_nanosecond` | `integer` | Required | Conntrack start timestamp nanosecond component |
+| `conntrack_datagrams_truncated` | `numeric(20,0)` | Required | Source conntrack datagrams truncated |
+| `conntrack_destroy_events` | `numeric(20,0)` | Required | Source conntrack destroy events |
+| `conntrack_events_written` | `numeric(20,0)` | Required | Source conntrack events written |
+| `conntrack_messages_ignored` | `numeric(20,0)` | Required | Source conntrack messages ignored |
+| `conntrack_new_events` | `numeric(20,0)` | Required | Source conntrack new events |
+| `conntrack_parse_rejected` | `numeric(20,0)` | Required | Source conntrack parse rejected |
+| `conntrack_receive_errors` | `numeric(20,0)` | Required | Source conntrack receive errors |
+| `conntrack_update_events` | `numeric(20,0)` | Required | Source conntrack update events |
+| `conntrack_write_failures` | `numeric(20,0)` | Required | Source conntrack write failures |
+| `conntrack_socket_buffer_bytes` | `integer` | Required | Source conntrack socket buffer bytes |
+| `conntrack_socket_buffer_mode` | `text` | Required | Source conntrack socket buffer mode |
+| `conntrack_socket_buffer_requested` | `integer` | Required | Source conntrack socket buffer requested |
+| `identity_enabled` | `boolean` | Required | Source identity enabled |
+| `identity_interval_seconds` | `bigint` | Required | Source identity interval seconds |
+| `identity_last_snapshot_at` | `text` | Required | Source identity last snapshot at |
+| `identity_read_failures` | `numeric(20,0)` | Required | Source identity read failures |
+| `identity_snapshots_written` | `numeric(20,0)` | Required | Source identity snapshots written |
+| `identity_write_failures` | `numeric(20,0)` | Required | Source identity write failures |
+| `storage_enabled` | `boolean` | Required | Source storage enabled |
+| `lifecycle_present` | `boolean` | Required | Original producer lifecycle collection presence |
 
 ### `pathfinder.sensor_connection` — migration 0008
 
@@ -494,6 +570,80 @@ FK from derived connection to the exact original conntrack event.
 | `event_id` | `uuid` | Required | event id |
 | `evidence_role` | `text` | Required | How referenced source evidence supports correlation |
 
+### `pathfinder.sensor_enrichment_name` — migration 0011
+
+Ordered source/destination enrichment names provided by the sensor; composite FK to observation.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Source observation at |
+| `observation_id` | `uuid` | Required | Source observation id |
+| `name_side` | `integer` | Required | Source-name (1) or destination-name (2) collection |
+| `name_ordinal` | `integer` | Required | Original zero-based name ordinal |
+| `name_observed_at` | `timestamptz` | Required | Source name observed at |
+| `name_observed_nanosecond` | `integer` | Required | Source name timestamp nanosecond component |
+| `name_source` | `text` | Required | Source name source |
+| `name_value` | `text` | Required | Source name value |
+
+### `pathfinder.sensor_health_interface` — migration 0011
+
+Original per-interface capture counters and source socket/timestamp status; FK to health.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `health_id` | `uuid` | Required | Source health id |
+| `interface_ordinal` | `integer` | Required | Source interface ordinal (zero-based original order) |
+| `interface_name` | `text` | Required | Source interface name |
+| `decode_rejected` | `numeric(20,0)` | Required | Source decode rejected |
+| `kernel_drops` | `numeric(20,0)` | Required | Source kernel drops |
+| `kernel_packets` | `numeric(20,0)` | Required | Source kernel packets |
+| `kernel_statistics_status` | `text` | Required | Source kernel statistics status |
+| `kernel_timestamped_frames` | `numeric(20,0)` | Required | Source kernel timestamped frames |
+| `observations_decoded` | `numeric(20,0)` | Required | Source observations decoded |
+| `observations_queued` | `numeric(20,0)` | Required | Source observations queued |
+| `socket_receive_buffer_bytes` | `integer` | Required | Source socket receive buffer bytes |
+| `socket_receive_buffer_mode` | `text` | Required | Source socket receive buffer mode |
+| `socket_receive_buffer_requested` | `integer` | Required | Source socket receive buffer requested |
+| `timestamp_control_failures` | `numeric(20,0)` | Required | Source timestamp control failures |
+| `timestamp_mode` | `text` | Required | Source timestamp mode |
+| `userspace_frames` | `numeric(20,0)` | Required | Source userspace frames |
+| `userspace_timestamp_fallback_frames` | `numeric(20,0)` | Required | Source userspace timestamp fallback frames |
+
+### `pathfinder.sensor_health_storage` — migration 0011
+
+Original source storage measurements by storage kind; FK to health.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `health_id` | `uuid` | Required | Source health id |
+| `storage_kind` | `integer` | Required | Source storage category discriminator (1–3) |
+| `active_bytes` | `numeric(20,0)` | Required | Source active bytes |
+| `completed_bytes` | `numeric(20,0)` | Required | Source completed bytes |
+| `completed_segments` | `integer` | Required | Source completed segments |
+| `compressed_segments` | `integer` | Required | Source compressed segments |
+| `compression_active` | `integer` | Required | Source compression active |
+| `compression_backlog` | `integer` | Required | Source compression backlog |
+| `compression_completed` | `numeric(20,0)` | Required | Source compression completed |
+| `compression_failures` | `numeric(20,0)` | Required | Source compression failures |
+| `compression_mode` | `text` | Required | Source compression mode |
+| `raw_completed_segments` | `integer` | Required | Source raw completed segments |
+| `retention_deletes` | `numeric(20,0)` | Required | Source retention deletes |
+
+### `pathfinder.sensor_health_lifecycle` — migration 0011
+
+Original producer lifecycle entries; FK to health.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `health_id` | `uuid` | Required | Source health id |
+| `lifecycle_ordinal` | `integer` | Required | Source lifecycle ordinal (zero-based original order) |
+| `stream` | `text` | Required | Source stream |
+| `state` | `text` | Required | Source state |
+| `since_at` | `timestamptz` | Required | Source since at |
+| `since_nanosecond` | `integer` | Required | Original lifecycle timestamp nanosecond component |
+| `pressure_retries` | `numeric(20,0)` | Required | Source pressure retries |
+| `pressure_expired` | `numeric(20,0)` | Required | Source pressure expired |
+
 ## Evidence and replay invariants
 
 - The `sensor_batch(sensor_id,stream,wire_batch_id)` unique constraint scopes sender retries. The indexing code must compare stored hashes and counts; SQL uniqueness alone cannot detect a conflicting payload silently ignored by an unsafe `ON CONFLICT DO NOTHING`.
@@ -502,15 +652,9 @@ FK from derived connection to the exact original conntrack event.
 - Connection rows are *derived* and versioned. Evidence tables hold the authoritative sensor records, including unmatched DNAT, disconnected conntrack lifecycle events and health loss data.
 - Conntrack id is not globally unique; even a complete tuple does not prove a connection lifetime without event timing, NAT and vantage evidence.
 - Identity histories use the snapshot observed_at and expected_interval_seconds, and honor lease expiry. A current IP assignment is not retroactively authoritative.
-- Health counters are cumulative within a capture session. Capture restart resets their comparison baseline. Kernel drops and decode-reject counters are preserved inside raw_record even where not separately projected.
-- No attempt has been made to benchmark this DDL on PostgreSQL, run an importer, provision a runtime SoR, or prove loss/replay recovery in an isolated database yet.
+- Health counters are cumulative within a capture session. Capture restart resets their comparison baseline. Kernel drops and decode-reject counters are preserved in sensor_health_interface.
+- Live C220 acceptance is documented in [SENSOR-SOR-ACCEPTANCE.md](SENSOR-SOR-ACCEPTANCE.md). Exact SQL equality, durable B proof and matching receiver retirement protect custody; aggregate counts alone are not sufficient.
 
 ## Partitioning and index policy
 
-The large `sensor_observation` and `sensor_conntrack_event` tables use daily range partitions by observed_at; migration 0008 provisions migration date -7 through +14 days and fallback default partitions. Maintaining future partitions and draining default partitions is an **outstanding operational requirement**. BRIN on time; B-trees on source/destination IP, sensor/time, tuple candidates, DNS names, SNI and conntrack identity. Measure sustained ingestion costs against the complete 599,984-record frozen capture before selecting final index, retention, vacuum and WAL settings.
-
-**Captured validation sample:** 554,863 packet observations, 45,009 conntrack events, 56 endpoint identity snapshots, 56 health reports, 846.03 MiB uncompressed JSONL in 55 minutes (2026-11-20 10:00:00–10:55:00Z). SNAT events: 8,355/8,391 had LAN/WAN tuple evidence somewhere in the window, 7,923/8,391 within two minutes. These are evidence counts, not guaranteed distinct connection lifetimes.
-
-## Forward-only migration 0009 — Replay lookup performance
-
-Migration `0009-sensor-batch-replay-indexes.sql` adds time-partition-compatible `(batch_id, observed_at)` indexes on `sensor_observation` and `sensor_conntrack_event`. No table or column definitions change; the dictionary remains 26 tables and 286 columns. The indexes support transactional batch completeness checks and exact frozen-archive reconciliation.
+Observation is flat with the primary key, unique `(batch_id, record_ordinal, observed_at)` and timestamp BRIN. The incoming DNS/enrichment/legacy evidence FKs and original constraints/grants are preserved. Conntrack retains daily range partitions and default partition, primary key, batch-record-time uniqueness and timestamp BRIN. Maintain future conntrack partitions and monitor default partition, capacity, vacuum and WAL. Reporting-only indexes and derived analysis are excluded from the live evidence path. See [relational contract](pathfinder-relational-sor.md). Migrations 0011–0014 are explicit development-clone-only schema steps; do not apply empty-clone steps to populated evidence.

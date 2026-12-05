@@ -17,9 +17,9 @@ TABLE = re.compile(
     re.S,
 )
 COLUMN = re.compile(
-    r"^    ([a-z_][a-z_0-9]*) "
+    r"^\s+([a-z_][a-z_0-9]*) "
     r"(character\(64\)|timestamptz|timestamp with time zone|bigint|integer|"
-    r"boolean|macaddr|jsonb|uuid|inet|text)(?=\s|,|$)"
+    r"boolean|macaddr|jsonb|uuid|inet|numeric\(20,0\)|text\[\]|text)(?=\s|,|$)"
 )
 HEADING = re.compile(r"^### `pathfinder\.([a-z_]+)` — migration (\d{4})$", re.M)
 DOCUMENTED_COLUMN = re.compile(r"^\| `([a-z_][a-z_0-9]*)` \| `([^`]+)` \| (Required|Nullable) \|", re.M)
@@ -42,6 +42,32 @@ def main():
             if name in expected:
                 raise ValueError(f"duplicate CREATE TABLE {name}")
             expected[name] = (migration.name[:4], columns)
+
+    # The live relational profile includes explicit migration 0011 ALTERs.
+    # 0010, 0012–0014 change constraints/indexes/physical layout, not columns.
+    relational = SQL / "0011-sensor-relational-only.sql"
+    for alter in re.finditer(r"ALTER TABLE pathfinder\.([a-z_]+)\n(.*?);",
+                             relational.read_text(), re.S):
+        name = alter.group(1)
+        _, cols = expected[name]
+        for line in alter.group(2).splitlines():
+            drop = re.match(r"\s*DROP COLUMN (\w+)", line)
+            add = re.match(r"\s*ADD COLUMN (.*)", line)
+            change = re.match(r"\s*ALTER COLUMN (\w+) TYPE (.*)", line)
+            if drop:
+                del cols[drop.group(1)]
+            elif add:
+                match = COLUMN.match(" " + add.group(1))
+                if not match or match.group(1) in cols:
+                    raise ValueError("invalid added column: " + line)
+                cols[match.group(1)] = (match.group(2),
+                    "Required" if "NOT NULL" in line else "Nullable")
+            elif change:
+                field = change.group(1)
+                match = COLUMN.match(" " + field + " " + change.group(2))
+                if not match:
+                    raise ValueError("invalid type change: " + line)
+                cols[field] = (match.group(2), cols[field][1])
 
     doc = DOC.read_text()
     heads = list(HEADING.finditer(doc))
