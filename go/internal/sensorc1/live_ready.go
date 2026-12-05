@@ -42,8 +42,7 @@ func PrepareLiveReady(directory,key string,sensor LiveSensor,independent bool,re
    remaining=rest
    ordinal:=int64(evidence.Count+1)
    if meta.Stream==sensoringest.Observations{
-    if independent{if _,_,err=v6.DecodeCanonical(raw,sensor.SensorID);err!=nil{return zero,err}}
-    err=evidence.AppendV6Native(ctx,ordinal,raw,sensor.SensorID)
+    if independent{err=evidence.AppendVerifiedV6Native(ctx,ordinal,raw,sensor.SensorID)}else{err=evidence.AppendV6Native(ctx,ordinal,raw,sensor.SensorID)}
    }else{err=evidence.AppendValidatedNative(string(meta.Stream),ctx,ordinal,raw,sensor.SensorID)}
    if err!=nil{return zero,err}
   }

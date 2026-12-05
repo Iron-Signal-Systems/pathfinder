@@ -21,7 +21,16 @@ func DecodeResolved(raw []byte,expectedSensorID string)(ResolvedRecord,error){
 }
 // DecodeResolvedWithTextState also returns the source sentinel masks.
 func DecodeResolvedWithTextState(raw []byte,expectedSensorID string)(ResolvedRecord,uint64,uint64,error){
+ return decodeResolvedWithOracle(raw,expectedSensorID,false)
+}
+// DecodeVerifiedResolvedWithTextState retains B's independent V5 roundtrip
+// oracle, but shares the already decoded wire record within this invocation.
+func DecodeVerifiedResolvedWithTextState(raw []byte,expectedSensorID string)(ResolvedRecord,uint64,uint64,error){
+ return decodeResolvedWithOracle(raw,expectedSensorID,true)
+}
+func decodeResolvedWithOracle(raw []byte,expectedSensorID string,oracle bool)(ResolvedRecord,uint64,uint64,error){
  r,err:=decodeWire(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
+ if oracle{if _,err=ToV5(r);err!=nil{return ResolvedRecord{},0,0,err}}
  unknown,noRecord:=r.UnknownText,r.NoRecordText
  // The decoded record owns its fields. Restore text in place, but first
  // reject literal sentinel spellings where the encoder requires masks.

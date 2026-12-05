@@ -13,10 +13,20 @@ import(
 // complete versioned backend and verifier are tested. Retain original
 // compact source JSON in raw_record, never synthesize a V5 parent.
 func(e *Evidence) AppendV6Native(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string)error{
+ return e.appendV6Native(ctx,segmentOrdinal,raw,expectedSensor,false)
+}
+// AppendVerifiedV6Native independently validates the canonical V5 oracle
+// and projects the same decoded source, without a second JSON parse.
+func(e *Evidence) AppendVerifiedV6Native(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string)error{
+ return e.appendV6Native(ctx,segmentOrdinal,raw,expectedSensor,true)
+}
+func(e *Evidence) appendV6Native(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string,oracle bool)error{
  if !e.IsNative(){return fmt.Errorf("V6 requires native evidence")}
  order:=ctx.StartOrdinal+e.Count
  if order<1||segmentOrdinal<1{return fmt.Errorf("invalid source ordinals")}
- r,unknown,noRecord,err:=v6.DecodeResolvedWithTextState(raw,expectedSensor);if err!=nil{return err}
+ decode:=v6.DecodeResolvedWithTextState
+ if oracle{decode=v6.DecodeVerifiedResolvedWithTextState}
+ r,unknown,noRecord,err:=decode(raw,expectedSensor);if err!=nil{return err}
  at:=time.Unix(0,r.TimestampNS).UTC()
  id:=sourceRecordID(ctx.BatchUUID,order)
  var n v5.Network

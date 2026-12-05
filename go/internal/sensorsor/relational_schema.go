@@ -24,12 +24,16 @@ func relationalCells(table string,row []any)([]string,[]any,error){
  if !ok{return nil,nil,fmt.Errorf("relational projection not implemented for %s",table)}
  legacy:=Schema[table]
  if len(row)!=len(legacy)+len(extras){return nil,nil,fmt.Errorf("relational %s invalid row width %d",table,len(row))}
- cells:=make([]any,0,len(row))
+ // add owns this row: compact the excluded raw cell in place, rather
+ // than allocating and copying a second full row for every record.
+ n:=0
  for i,name:=range legacy{
   if relationalRawColumn(name){continue}
-  cells=append(cells,row[i])
+  row[n]=row[i];n++
  }
- return RelationalSchema[table],append(cells,row[len(legacy):]...),nil
+ n+=copy(row[n:],row[len(legacy):])
+ clear(row[n:])
+ return RelationalSchema[table],row[:n],nil
 }
 
 // Two bits per nullable typed address/time source distinguish sentinel
