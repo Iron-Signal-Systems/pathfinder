@@ -228,6 +228,12 @@ jobs:
           set -euo pipefail
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
           go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18(RelationalOnly|LargeManagedOriginal)$'
+      - name: Diagnose DNS foreign-key and partition cost (rollback-only clone)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone \
+            < go/internal/sensorc1/testdata/dns_fk_cost.sql
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
