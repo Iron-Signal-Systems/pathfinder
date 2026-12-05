@@ -176,3 +176,15 @@ func ToV5(input Record)(v5.Observation,error){
 func Encode(o v5.Observation)([]byte,error){
  return AppendEncode(nil,o)
 }
+
+// AppendNative encodes an exclusively owned, unmasked native capture record.
+// Optional blocks and Kind have already been selected by the frame decoder.
+// The text masks are derived once; no V5 observation is constructed.
+func AppendNative(dst []byte,r *Record,at time.Time)([]byte,error){
+ if r==nil||r.SchemaVersion!=Version||at.IsZero()||r.UnknownText!=0||r.NoRecordText!=0{return dst,fmt.Errorf("invalid native V6 capture record")}
+ ns:=at.UnixNano()
+ if !time.Unix(0,ns).Equal(at){return dst,fmt.Errorf("v6 timestamp outside int64 nanosecond range")}
+ r.TimestampNS=ns
+ r.packText()
+ return AppendCanonical(dst,*r)
+}

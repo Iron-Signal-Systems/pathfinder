@@ -69,7 +69,9 @@ func Frame(frame []byte) (observation.Observed, bool) {
 	return observed, true
 }
 
-func decodeLLC(frame []byte, offset int, observed *observation.Observed) {
+func decodeLLC(frame []byte,offset int,observed *observation.Observed){decodeLLCFields(frame,offset,&observed.Ethernet)}
+
+func decodeLLCFields(frame []byte, offset int, eth *observation.Ethernet) {
 	if len(frame) < offset+3 {
 		return
 	}
@@ -80,9 +82,9 @@ func decodeLLC(frame []byte, offset int, observed *observation.Observed) {
 
 	switch {
 	case dsap == 0x42 && ssap == 0x42 && control == 0x03:
-		observed.Ethernet.LLCProtocol = "stp"
+		eth.LLCProtocol = "stp"
 	default:
-		observed.Ethernet.LLCProtocol = fmt.Sprintf(
+		eth.LLCProtocol = fmt.Sprintf(
 			"llc_dsap_0x%02x_ssap_0x%02x_control_0x%02x",
 			dsap,
 			ssap,
@@ -229,9 +231,11 @@ func decodeTCP(frame []byte, offset int, observed *observation.Observed) {
 	}
 }
 
-func decodeTLSClientHello(
+func decodeTLSClientHello(payload []byte,observed *observation.Observed){decodeTLSFields(payload,&observed.TLS)}
+
+func decodeTLSFields(
 	payload []byte,
-	observed *observation.Observed,
+	tls *observation.TLS,
 ) {
 	const (
 		tlsContentTypeHandshake = 22
@@ -241,6 +245,7 @@ func decodeTLSClientHello(
 	// A ClientHello can span multiple TLS records while still being contained
 	// in one TCP segment. Reassemble only those record payloads transiently.
 	// Nothing from the TLS payload is retained after metadata extraction.
+	if len(payload)<5||payload[0]!=tlsContentTypeHandshake||payload[1]!=3{return}
 	handshake := make([]byte, 0, len(payload))
 
 	for len(payload) >= 5 {
@@ -275,8 +280,8 @@ func decodeTLSClientHello(
 				return
 			}
 			if len(handshake) >= 4+handshakeLength {
-				observed.TLS.ClientHelloObserved = true
-				observed.TLS.SNI = tlsClientHelloSNI(
+				tls.ClientHelloObserved = true
+				tls.SNI = tlsClientHelloSNI(
 					handshake[4 : 4+handshakeLength],
 				)
 				return
@@ -449,7 +454,9 @@ func decodeICMP(frame []byte, offset int, observed *observation.Observed) {
 	observed.Transport.ICMPCode = frame[offset+1]
 }
 
-func decodeDNSMessage(message []byte, observed *observation.Observed) {
+func decodeDNSMessage(message []byte,observed *observation.Observed){decodeDNSFields(message,&observed.DNS)}
+
+func decodeDNSFields(message []byte, dns *observation.DNS) {
 	if len(message) < 12 {
 		return
 	}
@@ -460,17 +467,17 @@ func decodeDNSMessage(message []byte, observed *observation.Observed) {
 	authorityCount := int(binary.BigEndian.Uint16(message[8:10]))
 	additionalCount := int(binary.BigEndian.Uint16(message[10:12]))
 
-	observed.DNS.TransactionID = fmt.Sprintf("0x%04x", binary.BigEndian.Uint16(message[0:2]))
-	observed.DNS.Authoritative = flags&0x0400 != 0
-	observed.DNS.Truncated = flags&0x0200 != 0
-	observed.DNS.RecursionDesired = flags&0x0100 != 0
-	observed.DNS.RecursionAvailable = flags&0x0080 != 0
+	dns.TransactionID = fmt.Sprintf("0x%04x", binary.BigEndian.Uint16(message[0:2]))
+	dns.Authoritative = flags&0x0400 != 0
+	dns.Truncated = flags&0x0200 != 0
+	dns.RecursionDesired = flags&0x0100 != 0
+	dns.RecursionAvailable = flags&0x0080 != 0
 
 	if flags&0x8000 != 0 {
-		observed.DNS.MessageType = "response"
-		observed.DNS.ResponseCode = dnsResponseCodeName(uint8(flags & 0x000f))
+		dns.MessageType = "response"
+		dns.ResponseCode = dnsResponseCodeName(uint8(flags & 0x000f))
 	} else {
-		observed.DNS.MessageType = "query"
+		dns.MessageType = "query"
 	}
 
 	offset := 12
@@ -484,28 +491,28 @@ func decodeDNSMessage(message []byte, observed *observation.Observed) {
 			Name: name,
 			Type: dnsTypeName(binary.BigEndian.Uint16(message[next : next+2])),
 		}
-		observed.DNS.Questions = append(observed.DNS.Questions, question)
+		dns.Questions = append(dns.Questions, question)
 
 		if i == 0 {
-			observed.DNS.QueryName = question.Name
-			observed.DNS.QueryType = question.Type
+			dns.QueryName = question.Name
+			dns.QueryType = question.Type
 		}
 
 		offset = next + 4
 	}
 
 	var ok bool
-	offset, ok = decodeDNSRecords(message, offset, answerCount, &observed.DNS.Answers, observed, true)
+	offset, ok = decodeDNSRecords(message, offset, answerCount, &dns.Answers, dns, true)
 	if !ok {
 		return
 	}
 
-	offset, ok = decodeDNSRecords(message, offset, authorityCount, &observed.DNS.Authorities, observed, false)
+	offset, ok = decodeDNSRecords(message, offset, authorityCount, &dns.Authorities, dns, false)
 	if !ok {
 		return
 	}
 
-	_, _ = decodeDNSRecords(message, offset, additionalCount, &observed.DNS.Additionals, observed, false)
+	_, _ = decodeDNSRecords(message, offset, additionalCount, &dns.Additionals, dns, false)
 }
 
 func decodeDNSRecords(
@@ -513,14 +520,14 @@ func decodeDNSRecords(
 	offset int,
 	count int,
 	destination *[]observation.DNSRecord,
-	observed *observation.Observed,
+	dns *observation.DNS,
 	collectResponse bool,
 ) (int, bool) {
 	for i := 0; i < count; i++ {
 		record, includeRecord, next, address, relatedName, ok := decodeDNSRecord(
 			message,
 			offset,
-			&observed.DNS.EDNS,
+			&dns.EDNS,
 		)
 		if !ok {
 			return offset, false
@@ -532,10 +539,10 @@ func decodeDNSRecords(
 
 		if collectResponse {
 			if address != "" {
-				observed.DNS.ResponseAddresses = appendUnique(observed.DNS.ResponseAddresses, address)
+				dns.ResponseAddresses = appendUnique(dns.ResponseAddresses, address)
 			}
 			if relatedName != "" {
-				observed.DNS.ResponseNames = appendUnique(observed.DNS.ResponseNames, relatedName)
+				dns.ResponseNames = appendUnique(dns.ResponseNames, relatedName)
 			}
 		}
 
