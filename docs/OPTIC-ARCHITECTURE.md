@@ -1,0 +1,72 @@
+# Pathfinder OPTIC — Operational Threat Intelligence Engine
+
+Status: authorized development contract, 2026-12-05. Not an implementation or acceptance claim.
+Branch: dev/optic-engine-20261205; pinned main base 3e9e2c35cdca008c99c3a194d8ad6ac6f2cc8f0d.
+
+## 1. Authority and scope
+
+OPTIC is an independent Pathfinder subsystem, not a separate ISS product. This narrow contract refines deployment and implementation boundaries without replacing the Phase 0 semantic contracts, AGENTS.md, or historical acceptance records. The earlier CISA KEV acquisition implementation is a reuse candidate, not proof OPTIC is operational. Existing sensor and SoR branches are outside this change set. For the OPTIC branch, the engineering sequence in section 9 governs this approved slice; the original roadmap remains historical and governing elsewhere.
+
+Generation 1 consumes free/open/public intelligence with approved usage rights. No mandatory paid service, cloud dependency, outbound customer telemetry or automatic enforcement. Future local intelligence generation and ISS-owned signed feed distribution are extension points, not current deliverables. Do not redistribute third-party intelligence without authorization.
+
+## 2. Isolation and deployment
+
+- Independent FreeBSD jail pathfinder-optic; dedicated PostgreSQL instance/database pathfinder_optic; unprivileged Go service pathfinder_optic.
+- All OPTIC-owned persistent data and runtime reside on the configured warm pool (C220 candidate: work/pathfinder/optic). Child datasets: jail, database, artifacts, staging, runtime. Projection allocation and placement remain unresolved.
+- OPTIC cannot query or write the authoritative observation SoR, possess its credentials, or mount its storage. Consume only an authenticated, authorized asynchronous observation projection derived from accepted evidence. SoR and C1 cannot wait for OPTIC or retain unbounded consumer backlog on its behalf.
+- Stopping, resetting, upgrading or exhausting OPTIC must not interrupt observation acceptance. Shared hardware contention must be measured and bounded, not assumed absent.
+- Runtime engines share a resource coordinator and bounded SQL capacity, with independent execution, durable work and recoverable failures. One runtime service plus PostgreSQL; adapters are compiled, not arbitrary executable plugins.
+
+## 3. Source acquisition and custody
+
+Registry records source/collection identity, adapter, schedule, credential reference, acquisition bounds, retry/backoff, snapshot/delta semantics, trust and license/handling/redistribution rights. External providers disabled until approved and configured. Candidate sources include Spamhaus DROP, public DNS intelligence, SSLBL, CISA KEV and FIRST EPSS; exact licenses, endpoints, feed quality and commercial use must be reviewed before activation. Prove one network indicator source and reuse CISA KEV where appropriate before widening the catalog.
+
+Common engine handles HTTPS, approved endpoint/redirect validation, scheduling, streaming acquisition, size/expansion limits, custody, normalization, persistence and recovery. Adapters supply request format, parsing, source identity and source-specific semantics. Never automatically dereference reported URLs or submit customer observations externally.
+
+Preserve exact acquired payload bytes before semantic parsing. Stream SHA-256 and compression into bounded staging; verify, durably publish and reconcile file/DB custody across crashes. Deduplicate content without collapsing source-specific retrieval events or rights. SourceArtifact, SourceRecord, Assertion, Observable and ProcessingRecord remain distinct. Changed artifact does not imply every record changed. Full snapshot withdrawals require validated completeness and documented source semantics. Valid empty responses, errors, unavailable/stale sources and unsupported input are different states.
+
+## 4. Relational intelligence storage
+
+Separate logical schemas for source, intelligence, lifecycle, correlation, assessment and runtime. Typed observable families: IP (inet), network (cidr), endpoint (address, port, protocol), domain, URL, algorithm-qualified binary digests, certificate fingerprints, CVE, ASN and email. Versioned pure normalization; no generic JSONB primary store. Supplementary provider metadata may use JSONB where justified. Structured assertion predicates (including STIX compound predicates) must not be flattened or treated as supported until explicitly implemented.
+
+Deduplicate canonical values but preserve independent assertions, source records, versions and lineage. Enforce typed referential integrity; no unconstrained polymorphic foreign keys. Current views are rebuildable. Changes move forward. Bulk bounded transactions, no rewrites of unchanged assertions; accepted changes, durable processing checkpoints and correlation work commit atomically. A partially staged snapshot cannot publish withdrawals or be labeled fully accepted.
+
+## 5. Configurable lifecycle
+
+Preserve source observation/publication times, retrieval, validity, withdrawal, effective and recorded times separately in UTC. Unknown remains unknown. Lifecycle, source health, conflict, review and applicability are distinct. Provider validity takes precedence; fallback is explicitly local and versioned, not provider fact. No invented historical validity for undated sources. Expiration is not benignness or deletion. Outage is not withdrawal. Corrections preserve originals.
+
+All durations configurable. Candidate fallback days: IP 7, endpoint 14, CIDR 30, domain 30, URL 90, hash assertion 365, certificate assertion 365. Prior interactive selections cannot be independently verified; final defaults require confirmation. Distinguish hash identity from assertion validity. Indexed due work and bounded retention; matching enforces validity even when maintenance is delayed. Retention is not destruction authority; protect referenced evidence, holds, original-history requirements and destruction audit.
+
+## 6. Observation projection and correlation
+
+Projection exposes stable observation identity, authority/sensor, typed observed values and context, event time, evidence reference, coverage and committed ordering/watermarks. No raw packet payload or full SoR duplication by default. Interface and physical placement require reconciliation with relational SoR development before integration.
+
+Engine A evaluates new observations against applicable intelligence; Engine B evaluates new/changed intelligence against history and reevaluates affected matches. Share deterministic native matching and explicit applicability functions. Deduplicate candidate lookups, retain individual evidence/context. Exact, label-aware suffix, network containment and endpoint semantics separate; no URL inference from SNI, no C2 inference from IP alone, no arbitrary weighted scoring. Unknown timing/scope is not a satisfied predicate.
+
+Consistent published high-water marks, durable checkpoints, bounded work and stable idempotent match identity (observation, exact assertion version, matching rule/profile, matched field/context). Advance only after durable commit including contiguous completion across parallel workers. Deduplicate overlapping A/B coverage. Late arrivals, replay, changes and revocations cannot create silent gaps. Search all available applicable history by default; explicit coverage gaps and as-known-at-time versus current-knowledge modes. No direct SoR queries even during recovery.
+
+## 7. Assessments and notifications
+
+Observations/Sightings, assertions, matches, applicability, assessments and findings remain distinct. Versioned deterministic rules explain facts, uncertainty and conflicts; source reliability, confidence, severity and independent corroboration separate. Redistributed copies of one upstream report are not independent sources. Group findings by scoped identity, context, rule and configurable activity window; an IP is not a durable device identity without corroboration. Preserve evidence references and coverage; incremental counts idempotent and reconcilable.
+
+Investigation status separate from intelligence validity. Preserve prior revisions and analyst decisions. Notifications asynchronous, deduplicated and configurable; no automatic enforcement or cross-product DB writes. Authorized APIs expose findings with evidence and coverage.
+
+## 8. Resources, configuration and recovery
+
+Proposed lab defaults, not measured limits: 25% host CPU, 8 GiB memory budget, 250 GiB OPTIC parent quota including descendants/snapshots, 100 GiB DB/WAL, 100 GiB artifacts, 10 GiB staging, 10 GiB jail, 5 GiB runtime, 25 GiB recovery headroom. Confirm actual capacity; quotas are not reservations. Monitor pool-wide free space, snapshots, WAL and recovery reserves. Candidate pressure thresholds 75/85/90%. PostgreSQL shared_buffers 512 MiB, max_connections 32, work_mem 8 MiB; validate aggregate usage and actual controls. Keep fsync, full_page_writes and synchronous_commit enabled. Enforce host jail limits, bounded Go memory/queues/SQL and ZFS quotas; measure impact on FI and SoR. Historical correlation yields first; essential custody, recovery and maintenance cannot starve. No idle busy polling.
+
+Per-engine workers, scheduling, timeouts, batch bytes/records, validity, retention and storage thresholds configurable. Candidate active worker defaults 1–4 acquisition/processing/incremental/historical/assessment, 1–2 DB/lifecycle, one maintenance; allow 1–16 where justified. Candidate correlation batch 25,000 records with byte/time bounds; lookback all available. Reject impossible limits, unknown settings and forbidden security overrides. Direct SoR access, automatic enforcement and unauthorized export are hard invariants, not toggles.
+
+Startup validates schema/config, recovers custody and durable work, restores checkpoints, resumes engines. Provider/projection failures degrade only dependent work. Never silently discard pending evidence for capacity. Missing projection history is partial coverage.
+
+## 9. Installation and acceptance roadmap
+
+Independent installer: read-only discovery, validated sealed plan, one explicit operator approval, jail/dataset/network/resource provisioning, dedicated identities and database, versioned migrations and verified startup. No receiver/SoR restarts or mutations. Preserve data by default on uninstall; destructive reset requires explicit scoped approval. Pin builds, report effective configuration; upgrades require compatible recovery. Human/structured status, sources, storage, workers, checkpoints, reconcile, selftest and version.
+
+Engineering order: OPTIC-01 governing contracts/reuse audit; 02 config; 03 relational migrations; 04 runtime/resource coordinator; 05 acquisition/custody; 06 normalization/processing; 07 initial approved public adapters; 08 lifecycle; 09 projection; 10 A/B correlation; 11 assessment/notifications; 12 installer; 13 C220 acceptance.
+
+Acceptance is not design approval. Require schema constraints, malformed/oversized handling, real feed preservation/idempotence, completeness/withdrawal checks, crash/reboot recovery, temporal/context matching, late arrivals and A/B race coverage, assessment/notification deduplication, authorization/no SoR credentials, capacity/resource limits, measured C220 baseline versus idle/acquisition/historical load, shutdown/upgrade independence. Record exact build, config, test output and coverage. Agree numerical throughput degradation tolerance before testing. No unsupported PASS claims.
+
+## 10. Remaining decisions
+
+Review earlier CISA KEV and source-preservation code; reconcile configuration defaults; approve provider licenses; define projection protocol/ownership/retention/placement; measure storage and host controls; establish benchmark thresholds. No deployment or acceptance is implied by this contract.
