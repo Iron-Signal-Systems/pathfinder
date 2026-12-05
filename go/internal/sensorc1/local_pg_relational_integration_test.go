@@ -60,5 +60,65 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   pgAdminIntegration(t,fmt.Sprintf(in.tamper,a.BatchUUID))
   if err=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);err==nil{t.Fatal("modified typed evidence accepted")}
  })}
+
+ // Exercise the actual continuous A/B services with an isolated receiver
+ // directory. Successful SQL verification alone must not imply deletion
+ // until B has published the exact durable proof.
+ t.Run("continuous-retirement",func(t *testing.T){
+  base:=t.TempDir()
+  ready:=filepath.Join(base,"ready")
+  proofs:=filepath.Join(base,"verified")
+  aState:=filepath.Join(base,"a")
+  bState:=filepath.Join(base,"b")
+  for _,p:=range []string{ready,proofs,aState,bState}{if err:=os.Mkdir(p,0750);err!=nil{t.Fatal(err)};if err:=os.Chmod(p,0750);err!=nil{t.Fatal(err)}}
+  receiver,err:=sensoringest.OpenReadyCustodyV6(ready);if err!=nil{t.Fatal(err)}
+  if err=receiver.EnableRetirement();err!=nil{t.Fatal(err)}
+  batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"continuous-retirement",Payload:append(append([]byte(nil),raw...),'\n')}
+  first,err:=receiver.Preserve(batch);if err!=nil{t.Fatal(err)}
+  key,err:=sensoringest.ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{t.Fatal(err)}
+  if n,err:=receiver.ReapVerified(proofs);err!=nil||n!=0{t.Fatal("unverified batch retired",n,err)}
+  opts:=LiveOptions{Directory:ready,StateDir:aState,Socket:socket,Role:"pathfinder_app",Side:"a",Authorization:CloneWriteAuthorization,Sensor:sensor,Workers:1,PollInterval:time.Second,Relational:true}
+  bopts:=opts;bopts.StateDir=bState;bopts.Role="pathfinder_c1_verifier";bopts.Side="b";bopts.VerificationRoot=proofs
+  run:=func(o LiveOptions)(context.CancelFunc,<-chan error){
+   c,stop:=context.WithCancel(ctx)
+   result:=make(chan error,1)
+   go func(){result<-RunLive(c,o)}()
+   return stop,result
+  }
+  wait:=func(check func()bool,done <-chan error){
+   t.Helper()
+   deadline:=time.NewTimer(12*time.Second);defer deadline.Stop()
+   tick:=time.NewTicker(20*time.Millisecond);defer tick.Stop()
+   for !check(){select{case err:=<-done:t.Fatalf("service exited: %v",err);case <-deadline.C:t.Fatal("condition did not complete");case <-tick.C:}}
+  }
+  exists:=func(p string)bool{_,e:=os.Stat(p);return e==nil}
+  stopB,bDone:=run(bopts);defer stopB()
+  // Start B before A. B must not issue a proof for absent committed rows.
+  if n,err:=receiver.ReapVerified(proofs);err!=nil||n!=0{t.Fatal("retirement without A",n,err)}
+  stopA,aDone:=run(opts);defer stopA()
+  proofPath:=filepath.Join(proofs,key+sensoringest.VerifiedSuffix)
+  wait(func()bool{return exists(proofPath)},bDone)
+  n,err:=receiver.ReapVerified(proofs);if err!=nil||n!=1{t.Fatal("verified retirement",n,err)}
+  if ok,err:=sensoringest.RetiredComplete(ready,key);err!=nil||!ok{t.Fatal("payload still live",ok,err)}
+  replay,err:=receiver.Preserve(batch);if err!=nil||!replay.AlreadyPreserved||replay.SHA256!=first.SHA256{t.Fatal("retired replay",replay,err)}
+  if ok,err:=sensoringest.RetiredComplete(ready,key);err!=nil||!ok{t.Fatal("replay recreated payload",ok,err)}
+  wait(func()bool{return !exists(proofPath)&&!exists(filepath.Join(aState,key+".done"))&&!exists(filepath.Join(bState,key+".done"))},bDone)
+  stopB()
+  if err:=<-bDone;err!=nil{t.Fatal(err)}
+  // Tamper with a newly committed batch before B restarts. Its source
+  // must remain in custody, and no retirement proof may be published.
+  batch.BatchID="continuous-retirement-tamper"
+  if _,err=receiver.Preserve(batch);err!=nil{t.Fatal(err)}
+  badKey,err:=sensoringest.ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{t.Fatal(err)}
+  wait(func()bool{return exists(filepath.Join(aState,badKey+".done"))},aDone)
+  bad,err:=PrepareLiveReady(ready,badKey,sensor,false,true);if err!=nil{t.Fatal(err)}
+  pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_observation SET ip_dscp=1 WHERE batch_id='%s';",bad.BatchUUID))
+  stopB,bDone=run(bopts);defer stopB()
+  select{case err:=<-bDone:if err==nil{t.Fatal("tampered evidence accepted")};case <-time.After(12*time.Second):t.Fatal("B did not reject changed evidence")}
+  if exists(filepath.Join(proofs,badKey+sensoringest.VerifiedSuffix)){t.Fatal("proof issued for tampered batch")}
+  if n,err=receiver.ReapVerified(proofs);err!=nil||n!=0{t.Fatal("tampered retirement",n,err)}
+  if _,_,err=sensoringest.ReadReady(ready,badKey);err!=nil{t.Fatal("failed batch lost custody",err)}
+  stopA();if err:=<-aDone;err!=nil{t.Fatal(err)}
+ })
  if err=b.VerifyFinalCatalog(ctx);err!=nil{t.Fatal(err)}
 }
