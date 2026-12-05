@@ -265,7 +265,7 @@ func(v *LocalPGVerifier)compareTableRows(rows pgx.Rows,table *sensorsor.Columns,
         }
         i++
     }
-    if err=rows.Err();err!=nil{return err}
+    if err:=rows.Err();err!=nil{return err}
     if i!=expectedCount{return fmt.Errorf("C1 local B: %s row count %d/%d",name,i,expectedCount)}
     return nil
 }
