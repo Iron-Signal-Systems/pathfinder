@@ -24,6 +24,7 @@ type Evidence struct {
 	First, Last time.Time
 	Count       int
 	native bool
+    relational bool
     borrowedRaw bool
     ipCache map[string]netip.Addr
     macCache map[string]net.HardwareAddr
@@ -81,6 +82,8 @@ func NewNative() *Evidence { return &Evidence{Tables:map[string]*Columns{},nativ
 // buffer. Native raw cells retain slices of that buffer until SQL finishes.
 // The caller must not mutate or reuse the bytes while evidence is live.
 func NewNativeBorrowedRaw() *Evidence{return &Evidence{Tables:map[string]*Columns{},native:true,borrowedRaw:true}}
+func NewRelationalNative() *Evidence { return &Evidence{Tables:map[string]*Columns{},native:true,relational:true} }
+func(e *Evidence) IsRelational()bool{return e!=nil&&e.relational}
 func(e *Evidence) IsNative()bool{return e!=nil&&e.native}
 // Prevent accidental lossy serialization of native rows. Legacy Evidence
 // still uses exactly the existing JSON structure.
@@ -90,15 +93,22 @@ func(e *Evidence) MarshalJSON()([]byte,error){
     return json.Marshal((*legacyEvidence)(e))
 }
 func(e *Evidence) rawCell(raw []byte)any{
+    if e.relational{return nil}
     if e.borrowedRaw{return json.RawMessage(raw)}
     if e.native{return json.RawMessage(append([]byte(nil),raw...))}
     return string(raw)
 }
 func(c *Columns) RowCount()int{if c==nil{return 0};if c.NativeRows!=nil{return len(c.NativeRows)};return len(c.Rows)}
 func (e *Evidence) add(table string, row ...any) error {
-    if len(row)!=len(Schema[table]){return fmt.Errorf("%s projection fields=%d want=%d",table,len(row),len(Schema[table]))}
+    names:=Schema[table]
+    if e.relational {
+        var err error
+        names,row,err=relationalCells(table,row)
+        if err!=nil{return err}
+    }
+    if len(row)!=len(names)||len(names)==0{return fmt.Errorf("%s projection fields=%d want=%d",table,len(row),len(names))}
     dest:=e.Tables[table]
-    if dest==nil{dest=&Columns{Table:table,Names:Schema[table]};e.Tables[table]=dest}
+    if dest==nil{dest=&Columns{Table:table,Names:names};e.Tables[table]=dest}
     if e.native{dest.NativeRows=append(dest.NativeRows,row);return nil}
     rendered:=make([]string,len(row))
     for i,v:=range row{

@@ -16,16 +16,22 @@ type ResolvedRecord Record
 // Canonical JSON comparison is still required; this is not yet a tuned
 // single-pass parser or a live receiver admission path.
 func DecodeResolved(raw []byte,expectedSensorID string)(ResolvedRecord,error){
- r,err:=decodeWire(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},err}
+ r,_,_,err:=DecodeResolvedWithTextState(raw,expectedSensorID)
+ return r,err
+}
+// DecodeResolvedWithTextState also returns the source sentinel masks.
+func DecodeResolvedWithTextState(raw []byte,expectedSensorID string)(ResolvedRecord,uint64,uint64,error){
+ r,err:=decodeWire(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
+ unknown,noRecord:=r.UnknownText,r.NoRecordText
  // The decoded record owns its fields. Restore text in place, but first
  // reject literal sentinel spellings where the encoder requires masks.
  for _,p:=range r.textFields(){
-  if p!=nil&&(*p==v5.ValueNotKnown||*p==v5.ValueNoRecord){return ResolvedRecord{},fmt.Errorf("v6 unpacked sentinel on wire")}
+  if p!=nil&&(*p==v5.ValueNotKnown||*p==v5.ValueNoRecord){return ResolvedRecord{},0,0,fmt.Errorf("v6 unpacked sentinel on wire")}
  }
- if err=r.unpackText();err!=nil{return ResolvedRecord{},err}
+ if err=r.unpackText();err!=nil{return ResolvedRecord{},0,0,err}
  r.UnknownText=0;r.NoRecordText=0
- if err=validateResolved(r);err!=nil{return ResolvedRecord{},err}
- return ResolvedRecord(r),nil
+ if err=validateResolved(r);err!=nil{return ResolvedRecord{},0,0,err}
+ return ResolvedRecord(r),unknown,noRecord,nil
 }
 func validateResolved(r Record)error{
  d:=defaults.Observed

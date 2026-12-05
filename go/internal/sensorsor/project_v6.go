@@ -16,7 +16,7 @@ func(e *Evidence) AppendV6Native(ctx Context,segmentOrdinal int64,raw []byte,exp
  if !e.IsNative(){return fmt.Errorf("V6 requires native evidence")}
  order:=ctx.StartOrdinal+e.Count
  if order<1||segmentOrdinal<1{return fmt.Errorf("invalid source ordinals")}
- r,err:=v6.DecodeResolved(raw,expectedSensor);if err!=nil{return err}
+ r,unknown,noRecord,err:=v6.DecodeResolvedWithTextState(raw,expectedSensor);if err!=nil{return err}
  at:=time.Unix(0,r.TimestampNS).UTC()
  id:=sourceRecordID(ctx.BatchUUID,order)
  var n v5.Network
@@ -42,20 +42,35 @@ func(e *Evidence) AppendV6Native(ctx Context,segmentOrdinal int64,raw []byte,exp
  var children []child
  for _,section:=range []struct{name string;rows []v5.DNSRecord}{{"answer",dns.Answers},{"authority",dns.Authorities},{"additional",dns.Additionals}}{
   for i,v:=range section.rows{
-   b,err:=json.Marshal(v);if err!=nil{return err}
+   var b []byte
+   if !e.relational{b,err=json.Marshal(v);if err!=nil{return err}}
    children=append(children,child{section.name,i,v,b})
   }
  }
  c:=r.Context
- if err=e.add("sensor_observation",at,id,ctx.SensorUUID,ctx.BatchUUID,order,segmentOrdinal,r.TimestampNS,requiredText(r.TimestampSource),
+ row:=[]any{at,id,ctx.SensorUUID,ctx.BatchUUID,order,segmentOrdinal,r.TimestampNS,requiredText(r.TimestampSource),
   requiredText(r.Interface),r.InterfaceIndex,null(c.Direction),c.VLANID,null(c.Zone),null(c.NetworkName),null(c.SVI),
   null(n.Family),null(n.Protocol),sip,dip,projectPort(n.Protocol,sport),projectPort(n.Protocol,dport),
   sm,dm,null(r.Ethernet.EtherType),int(r.CapturedLength),null(dns.MessageType),null(dns.QueryName),null(dns.QueryType),
-  tls.ClientHelloObserved,null(tls.SNI),null(arp),c.KernelOffloadSuspected,e.rawCell(raw));err!=nil{return err}
+  tls.ClientHelloObserved,null(tls.SNI),null(arp),c.KernelOffloadSuspected,e.rawCell(raw)}
+ if e.relational {
+  extra,err:=e.relationalObservationExtras(r,unknown,noRecord);if err!=nil{return err}
+  row=append(row,extra...)
+ }
+ if err=e.add("sensor_observation",row...);err!=nil{return err}
  for i,q:=range dns.Questions{if err=e.add("sensor_dns_question",at,id,i,q.Name,q.Type);err!=nil{return err}}
  for _,v:=range children{
   x:=v.record
-  if err=e.add("sensor_dns_record",at,id,v.section,v.ordinal,x.Name,x.Type,null(x.Class),int64(x.TTL),null(x.Value),v.raw);err!=nil{return err}
+  class,value:=null(x.Class),null(x.Value)
+  if e.relational{class,value=x.Class,x.Value}
+  if err=e.add("sensor_dns_record",at,id,v.section,v.ordinal,x.Name,x.Type,class,int64(x.TTL),value,v.raw);err!=nil{return err}
+ }
+ if e.relational&&r.Enrichment!=nil {
+  for side,rows:=range [][]v5.NameRecord{r.Enrichment.SourceNames,r.Enrichment.DestinationNames}{
+   for i,n:=range rows{
+    if err=e.add("sensor_enrichment_name",at,id,side+1,i,n.ObservedAt.UTC().Truncate(time.Second),n.ObservedAt.Nanosecond(),n.Source,n.Value);err!=nil{return err}
+   }
+  }
  }
  if e.Count==0||at.Before(e.First){e.First=at}
  if e.Count==0||at.After(e.Last){e.Last=at}

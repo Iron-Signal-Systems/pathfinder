@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - dev/sensor-v6-sender-20261204
+      - dev/relational-sor-20261205
     paths:
       - 'sensors/unifi/udm-pro/**'
       - 'wire/**'
