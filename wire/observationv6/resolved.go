@@ -13,26 +13,26 @@ type ResolvedRecord Record
 // DecodeResolved validates complete wire JSON and native semantic rules.
 // It does not construct a V5 observation, re-encode V5 or use reflection.
 // The offline roundtrip decoder remains the independent equivalence oracle.
-// Canonical JSON comparison is still required; this is not yet a tuned
-// single-pass parser or a live receiver admission path.
+// The compact canonical path decodes directly; unusual representations
+// retain strict standard-library wire comparison.
 func DecodeResolved(raw []byte,expectedSensorID string)(ResolvedRecord,error){
  r,_,_,err:=DecodeResolvedWithTextState(raw,expectedSensorID)
  return r,err
 }
 // DecodeResolvedWithTextState also returns the source sentinel masks.
 func DecodeResolvedWithTextState(raw []byte,expectedSensorID string)(ResolvedRecord,uint64,uint64,error){
- return decodeResolvedWithOracle(raw,expectedSensorID,false)
+ return decodeResolved(raw,expectedSensorID,false)
 }
-// DecodeVerifiedResolvedWithTextState retains B's independent V5 roundtrip
-// oracle, but shares the already decoded wire record within this invocation.
+// DecodeVerifiedResolvedWithTextState uses B's independent strict JSON
+// decoder, not A's compact parser, then validates the native V6 semantics.
+// The V5 roundtrip is an offline equivalence oracle, never SQL hot-path work.
 func DecodeVerifiedResolvedWithTextState(raw []byte,expectedSensorID string)(ResolvedRecord,uint64,uint64,error){
- return decodeResolvedWithOracle(raw,expectedSensorID,true)
+ return decodeResolved(raw,expectedSensorID,true)
 }
-func decodeResolvedWithOracle(raw []byte,expectedSensorID string,oracle bool)(ResolvedRecord,uint64,uint64,error){
+func decodeResolved(raw []byte,expectedSensorID string,independent bool)(ResolvedRecord,uint64,uint64,error){
  decode:=decodeNativeWire
- if oracle{decode=decodeWire}
+ if independent{decode=decodeWire}
  r,err:=decode(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
- if oracle{if _,err=ToV5(r);err!=nil{return ResolvedRecord{},0,0,err}}
  unknown,noRecord:=r.UnknownText,r.NoRecordText
  // The decoded record owns its fields. Restore text in place, but first
  // reject literal sentinel spellings where the encoder requires masks.

@@ -52,8 +52,57 @@ func FuzzResolvedDecoderMatchesOracle(f *testing.F){
  f.Add([]byte("{}"))
  f.Fuzz(func(t *testing.T,raw []byte){
   if len(raw)>MaxArchiveRecordBytes{return}
-  _,_,oracleErr:=DecodeCanonical(raw,"")
-  _,nativeErr:=DecodeResolved(raw,"")
-  if (oracleErr==nil)!=(nativeErr==nil){t.Fatalf("native/oracle acceptance drift: oracle=%v native=%v",oracleErr,nativeErr)}
+  canonical,_,oracleErr:=DecodeCanonical(raw,"")
+  native,u,n,nativeErr:=DecodeResolvedWithTextState(raw,"")
+  independent,bu,bn,bErr:=DecodeVerifiedResolvedWithTextState(raw,"")
+  if (oracleErr==nil)!=(nativeErr==nil)||(oracleErr==nil)!=(bErr==nil){t.Fatalf("native/oracle acceptance drift: oracle=%v native=%v B=%v",oracleErr,nativeErr,bErr)}
+  if oracleErr==nil&&(!reflect.DeepEqual(native,independent)||u!=canonical.UnknownText||n!=canonical.NoRecordText||bu!=u||bn!=n){t.Fatal("native and independent decoded evidence differs")}
+ })
+}
+
+func TestIndependentNativeSemanticOracle(t *testing.T){
+ // Structured mutation exercises valid JSON that byte-oriented fuzzing
+ // often rejects before reaching the semantic rules.
+ o:=fixture()
+ for _,proto:=range []string{"tcp","udp","icmp","unknown"}{
+  o.Observed.Network.Protocol=proto
+  for _,mutate:=range []func(*Record){
+   func(r *Record){},
+   func(r *Record){r.UnknownText=1<<63},
+   func(r *Record){r.UnknownText=r.NoRecordText},
+   func(r *Record){r.Kind="other_l2"},
+   func(r *Record){r.Network=nil},
+   func(r *Record){r.TCP=&TCP{}},
+   func(r *Record){r.UDP=&Ports{}},
+   func(r *Record){r.ICMP=&ICMP{}},
+   func(r *Record){r.Residual=&v5.Transport{TCPFlags:[]string{}}},
+   func(r *Record){r.Residual=&v5.Transport{SourcePort:1,TCPFlags:nil}},
+   func(r *Record){r.ARP=&v5.ARP{}},
+   func(r *Record){r.DNS=&v5.DNS{}},
+   func(r *Record){r.TLS=&v5.TLS{}},
+   func(r *Record){r.Enrichment=&v5.Enrichment{}},
+   func(r *Record){r.Enrichment=&v5.Enrichment{SourceNames:[]v5.NameRecord{},DestinationNames:[]v5.NameRecord{}}},
+   func(r *Record){r.Context.Zone=v5.ValueNotKnown;r.UnknownText &^=1<<6;r.NoRecordText &^=1<<6},
+  }{
+   r,e:=FromV5(o);if e!=nil{t.Fatal(e)}
+   mutate(&r);raw,e:=json.Marshal(r);if e!=nil{t.Fatal(e)}
+   _,_,old:=DecodeCanonical(raw,"")
+   a,u,n,ae:=DecodeResolvedWithTextState(raw,"")
+   b,bu,bn,be:=DecodeVerifiedResolvedWithTextState(raw,"")
+   if (old==nil)!=(ae==nil)||(old==nil)!=(be==nil){t.Fatalf("semantic acceptance drift old=%v A=%v B=%v raw=%s",old,ae,be,raw)}
+   if old==nil&&(!reflect.DeepEqual(a,b)||u!=bu||n!=bn){t.Fatal("semantic output drift")}
+  }
+ }
+}
+func BenchmarkIndependentResolved(b *testing.B){
+ o:=fixture();o.Observed.Network.Protocol="tcp"
+ raw,e:=Encode(o);if e!=nil{b.Fatal(e)}
+ b.Run("legacy_roundtrip",func(b *testing.B){
+  b.ReportAllocs()
+  for i:=0;i<b.N;i++{if _,_,e:=DecodeCanonical(raw,o.SensorID);e!=nil{b.Fatal(e)}}
+ })
+ b.Run("independent_native",func(b *testing.B){
+  b.ReportAllocs()
+  for i:=0;i<b.N;i++{if _,_,_,e:=DecodeVerifiedResolvedWithTextState(raw,o.SensorID);e!=nil{b.Fatal(e)}}
  })
 }
