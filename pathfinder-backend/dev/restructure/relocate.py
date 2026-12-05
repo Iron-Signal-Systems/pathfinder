@@ -18,7 +18,6 @@ oldsum=Path("go/go.sum").read_bytes()
 oldwire=Path("wire/go.mod").read_text()
 oldsensor=Path("sensors/unifi/udm-pro/go.mod").read_text()
 oldprobe=Path("tools/unifi/mqprobe/go.mod").read_text()
-oldwf=Path(".github/workflows/pathfinder-v6-backend-docs.yml").read_text()
 files=subprocess.check_output(["git","ls-files","-z"]).decode().strip("\0").split("\0")
 def dest(p):
     if p.startswith("wire/"):
@@ -190,52 +189,6 @@ for mod in mods:
     Path(mod).mkdir(parents=True,exist_ok=True)
     Path(mod,"go.mod").write_text(template)
     print("MODULE",mod,"depends on",sorted(closure))
-# Build/acceptance workflow: same actual PostgreSQL test cases and package validation.
-wf=oldwf
-start=wf.index("on:")
-end=wf.index("permissions:")
-wf=wf[:start]+"""on:
-  push:
-    branches: [main, dev/repository-structure-20261205]
-    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
-  pull_request:
-    branches: [main]
-    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
-  workflow_dispatch:
-"""+wf[end:]
-wf=wf.replace("python3 tools/verify_db_dictionary.py","python3 "+DEV+"/tests/verify_db_dictionary.py")
-wf=wf.replace("deploy/sensor-v6-c220/*.sh deploy/sensor-v6-c220/rc.d/*",PKG+"/*.sh "+RECV+"/deploy/rc.d/* "+SOR+"/deploy/rc.d/*")
-wf=wf.replace('"deploy/sensor-v6-c220/rc.d/pathfinder_v6_$side"','"'+SOR+'/deploy/rc.d/pathfinder_v6_$side"')
-wf=wf.replace("deploy/sensor-v6-c220/",PKG+"/")
-wf=wf.replace("go/cmd/pathfinder/migrations/",PLAT+"/go/cmd/pathfinder/migrations/")
-wf=wf.replace("go-version-file: go/go.mod","go-version-file: "+SOR+"/go/go.mod")
-wf=wf.replace("cache-dependency-path: go/go.sum","cache-dependency-path: "+SOR+"/go/go.sum")
-wf=wf.replace("working-directory: go","working-directory: "+SOR+"/go")
-wf=wf.replace("cd go\n","cd "+SOR+"/go\n")
-wf=wf.replace("./internal/sensorc1","./sensorc1")
-first=wf.index("  backend:\n")
-last=wf.index("  postgres18-clone:",first)
-wf=wf[:first]+"""  backend:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.4'
-          cache: false
-      - name: Framework and independent component tests
-        run: |
-          set -eu
-          for module in """+" ".join(mods)+"""; do
-            (cd "$module" && GOWORK=off go test ./... && GOWORK=off go vet ./...)
-          done
-      - name: FreeBSD runtime build
-        run: |
-          (cd """+RECV+"""/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver)
-          (cd """+SOR+"""/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-c1-live)
-"""+wf[last:]
-# Single-package go build creates files; keep permanent package job on clean checkout.
-Path(".github/workflows/pathfinder-backend.yml").write_text(wf)
 # Functional component ownership, no claim that the separate OPTIC branch is merged.
 readmes={
  BACK:"# Pathfinder backend\n\nServer suite: development/build tooling, receiver, evidence SoR and existing platform runtime. OPTIC remains independently developed until its integration is accepted. See [architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md).\n",
@@ -262,6 +215,5 @@ for f in Path(".").rglob("*.go"):
     if ".git" in f.parts: continue
     assert not re.search(re.escape(PREFIX)+r"/(?:go/internal/|wire/|sensors/unifi/udm-pro/)",f.read_text()), "old import "+str(f)
 # Script and one-shot writer are not retained in the result.
-Path(".github/workflows/restructure-once.yml").unlink()
 Path("pathfinder-backend/dev/restructure/relocate.py").unlink()
 print("RELOCATION_PASS",len(mapping),"tracked files,",len(sql),"SQL files byte-identical")

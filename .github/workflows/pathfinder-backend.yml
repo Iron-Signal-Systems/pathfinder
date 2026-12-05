@@ -1,33 +1,11 @@
 name: Pathfinder backend documentation and build gates
 on:
   push:
-    branches:
-      - dev/v6-backend-main-20261205
-      - main
-    paths:
-      - 'README.md'
-      - 'ROADMAP.md'
-      - 'AGENTS.md'
-      - 'deploy/README.md'
-      - 'docs/**'
-      - 'go/**'
-      - 'wire/**'
-      - 'tools/verify_db_dictionary.py'
-      - 'deploy/sensor-v6-c220/**'
-      - '.github/workflows/pathfinder-v6-backend-docs.yml'
+    branches: [main]
+    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
   pull_request:
     branches: [main]
-    paths:
-      - 'README.md'
-      - 'ROADMAP.md'
-      - 'AGENTS.md'
-      - 'deploy/README.md'
-      - 'docs/**'
-      - 'go/**'
-      - 'wire/**'
-      - 'tools/verify_db_dictionary.py'
-      - 'deploy/sensor-v6-c220/**'
-      - '.github/workflows/pathfinder-v6-backend-docs.yml'
+    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,37 +15,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Current schema dictionary
-        run: python3 tools/verify_db_dictionary.py
+        run: python3 pathfinder-backend/dev/tests/verify_db_dictionary.py
       - name: Backend startup contracts
         run: |
           set -eu
-          for f in deploy/sensor-v6-c220/*.sh deploy/sensor-v6-c220/rc.d/*; do sh -n "$f"; done
+          for f in pathfinder-backend/dev/deploy/c220/*.sh pathfinder-backend/receiver/deploy/rc.d/* pathfinder-backend/sor/deploy/rc.d/*; do sh -n "$f"; done
           for side in a b; do
-            grep -Fx '# REQUIRE: NETWORKING postgresql' "deploy/sensor-v6-c220/rc.d/pathfinder_v6_$side"
+            grep -Fx '# REQUIRE: NETWORKING postgresql' "pathfinder-backend/sor/deploy/rc.d/pathfinder_v6_$side"
           done
-          grep -F 'pathfinder-receiver' deploy/sensor-v6-c220/install-files.sh
-          grep -F 'pathfinder-receiver.fstab' deploy/sensor-v6-c220/INSTALL.md
-          grep -F 'pathfinder-sor.fstab' deploy/sensor-v6-c220/INSTALL.md
+          grep -F 'pathfinder-receiver' pathfinder-backend/dev/deploy/c220/install-files.sh
+          grep -F 'pathfinder-receiver.fstab' pathfinder-backend/dev/deploy/c220/INSTALL.md
+          grep -F 'pathfinder-sor.fstab' pathfinder-backend/dev/deploy/c220/INSTALL.md
   backend:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: go
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Shared wire contract
-        working-directory: wire
+      - name: Framework and independent component tests
         run: |
-          GOWORK=off go test ./...
-          GOWORK=off go vet ./...
-      - run: GOWORK=off go test ./...
-      - run: GOWORK=off go vet ./...
-      - run: GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver ./cmd/sensor-c1-live
-
+          set -eu
+          for module in pathfinder-framework/go pathfinder-backend/receiver/go pathfinder-backend/sor/go pathfinder-backend/platform/go pathfinder-backend/dev/go pathfinder-sensors/unifi/udm-pro/go pathfinder-sensors/unifi/udm-pro/tools/mqprobe; do
+            (cd "$module" && GOWORK=off go test ./... && GOWORK=off go vet ./...)
+          done
+      - name: FreeBSD runtime build
+        run: |
+          (cd pathfinder-backend/receiver/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver)
+          (cd pathfinder-backend/sor/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-c1-live)
   postgres18-clone:
     name: PostgreSQL 18 disposable clone integration (NO C220 access)
     runs-on: ubuntu-24.04
@@ -75,8 +51,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache-dependency-path: pathfinder-backend/sor/go/go.sum
       - name: Start PostgreSQL 18 with an ephemeral local socket
         shell: bash
         run: |
@@ -112,13 +88,13 @@ jobs:
           SQL
           docker exec -i pathfinder-c1-pg18 \
             psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone \
-            < go/cmd/pathfinder/migrations/0008-sensor-observation-sor.sql
+            < pathfinder-backend/platform/go/cmd/pathfinder/migrations/0008-sensor-observation-sor.sql
           docker exec -i pathfinder-c1-pg18 \
             psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone \
-            < go/cmd/pathfinder/migrations/0009-sensor-batch-replay-indexes.sql
+            < pathfinder-backend/platform/go/cmd/pathfinder/migrations/0009-sensor-batch-replay-indexes.sql
           docker exec -i pathfinder-c1-pg18 \
             psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone \
-            < go/cmd/pathfinder/migrations/0010-sensor-wire-v6.sql
+            < pathfinder-backend/platform/go/cmd/pathfinder/migrations/0010-sensor-wire-v6.sql
           docker exec -i pathfinder-c1-pg18 \
             psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone <<'SQL'
           CREATE ROLE pathfinder_c1_verifier LOGIN;
@@ -126,7 +102,7 @@ jobs:
           GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier;
           SQL
       - name: Test real PG18 SQL commits, duplicate replay and child tamper
-        working-directory: go
+        working-directory: pathfinder-backend/sor/go
         shell: bash
         run: |
           set -euo pipefail
@@ -136,7 +112,7 @@ jobs:
           chmod 0700 "$wrapper"
           export PATHFINDER_C1_PG_TEST_WRAPPER="$wrapper"
           go test -tags pathfinder_pg18_integration \
-            -count=1 -v ./internal/sensorc1 \
+            -count=1 -v ./sensorc1 \
             -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions|TestActualPostgres18ContinuousV6'
       - name: Apply actual current relational schema and verify all four streams
         shell: bash
@@ -144,22 +120,22 @@ jobs:
           set -euo pipefail
           pg() { docker exec -i pathfinder-c1-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
           pg -c 'DROP SCHEMA pathfinder CASCADE; CREATE SCHEMA pathfinder; GRANT USAGE ON SCHEMA pathfinder TO pathfinder_app, pathfinder_c1_verifier;'
-          for f in go/cmd/pathfinder/migrations/0008-* go/cmd/pathfinder/migrations/0009-* go/cmd/pathfinder/migrations/0010-* go/cmd/pathfinder/migrations/0011-* go/cmd/pathfinder/migrations/0012-* go/cmd/pathfinder/migrations/0013-*; do
+          for f in pathfinder-backend/platform/go/cmd/pathfinder/migrations/0008-* pathfinder-backend/platform/go/cmd/pathfinder/migrations/0009-* pathfinder-backend/platform/go/cmd/pathfinder/migrations/0010-* pathfinder-backend/platform/go/cmd/pathfinder/migrations/0011-* pathfinder-backend/platform/go/cmd/pathfinder/migrations/0012-* pathfinder-backend/platform/go/cmd/pathfinder/migrations/0013-*; do
             pg --single-transaction < "$f"
           done
           pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
-          pg --single-transaction < go/cmd/pathfinder/migrations/0014-sensor-evidence-only-observation.sql
-          cd go
+          pg --single-transaction < pathfinder-backend/platform/go/cmd/pathfinder/migrations/0014-sensor-evidence-only-observation.sql
+          cd pathfinder-backend/sor/go
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
           echo 'PATHFINDER_CURRENT_RELATIONAL_ACCEPTANCE'
-          go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18(RelationalOnly|LargeManagedOriginal)$'
+          go test -tags pathfinder_pg18_integration -count=1 -v ./sensorc1 -run '^TestActualPostgres18(RelationalOnly|LargeManagedOriginal)$'
       - name: Full million-record native V6 original on migrated SoR
-        working-directory: go
+        working-directory: pathfinder-backend/sor/go
         shell: bash
         run: |
           set -euo pipefail
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
-          go test -tags pathfinder_pg18_integration -timeout 15m -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18MillionManagedOriginal$'
+          go test -tags pathfinder_pg18_integration -timeout 15m -count=1 -v ./sensorc1 -run '^TestActualPostgres18MillionManagedOriginal$'
       - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
@@ -173,13 +149,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache-dependency-path: pathfinder-backend/sor/go/go.sum
       - name: Build and verify backend only
         run: |
           set -eu
           stage="$RUNNER_TEMP/pathfinder-c220"
-          sh deploy/sensor-v6-c220/build-package.sh "$(git rev-parse HEAD)" "$stage"
+          sh pathfinder-backend/dev/deploy/c220/build-package.sh "$(git rev-parse HEAD)" "$stage"
           digest="$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)"
           sh "$stage/verify-package.sh" "$stage" "$(git rev-parse HEAD)" "$digest"
           tar -C "$stage" -czf "$RUNNER_TEMP/c220.tar.gz" .
