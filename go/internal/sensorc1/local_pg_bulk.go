@@ -269,7 +269,7 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
                     row:=table.NativeRows[index]
                     if len(row)!=len(oids){return nil,errors.New("C1 bulk SQL: invalid native row width")}
                     if span.sqlNative{offset++;if span.start+offset==span.end{spanIndex++;offset=0};return row,nil}
-                    for j,cell:=range row{v,e:=localNativeCopyValue(cache,oids[j],cell);if e!=nil{return nil,e};vals[j]=v}
+                    for j,cell:=range row{v,e:=localNativeCopyValue(cache,oids[j],cell,w.relational);if e!=nil{return nil,e};vals[j]=v}
                 }else{
                     row:=table.Rows[index]
                     if len(row)!=len(oids){return nil,errors.New("C1 bulk SQL: invalid legacy row width")}

@@ -245,7 +245,7 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
         for j,oid:=range oids{
             var val any
             var err error
-            if native!=nil{val,err=localNativeCopyValue(cache,oid,native[j])}else{val,err=cache.value(oid,legacy[j])}
+            if native!=nil{val,err=localNativeCopyValue(cache,oid,native[j],v.relational)}else{val,err=cache.value(oid,legacy[j])}
             if err!=nil{return err}
             if val==nil{
                 if actual[j]!=nil{return fmt.Errorf("C1 local B: %s row %d unexpected nonnull %s",name,i+1,fields[j].Name)}

@@ -20,6 +20,12 @@ func(e *Evidence) AppendV6Native(ctx Context,segmentOrdinal int64,raw []byte,exp
 func(e *Evidence) AppendVerifiedV6Native(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string)error{
  return e.appendV6Native(ctx,segmentOrdinal,raw,expectedSensor,true)
 }
+// Native relational NULL is typed nil; literal text is never a COPY escape.
+func(e *Evidence) v6OptionalText(s string)any{
+ if !e.relational{return null(s)}
+ switch s{case "","not_known","no_record":return nil}
+ return s
+}
 func(e *Evidence) appendV6Native(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string,oracle bool)error{
  if !e.IsNative(){return fmt.Errorf("V6 requires native evidence")}
  order:=ctx.StartOrdinal+e.Count
@@ -59,10 +65,10 @@ func(e *Evidence) appendV6Native(ctx Context,segmentOrdinal int64,raw []byte,exp
  }
  c:=r.Context
  row:=[]any{at,id,ctx.SensorUUID,ctx.BatchUUID,order,segmentOrdinal,r.TimestampNS,requiredText(r.TimestampSource),
-  requiredText(r.Interface),r.InterfaceIndex,null(c.Direction),c.VLANID,null(c.Zone),null(c.NetworkName),null(c.SVI),
-  null(n.Family),null(n.Protocol),sip,dip,projectPort(n.Protocol,sport),projectPort(n.Protocol,dport),
-  sm,dm,null(r.Ethernet.EtherType),int(r.CapturedLength),null(dns.MessageType),null(dns.QueryName),null(dns.QueryType),
-  tls.ClientHelloObserved,null(tls.SNI),null(arp),c.KernelOffloadSuspected,e.rawCell(raw)}
+  requiredText(r.Interface),r.InterfaceIndex,e.v6OptionalText(c.Direction),c.VLANID,e.v6OptionalText(c.Zone),e.v6OptionalText(c.NetworkName),e.v6OptionalText(c.SVI),
+  e.v6OptionalText(n.Family),e.v6OptionalText(n.Protocol),sip,dip,projectPort(n.Protocol,sport),projectPort(n.Protocol,dport),
+  sm,dm,e.v6OptionalText(r.Ethernet.EtherType),int(r.CapturedLength),e.v6OptionalText(dns.MessageType),e.v6OptionalText(dns.QueryName),e.v6OptionalText(dns.QueryType),
+  tls.ClientHelloObserved,e.v6OptionalText(tls.SNI),e.v6OptionalText(arp),c.KernelOffloadSuspected,e.rawCell(raw)}
  if e.relational {
   extra,err:=e.relationalObservationExtras(r,unknown,noRecord);if err!=nil{return err}
   row=append(row,extra...)

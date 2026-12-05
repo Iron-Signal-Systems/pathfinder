@@ -178,10 +178,14 @@ func(c localValueCache) value(oid uint32,s string)(any,error){
 // Native cells never pass through decimal/time/address strings. Keep the
 // historical NULL sentinel and exact integer bounds used by text COPY.
 // A catalog/type mismatch must fail closed, not fall back to coercion.
-func localNativeCopyValue(cache localValueCache,oid uint32,v any)(any,error){
+func localNativeCopyValue(cache localValueCache,oid uint32,v any,relational ...bool)(any,error){
     switch x:=v.(type){
     case nil:return nil,nil
-    case string:return cache.value(oid,x)
+    case string:
+        if len(relational)==1&&relational[0]{
+            switch oid{case pgtype.TextOID,pgtype.VarcharOID,pgtype.BPCharOID:return x,nil}
+        }
+        return cache.value(oid,x)
     case bool:
         if oid==pgtype.BoolOID{return x,nil}
     case int:
@@ -319,7 +323,7 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
                         row:=table.NativeRows[index]
                         if len(row)!=len(oids){return nil,errors.New("invalid native projected row width")}
                         for j,cell:=range row{
-                            v,e:=localNativeCopyValue(cache,oids[j],cell)
+                            v,e:=localNativeCopyValue(cache,oids[j],cell,w.relational)
                             if e!=nil{return nil,fmt.Errorf("%s.%s: %w",name,table.Names[j],e)}
                             vals[j]=v
                         }

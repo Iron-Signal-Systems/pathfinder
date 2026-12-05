@@ -2,6 +2,7 @@ package observationv6
 
 import(
  "encoding/json"
+ "reflect"
  "testing"
  v5 "github.com/Iron-Signal-Systems/pathfinder/wire/observation"
 )
@@ -16,7 +17,9 @@ func TestResolvedDecoderMatchesRoundtripOracle(t *testing.T){
    o.Context.Zone=v5.ValueNoRecord
    wire,err:=Encode(o);if err!=nil{t.Fatal(err)}
    r,err:=DecodeResolved(wire,o.SensorID);if err!=nil{t.Fatal(proto,arp,err)}
-   _,old,err:=DecodeCanonical(wire,o.SensorID);if err!=nil{t.Fatal(err)}
+   canonical,old,err:=DecodeCanonical(wire,o.SensorID);if err!=nil{t.Fatal(err)}
+   verified,u,n,err:=DecodeVerifiedResolvedWithTextState(wire,o.SensorID)
+   if err!=nil||!reflect.DeepEqual(verified,r)||u!=canonical.UnknownText||n!=canonical.NoRecordText{t.Fatal("single-decode verification differs",proto,arp,err)}
    if r.Context!=old.Context||r.Ethernet!=old.Observed.Ethernet||r.Network==nil||*r.Network!=old.Observed.Network||r.TimestampNS!=old.ObservedAt.UnixNano()||r.UnknownText!=0||r.NoRecordText!=0{t.Fatal("resolved view differs",proto,arp)}
   }
  }
@@ -38,6 +41,7 @@ func TestResolvedDecoderRejectsNoncanonicalBlocks(t *testing.T){
   mutate(&r);raw,err:=json.Marshal(r);if err!=nil{t.Fatal(err)}
   if _,err=DecodeResolved(raw,o.SensorID);err==nil{t.Fatalf("native admitted invalid wire: %s",raw)}
   if _,_,err=DecodeCanonical(raw,o.SensorID);err==nil{t.Fatalf("oracle admitted invalid wire: %s",raw)}
+  if _,_,_,err=DecodeVerifiedResolvedWithTextState(raw,o.SensorID);err==nil{t.Fatalf("single-decode verification admitted invalid wire: %s",raw)}
  }
 }
 func FuzzResolvedDecoderMatchesOracle(f *testing.F){
