@@ -22,3 +22,16 @@ func TestEncoderSelectionAndEvidence(t *testing.T){
  }
  if _,err=observationEncoder("7");err==nil{t.Fatal("unknown schema allowed")}
 }
+
+func TestAppendEncoderReuse(t *testing.T){
+ o:=observation.New();o.SensorID="Gateway";o.ObservedAt=time.Unix(1796390400,123).UTC()
+ f,err:=observationAppendEncoder("6");if err!=nil{t.Fatal(err)}
+ buf:=make([]byte,0,4096)
+ for _,proto:=range []string{"tcp","udp","icmp","tcp"}{
+  o.Observed.Network.Protocol=proto
+  r,err:=observationv6.FromV5(o);if err!=nil{t.Fatal(err)}
+  want,err:=json.Marshal(r);if err!=nil{t.Fatal(err)}
+  buf,err=f(buf[:0],o);if err!=nil{t.Fatal(err)}
+  if !bytes.Equal(buf,want){t.Fatal("reused buffer changed record")}
+ }
+}

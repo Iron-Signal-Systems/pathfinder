@@ -36,7 +36,7 @@ type tpacketStats struct {
 // Observe captures Ethernet frames from the requested interfaces, extracts
 // metadata, writes one JSON observation per line, and discards packet contents.
 func Observe(parent context.Context, options Options) error {
-	encode, err := observationEncoder(options.ObservationSchema)
+	encode, err := observationAppendEncoder(options.ObservationSchema)
 	if err != nil { return err }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
@@ -122,6 +122,7 @@ func Observe(parent context.Context, options Options) error {
 	parentDone := parent.Done()
 	writeEnabled := true
 	var resultErr error
+	var encodeBuffer []byte
 
 	for {
 		select {
@@ -151,7 +152,7 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
-			data, err := encode(captured.Observation)
+			data, err := encode(encodeBuffer[:0], captured.Observation)
 			if err != nil {
 				resultErr = fmt.Errorf("encode observation: %w", err)
 				writeEnabled = false
@@ -161,6 +162,7 @@ func Observe(parent context.Context, options Options) error {
 			}
 
 			data = append(data, '\n')
+			encodeBuffer = data
 			if _, err := options.Output.Write(data); err != nil {
 				options.Metrics.addWriteFailure()
     if errors.Is(err,storage.ErrAdmissionTimeout){options.Metrics.addDiscarded();continue}

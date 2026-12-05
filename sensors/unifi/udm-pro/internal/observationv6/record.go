@@ -13,3 +13,5 @@ type Record=wire.Record
 func FromV5(o v5.Observation)(Record,error){return wire.FromV5(o)}
 func ToV5(r Record)(v5.Observation,error){return wire.ToV5(r)}
 func Encode(o v5.Observation)([]byte,error){return wire.Encode(o)}
+
+func AppendEncode(dst []byte,o v5.Observation)([]byte,error){return wire.AppendEncode(dst,o)}

@@ -18,3 +18,13 @@ func observationEncoder(version string)(encodeObservation,error){
  default:return nil,fmt.Errorf("unsupported observation schema %q",version)
  }
 }
+
+// Select the append path once. The capture loop owns the buffer and may reuse
+// it only after the synchronous io.Writer.Write call returns.
+func observationAppendEncoder(version string)(func([]byte,observation.Observation)([]byte,error),error){
+ switch version{
+ case "",observation.SchemaVersion:return func(_ []byte,o observation.Observation)([]byte,error){return json.Marshal(o)},nil
+ case observationv6.Version:return observationv6.AppendEncode,nil
+ default:return nil,fmt.Errorf("unsupported observation schema %q",version)
+ }
+}
