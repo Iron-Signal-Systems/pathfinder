@@ -4,30 +4,37 @@
 
 ```mermaid
 flowchart LR
-  subgraph E["Implemented evidence backend"]
-    S["Registered sensor"] --> R["mTLS receiver"]
-    R --> Q["Durable READY"]
+  subgraph S["Integrated managed sensor"]
+    C["Four independent producer lanes"] --> L["Durable raw releases"]
+    L --> X["Independent sender: compressed custody"]
+  end
+  subgraph E["Integrated evidence backend"]
+    R["mTLS receiver"] --> Q["Durable READY"]
     Q --> A["A: atomic relational ingest"]
     Q --> B["B: independent verification"]
     A --> DB[("Evidence SoR")]
     DB -->|"Read-only exact comparison"| B
     B --> V["Durable verification proof"]
     V --> R
+    R --> T["Retired replay identity"]
   end
-  subgraph F["Planned downstream capabilities"]
+  X -->|"Authenticated original delivery"| R
+  R -->|"Durable custody receipt"| X
+  subgraph F["Downstream: not deployed"]
     P["Governed verified projection"]
-    T["Threat intelligence"]
+    O["OPTIC: independent development"]
     I["Correlation and assessment"]
     U["Query and reporting"]
     P --> I
-    T --> I
+    O --> I
     I --> U
     P --> U
   end
   DB -. "Verified evidence only" .-> P
+  V -. "Verification lineage" .-> P
 ```
 
-The dashed connection denotes a planned projection boundary, not a currently deployed reporting or analysis service. No downstream consumer queries the ingest SoR directly.
+The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
 
 The live sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
 
