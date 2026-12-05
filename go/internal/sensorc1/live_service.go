@@ -26,6 +26,7 @@ import (
 type LiveOptions struct {
  Directory, StateDir, Socket, Role, Side, Authorization string
  Sensor LiveSensor
+ Relational bool
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
  PollInterval time.Duration
@@ -42,7 +43,7 @@ type liveWorker interface {
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
 func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt)(bool,error){
- p,err:=PrepareLiveReady(a.o.Directory,key,a.o.Sensor,false);if err!=nil{return false,err}
+ p,err:=PrepareLiveReady(a.o.Directory,key,a.o.Sensor,false,a.o.Relational);if err!=nil{return false,err}
  _,err=a.w.commitBulk(ctx,[]sensorsor.BatchSQL{p})
  return err==nil,err
 }
@@ -55,7 +56,7 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
  var ready bool
  if err:=b.v.conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",id).Scan(&ready);err!=nil{return false,err}
  if !ready{return false,nil}
- p,err:=PrepareLiveReady(b.o.Directory,key,b.o.Sensor,true);if err!=nil{return false,err}
+ p,err:=PrepareLiveReady(b.o.Directory,key,b.o.Sensor,true,b.o.Relational);if err!=nil{return false,err}
  err=b.v.VerifyCommitted(ctx,p,time.Millisecond,30*time.Second)
  return err==nil,err
 }
@@ -124,6 +125,9 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  defer func(){if first!=nil{first.close()}}()
  // Side, target DB and registered sensor must stay constant across restarts.
  binding,err:=json.Marshal([]string{"pathfinder-live-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
+ if o.Relational{
+  binding,err=json.Marshal([]string{"pathfinder-live-relational-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
+ }
  path:=filepath.Join(o.StateDir,".binding")
  ok,err:=liveDone(path,binding);if err!=nil{return err}
  if !ok{if err=livePublish(path,binding);err!=nil{return err}}

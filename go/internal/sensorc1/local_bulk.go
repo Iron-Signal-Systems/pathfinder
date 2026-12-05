@@ -70,7 +70,7 @@ func measureLocalBulkPlan(b sensorsor.BatchSQL,limit int)(localBulkMeasured,erro
 }
 
 func measureLocalBulkPlanMode(b sensorsor.BatchSQL,limit int,normalize bool)(localBulkMeasured,error){
-    m:=localBulkMeasured{plan:b,sqlNative:normalize&&b.Evidence!=nil&&b.Evidence.IsNative()}
+    m:=localBulkMeasured{plan:b,sqlNative:normalize&&b.Evidence!=nil&&b.Evidence.IsNative()&&!b.Evidence.IsRelational()}
     cache:=make(localValueCache)
     if b.Evidence==nil{return m,errors.New("C1 bulk: missing evidence")}
     m.rows=make(map[string][]uint32,len(b.Evidence.Tables))

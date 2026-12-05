@@ -20,10 +20,10 @@ func openLiveWorker(ctx context.Context,o LiveOptions)(liveWorker,string,error){
  var w liveWorker
  var query func(context.Context,string,...any)pgx.Row
  if o.Side=="a"{
-  a,e:=OpenLocalPGWriter(ctx,o.Socket,o.Role,o.Authorization);if e!=nil{return nil,"",e}
+  a,e:=OpenLocalPGWriter(ctx,o.Socket,o.Role,o.Authorization,o.Relational);if e!=nil{return nil,"",e}
   w=&liveA{a,o};query=a.conn.QueryRow
  }else{
-  b,e:=OpenLocalPGVerifier(ctx,o.Socket,o.Role);if e!=nil{return nil,"",e}
+  b,e:=OpenLocalPGVerifier(ctx,o.Socket,o.Role,o.Relational);if e!=nil{return nil,"",e}
   w=&liveB{b,o};query=b.conn.QueryRow
  }
  oid,e:=liveRegister(ctx,o,query)

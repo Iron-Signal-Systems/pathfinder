@@ -30,14 +30,14 @@ type localBulkTableMetrics struct{
 func(w *LocalPGWriter)validateBulkOriginal(b sensorsor.BatchSQL)error{
     if err:=b.Validate();err!=nil{return err}
     base,err:=readbackBase(b.Stream);if err!=nil{return err}
+    if b.Evidence.IsRelational()!=w.relational{return errors.New("C1 bulk: projection mode mismatch")}
     for name,table:=range b.Evidence.Tables{
-        allowed:=name==base || (base=="sensor_observation"&&(name=="sensor_dns_question"||name=="sensor_dns_record")) ||
-            (base=="sensor_identity_snapshot"&&name=="sensor_identity_endpoint")
+        allowed:=localAllowedTable(base,name,w.relational)
         if !allowed||table==nil||table.Table!=name||len(table.Names)!=len(w.types[name]){
             return fmt.Errorf("C1 local SQL: invalid projection table %s",name)
         }
         if b.Evidence.IsNative()!=(table.NativeRows!=nil)|| (table.NativeRows!=nil&&len(table.Rows)!=0){return errors.New("C1 local SQL: mixed native and historical projection")}
-        for i,col:=range sensorsor.Schema[name]{if table.Names[i]!=col{return errors.New("C1 local SQL: column order changed")}}
+        for i,col:=range localSchema(w.relational)[name]{if table.Names[i]!=col{return errors.New("C1 local SQL: column order changed")}}
     }
     parent:=b.Evidence.Tables[base]
     if parent==nil||parent.RowCount()!=b.Evidence.Count{return errors.New("C1 local SQL: incomplete parent projection")}
@@ -254,13 +254,13 @@ func(w *LocalPGWriter)commitBulkGroup(ctx context.Context,group *localBulkGroup)
     result.MetadataTime=time.Since(began)
     result.CopyTables=make(map[string]localBulkTableMetrics)
     cache:=make(localValueCache)
-    for _,name:=range localCopyOrder{
+    for _,name:=range localOrder(w.relational){
         oids:=w.types[name]
         vals:=make([]any,len(oids))
         err=localBulkMeasuredCopyUnits(measured,name,func(unit localBulkCopyUnit)error{
             spanIndex,offset:=0,0
             began:=time.Now()
-            n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder",name},sensorsor.Schema[name],pgx.CopyFromSlice(unit.rows,func(i int)([]any,error){
+            n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder",name},localSchema(w.relational)[name],pgx.CopyFromSlice(unit.rows,func(i int)([]any,error){
                 if spanIndex>=len(unit.spans){return nil,errors.New("C1 bulk SQL: exhausted COPY spans")}
                 span:=unit.spans[spanIndex]
                 index:=span.start+offset

@@ -24,13 +24,12 @@ func relationalCells(table string,row []any)([]string,[]any,error){
  if !ok{return nil,nil,fmt.Errorf("relational projection not implemented for %s",table)}
  legacy:=Schema[table]
  if len(row)!=len(legacy)+len(extras){return nil,nil,fmt.Errorf("relational %s invalid row width %d",table,len(row))}
- names:=make([]string,0,len(row))
  cells:=make([]any,0,len(row))
  for i,name:=range legacy{
   if relationalRawColumn(name){continue}
-  names=append(names,name);cells=append(cells,row[i])
+  cells=append(cells,row[i])
  }
- return append(names,extras...),append(cells,row[len(legacy):]...),nil
+ return RelationalSchema[table],append(cells,row[len(legacy):]...),nil
 }
 
 // Two bits per nullable typed address/time source distinguish sentinel
@@ -40,3 +39,16 @@ func relationalTextState(values ...string)int64{
  for i,s:=range values{var n int64;switch s{case "":n=1;case "not_known":n=2;case "no_record":n=3};state|=n<<uint(2*i)}
  return state
 }
+
+ // RelationalSchema is immutable after package initialization. The live
+ // database catalog must match this explicit roster before any writes.
+ var RelationalSchema=func()map[string][]string{
+  m:=make(map[string][]string)
+  for table,extra:=range relationalExtras{
+   var names []string
+   for _,name:=range Schema[table]{if !relationalRawColumn(name){names=append(names,name)}}
+   m[table]=append(names,extra...)
+  }
+  for table,names:=range relationalChildren{m[table]=names}
+  return m
+ }()

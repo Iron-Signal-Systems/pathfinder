@@ -8,6 +8,7 @@ import (
     "errors"
     "fmt"
     "math"
+    "math/big"
     "net"
     "net/netip"
     "path/filepath"
@@ -34,6 +35,7 @@ var localCopyOrder = []string{
 type LocalPGWriter struct {
     conn *pgx.Conn
     types map[string][]uint32
+    relational bool
 }
 
 type LocalCommitResult struct {
@@ -45,7 +47,7 @@ type LocalCommitResult struct {
 // OpenLocalPGWriter uses only a local Unix socket and explicit clone-only
 // authorization. Native peer authentication is expected; no password or
 // TCP fallback is permitted. Each worker exclusively owns its connection.
-func OpenLocalPGWriter(ctx context.Context,socket,role,authorization string)(*LocalPGWriter,error){
+func OpenLocalPGWriter(ctx context.Context,socket,role,authorization string,relational ...bool)(*LocalPGWriter,error){
     if ctx==nil || authorization!=CloneWriteAuthorization ||
         !localSocketPath.MatchString(socket) || filepath.Clean(socket)!=socket ||
         !localSQLRole.MatchString(role) {
@@ -68,7 +70,7 @@ func OpenLocalPGWriter(ctx context.Context,socket,role,authorization string)(*Lo
     }
     conn,err:=pgx.ConnectConfig(ctx,cfg)
     if err!=nil{return nil,err}
-    w:=&LocalPGWriter{conn:conn,types:map[string][]uint32{}}
+    w:=&LocalPGWriter{conn:conn,types:map[string][]uint32{},relational:len(relational)==1&&relational[0]}
     if err=w.preflight(ctx,role);err!=nil{
         _=conn.Close(context.Background())
         return nil,err
@@ -98,9 +100,9 @@ func(w *LocalPGWriter)preflight(ctx context.Context,role string)error{
     `).Scan(&db,&user,&safe)
     if err!=nil{return err}
     if db!=CloneDatabase||user!=role||!safe{return errors.New("C1 local SQL: unsafe clone/role/session")}
-    tables:=append([]string{"sensor_segment","sensor_batch","sensor_batch_index_completion"},localCopyOrder...)
+    tables:=append([]string{"sensor_segment","sensor_batch","sensor_batch_index_completion"},localOrder(w.relational)...)
     if err=localCatalogPrivileges(ctx,w.conn,tables,true);err!=nil{return err}
-    w.types,err=localCatalogTypes(ctx,w.conn)
+    w.types,err=localCatalogTypes(ctx,w.conn,w.relational)
     if err!=nil{return err}
     return nil
 }
@@ -109,7 +111,7 @@ func localSupportedType(oid uint32)bool{
     switch oid{
     case pgtype.TextOID,pgtype.VarcharOID,pgtype.BPCharOID,
         pgtype.Int4OID,pgtype.Int8OID,pgtype.BoolOID,pgtype.UUIDOID,
-        pgtype.TimestamptzOID,pgtype.InetOID,pgtype.MacaddrOID,pgtype.JSONBOID:
+        pgtype.TimestamptzOID,pgtype.InetOID,pgtype.MacaddrOID,pgtype.JSONBOID,pgtype.TextArrayOID,pgtype.NumericOID:
         return true
     }
     return false
@@ -188,7 +190,10 @@ func localNativeCopyValue(cache localValueCache,oid uint32,v any)(any,error){
         if oid==pgtype.Int8OID{return x,nil}
         if oid==pgtype.Int4OID&&x>=math.MinInt32&&x<=math.MaxInt32{return int32(x),nil}
     case uint64:
+        if oid==pgtype.NumericOID{return pgtype.Numeric{Int:new(big.Int).SetUint64(x),Valid:true},nil}
         if x<=math.MaxInt64{return localNativeCopyValue(cache,oid,int64(x))}
+    case []string:
+        if oid==pgtype.TextArrayOID{if x==nil{return nil,nil};return x,nil}
     case time.Time:
         if oid==pgtype.TimestamptzOID{return localPGTime(x),nil}
     case netip.Addr:
@@ -213,6 +218,7 @@ func localCopyRowBytes(table *sensorsor.Columns,i int)int{
             case nil:
             case string:n+=len(x)+32
             case json.RawMessage:n+=len(x)+1
+            case []string: n+=32;for _,s:=range x{n+=len(s)+4}
             default:n+=32
             }
         }
@@ -240,14 +246,14 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
     if w==nil||w.conn==nil||ctx==nil{return result,errors.New("C1 local SQL: missing worker")}
     if err=b.Validate();err!=nil{return result,err}
     base,err:=readbackBase(b.Stream);if err!=nil{return result,err}
+    if b.Evidence.IsRelational()!=w.relational{return result,errors.New("C1 local SQL: projection mode mismatch")}
     for name,table:=range b.Evidence.Tables{
-        allowed:=name==base || (base=="sensor_observation"&&(name=="sensor_dns_question"||name=="sensor_dns_record")) ||
-            (base=="sensor_identity_snapshot"&&name=="sensor_identity_endpoint")
+        allowed:=localAllowedTable(base,name,w.relational)
         if !allowed||table==nil||table.Table!=name||len(table.Names)!=len(w.types[name]){
             return result,fmt.Errorf("C1 local SQL: invalid projection table %s",name)
         }
         if b.Evidence.IsNative()!=(table.NativeRows!=nil)|| (table.NativeRows!=nil&&len(table.Rows)!=0){return result,errors.New("C1 local SQL: mixed native and historical projection")}
-        for i,col:=range sensorsor.Schema[name]{if table.Names[i]!=col{return result,errors.New("C1 local SQL: column order changed")}}
+        for i,col:=range localSchema(w.relational)[name]{if table.Names[i]!=col{return result,errors.New("C1 local SQL: column order changed")}}
     }
     parent:=b.Evidence.Tables[base]
     if parent==nil||parent.RowCount()!=b.Evidence.Count{return result,errors.New("C1 local SQL: incomplete parent projection")}
@@ -295,7 +301,7 @@ func(w *LocalPGWriter)Commit(ctx context.Context,b sensorsor.BatchSQL)(result Lo
        int64(b.Bytes),int64(b.Evidence.Count),localPGTime(b.PreservedAt),b.Reference,b.SegmentUUID,
        localPGTime(b.Evidence.First),localPGTime(b.Evidence.Last));err!=nil{return result,err}
     cache:=make(localValueCache)
-    for _,name:=range localCopyOrder{
+    for _,name:=range localOrder(w.relational){
         table:=b.Evidence.Tables[name]
         if table==nil{continue}
         oids:=w.types[name]

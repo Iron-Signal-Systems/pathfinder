@@ -25,9 +25,10 @@ type LocalPGVerifier struct {
     conn *pgx.Conn
     role string
     types map[string][]uint32
+    relational bool
 }
 
-func OpenLocalPGVerifier(ctx context.Context,socket,role string)(*LocalPGVerifier,error){
+func OpenLocalPGVerifier(ctx context.Context,socket,role string,relational ...bool)(*LocalPGVerifier,error){
     if ctx==nil||!localSocketPath.MatchString(socket)||filepath.Clean(socket)!=socket||!localSQLRole.MatchString(role){
         return nil,errors.New("C1 local B: explicit Unix socket and read-only role required")
     }
@@ -39,7 +40,7 @@ func OpenLocalPGVerifier(ctx context.Context,socket,role string)(*LocalPGVerifie
         "standard_conforming_strings":"on","default_transaction_read_only":"on"}
     c,err:=pgx.ConnectConfig(ctx,cfg)
     if err!=nil{return nil,err}
-    v:=&LocalPGVerifier{conn:c,role:role}
+    v:=&LocalPGVerifier{conn:c,role:role,relational:len(relational)==1&&relational[0]}
     v.types,err=v.catalog(ctx)
     if err!=nil{_ = c.Close(context.Background());return nil,err}
     return v,nil
@@ -69,9 +70,9 @@ func(v *LocalPGVerifier)catalog(ctx context.Context)(map[string][]uint32,error){
       )`).Scan(&db,&role,&safe)
     if err!=nil{return nil,err}
     if db!=CloneDatabase||role!=v.role||!safe{return nil,errors.New("C1 local B: unsafe clone or verifier privileges")}
-    tables:=append([]string{"sensor","sensor_segment","sensor_batch","sensor_batch_index_completion"},localCopyOrder...)
+    tables:=append([]string{"sensor","sensor_segment","sensor_batch","sensor_batch_index_completion"},localOrder(v.relational)...)
     if err=localCatalogPrivileges(ctx,v.conn,tables,false);err!=nil{return nil,err}
-    return localCatalogTypes(ctx,v.conn)
+    return localCatalogTypes(ctx,v.conn,v.relational)
 }
 
 func(v *LocalPGVerifier)VerifyFinalCatalog(ctx context.Context)error{
@@ -160,9 +161,17 @@ func localBEqualCell(types *pgtype.Map,oid uint32,val any,actual,scratch []byte)
 
 // Order by source ordinal rather than database insertion order. Child
 // ordering reproduces the projector's parent, section and child ordinals.
-func localBQuery(name string)(string,error){
-    table,ok:=sqlReadback[name];if !ok{return "",errors.New("C1 local B: unsupported table")}
-    cols:=sensorsor.Schema[name]
+func localBQuery(name string,mode ...bool)(string,error){
+    relational:=len(mode)==1&&mode[0]
+    table,ok:=sqlReadback[name]
+    if relational {
+        switch name{
+        case "sensor_enrichment_name":table.join="JOIN pathfinder.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id";ok=true
+        case "sensor_health_interface","sensor_health_storage","sensor_health_lifecycle":table.join="JOIN pathfinder.sensor_health o ON d.health_id=o.health_id";ok=true
+        }
+    }
+    if !ok{return "",errors.New("C1 local B: unsupported table")}
+    cols:=localSchema(relational)[name]
     selectCols:=make([]string,len(cols))
     for i,c:=range cols{selectCols[i]="d."+c}
     where,order:="d.batch_id","d.record_ordinal"
@@ -170,6 +179,10 @@ func localBQuery(name string)(string,error){
     case "sensor_dns_question":where="o.batch_id";order="o.record_ordinal,d.question_ordinal"
     case "sensor_dns_record":where="o.batch_id";order="o.record_ordinal,CASE d.section WHEN 'answer' THEN 0 WHEN 'authority' THEN 1 WHEN 'additional' THEN 2 ELSE 3 END,d.record_ordinal"
     case "sensor_identity_endpoint":where="o.batch_id";order="o.record_ordinal,d.endpoint_ordinal"
+    case "sensor_enrichment_name":where="o.batch_id";order="o.record_ordinal,d.name_side,d.name_ordinal"
+    case "sensor_health_interface":where="o.batch_id";order="o.record_ordinal,d.interface_ordinal"
+    case "sensor_health_storage":where="o.batch_id";order="o.record_ordinal,d.storage_kind"
+    case "sensor_health_lifecycle":where="o.batch_id";order="o.record_ordinal,d.lifecycle_ordinal"
     }
     return "SELECT "+strings.Join(selectCols,",")+" FROM pathfinder."+name+" d "+table.join+
         " WHERE "+where+"=$1::text::uuid ORDER BY "+order,nil
@@ -178,11 +191,11 @@ func localBQuery(name string)(string,error){
 func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.BatchSQL,name string)error{
     table:=b.Evidence.Tables[name]
     if table!=nil{
-        if !sameReadbackSchema(table,name){return errors.New("C1 local B: invalid original column roster")}
+        if !localSameSchema(table,name,v.relational){return errors.New("C1 local B: invalid original column roster")}
         if b.Evidence.IsNative()!=(table.NativeRows!=nil)||(table.NativeRows!=nil&&len(table.Rows)!=0){return errors.New("C1 local B: mixed native and historical projection")}
     }
     expectedCount:=table.RowCount()
-    q,err:=localBQuery(name);if err!=nil{return err}
+    q,err:=localBQuery(name,v.relational);if err!=nil{return err}
     rows,err:=tx.Query(ctx,q,pgx.QueryResultFormats{pgtype.BinaryFormatCode},b.BatchUUID)
     if err!=nil{return err}
     defer rows.Close()
@@ -190,7 +203,7 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
     fields:=rows.FieldDescriptions()
     if len(fields)!=len(oids){return errors.New("C1 local B: SQL column count drift")}
     for j,f:=range fields{
-        if f.DataTypeOID!=oids[j]||f.Format!=pgtype.BinaryFormatCode||f.Name!=sensorsor.Schema[name][j]{
+        if f.DataTypeOID!=oids[j]||f.Format!=pgtype.BinaryFormatCode||f.Name!=localSchema(v.relational)[name][j]{
             return errors.New("C1 local B: SQL field type or format drift")
         }
     }
@@ -235,9 +248,8 @@ func(v *LocalPGVerifier)VerifyCommitted(ctx context.Context,b sensorsor.BatchSQL
     if err:=b.Validate();err!=nil{return err}
     base,err:=readbackBase(b.Stream);if err!=nil{return err}
     if parent:=b.Evidence.Tables[base];parent==nil||parent.RowCount()!=b.Evidence.Count{return errors.New("C1 local B: missing original parent rows")}
-    names:=[]string{base}
-    if base=="sensor_observation"{names=append(names,"sensor_dns_question","sensor_dns_record")}
-    if base=="sensor_identity_snapshot"{names=append(names,"sensor_identity_endpoint")}
+    if b.Evidence.IsRelational()!=v.relational{return errors.New("C1 local B: projection mode mismatch")}
+    names:=localFamilyTables(base,v.relational)
     ctx,cancel:=context.WithTimeout(ctx,maxWait);defer cancel()
     for{
         complete,err:=v.verifySnapshot(ctx,b,names)

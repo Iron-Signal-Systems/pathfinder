@@ -4,7 +4,6 @@ import (
     "context"
     "fmt"
 
-    "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
     "github.com/jackc/pgx/v5"
 )
 
@@ -43,16 +42,18 @@ func localCatalogPrivileges(ctx context.Context,conn *pgx.Conn,tables []string,w
 // Query the same column metadata for all seven COPY/readback relations in
 // one statement. Reconstruct the authoritative column order and fail
 // closed for missing or unsupported columns, just as per-table reads did.
-func localCatalogTypes(ctx context.Context,conn *pgx.Conn)(map[string][]uint32,error){
+func localCatalogTypes(ctx context.Context,conn *pgx.Conn,mode ...bool)(map[string][]uint32,error){
+    relational:=len(mode)==1&&mode[0]
+    order,schema:=localOrder(relational),localSchema(relational)
     rows,err:=conn.Query(ctx,`
         SELECT c.relname,a.attname,a.atttypid
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
         JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='pathfinder' AND c.relname::text=ANY($1::text[])
-          AND a.attnum>0 AND NOT a.attisdropped`,localCopyOrder)
+          AND a.attnum>0 AND NOT a.attisdropped`,order)
     if err!=nil{return nil,err}
     defer rows.Close()
-    catalog:=make(map[string]map[string]uint32,len(localCopyOrder))
+    catalog:=make(map[string]map[string]uint32,len(order))
     for rows.Next(){
         var table,col string
         var oid uint32
@@ -61,9 +62,14 @@ func localCatalogTypes(ctx context.Context,conn *pgx.Conn)(map[string][]uint32,e
         catalog[table][col]=oid
     }
     if err=rows.Err();err!=nil{return nil,err}
-    types:=make(map[string][]uint32,len(localCopyOrder))
-    for _,table:=range localCopyOrder{
-        for _,col:=range sensorsor.Schema[table]{
+    types:=make(map[string][]uint32,len(order))
+    for _,table:=range order{
+        if relational {
+            for col,oid:=range catalog[table]{
+                if col=="raw_record"||col=="raw_endpoint"||oid==114||oid==3802{return nil,fmt.Errorf("C1 relational SQL: forbidden JSON column %s.%s",table,col)}
+            }
+        }
+        for _,col:=range schema[table]{
             oid:=catalog[table][col]
             if !localSupportedType(oid){return nil,fmt.Errorf("C1 local SQL: unsupported %s.%s type %d",table,col,oid)}
             types[table]=append(types[table],oid)

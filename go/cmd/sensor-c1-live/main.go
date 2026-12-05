@@ -23,6 +23,7 @@ func main(){
  flag.IntVar(&o.MinWorkers,"min-workers",0,"minimum adaptive workers, default 1")
  flag.IntVar(&o.MaxWorkers,"max-workers",0,"maximum adaptive workers, default 16")
  flag.DurationVar(&o.PollInterval,"poll",5*time.Second,"reconciliation interval")
+ flag.BoolVar(&o.Relational,"relational-only",false,"require fresh relational-only SoR catalog")
  flag.Parse()
  fixed,adaptive:=false,false
  flag.Visit(func(f *flag.Flag){switch f.Name{case "workers":fixed=true;case "min-workers","max-workers":adaptive=true}})
