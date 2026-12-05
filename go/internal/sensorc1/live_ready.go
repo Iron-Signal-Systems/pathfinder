@@ -2,6 +2,7 @@ package sensorc1
 
 import(
  "bytes"
+ "context"
  "encoding/json"
  "errors"
  "fmt"
@@ -19,6 +20,7 @@ type LiveSensor struct{SensorID,SensorUUID string}
 // A and B call separately with their own read-only custody access.
 // No synthetic historical archive identity, SQL commit or ACK is issued.
 func PrepareLiveReady(directory,key string,sensor LiveSensor,independent bool,relational ...bool)(sensorsor.BatchSQL,error){
+ if len(relational)==1&&relational[0]{return prepareLiveRelational(context.Background(),directory,key,sensor,independent,0,0,nil)}
  var zero sensorsor.BatchSQL
  if !safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("C1 live: invalid registered sensor")}
  meta,body,err:=sensoringest.ReadReady(directory,key);if err!=nil{return zero,err}
@@ -32,21 +34,7 @@ func PrepareLiveReady(directory,key string,sensor LiveSensor,independent bool,re
  batchID:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
  in:=Input{SensorID:sensor.SensorID,SensorUUID:sensor.SensorUUID,Stream:meta.Stream,SchemaVersion:version,WireBatchID:meta.BatchID,BatchUUID:batchID,SegmentOrdinalStart:1,Payload:body}
  var evidence *sensorsor.Evidence
- if len(relational)==1&&relational[0]{
-  evidence=sensorsor.NewRelationalNative()
-  ctx:=sensorsor.Context{SensorUUID:sensor.SensorUUID,BatchUUID:batchID,StartOrdinal:1}
-  remaining:=body
-  for len(remaining)>0{
-   raw,rest,found:=bytes.Cut(remaining,[]byte{'\n'})
-   if !found||len(raw)==0||len(raw)>sensoringest.MaxRecordBytes||evidence.Count>=sensoringest.MaxBatchRecords||bytes.IndexByte(raw,'\r')>=0{return zero,errors.New("C1 live relational: invalid record framing")}
-   remaining=rest
-   ordinal:=int64(evidence.Count+1)
-   if meta.Stream==sensoringest.Observations{
-    if independent{err=evidence.AppendVerifiedV6Native(ctx,ordinal,raw,sensor.SensorID)}else{err=evidence.AppendV6Native(ctx,ordinal,raw,sensor.SensorID)}
-   }else{err=evidence.AppendValidatedNative(string(meta.Stream),ctx,ordinal,raw,sensor.SensorID)}
-   if err!=nil{return zero,err}
-  }
- }else if independent&&meta.Stream==sensoringest.Observations{
+ if independent&&meta.Stream==sensoringest.Observations{
   // B uses a separate source read and the V5 equivalence oracle rather
   // than A's V6 projector. Preserve exact original compact raw JSON.
   evidence=sensorsor.NewNativeBorrowedRaw()
