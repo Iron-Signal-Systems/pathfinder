@@ -43,6 +43,7 @@ type Runner struct {
  Budget *budget.Budget
  Store custody.Store
  Journal Journal
+ Receipts ReceiptStore
  Approve source.Approval
  OperationTimeout, JournalTimeout time.Duration
  StoredLimit, OverheadBytes int64
@@ -60,7 +61,7 @@ func(r Runner) Run(ctx context.Context,c source.Collection,a source.Adapter)(Res
 }
 func(r Runner) run(ctx context.Context,c source.Collection,a source.Adapter,fetch fetchFunc)(res Result,err error){
  res.State=NotAdmitted
- if r.Budget==nil||r.Journal==nil||r.Approve==nil||r.OperationTimeout<=0||r.JournalTimeout<=0||r.StoredLimit<1||r.StoredLimit>2<<30||r.OverheadBytes<1||!c.Enabled||c.CredentialRef!="" {return res,errors.New("invalid or unsupported acquisition configuration")}
+ if r.Budget==nil||r.Journal==nil||r.Receipts.Dir==""||r.Approve==nil||r.OperationTimeout<=0||r.JournalTimeout<=0||r.StoredLimit<1||r.StoredLimit>2<<30||r.OverheadBytes<1||!c.Enabled||c.CredentialRef!="" {return res,errors.New("invalid or unsupported acquisition configuration")}
  if err=source.Validate([]source.Collection{c},[]source.Adapter{a});err!=nil{return res,err}
  if err=ctx.Err();err!=nil{return res,err}
  if _,err=rand.Read(res.AttemptID[:]);err!=nil{return res,err}
@@ -75,6 +76,7 @@ func(r Runner) run(ctx context.Context,c source.Collection,a source.Adapter,fetc
  stop()
  outcome:=Outcome{CompletedAt:time.Now().UTC()}
  if fetchErr==nil{outcome.Artifact=&artifact;res.Artifact=&artifact}else{outcome.FailureClass="ACQUISITION_OR_CUSTODY_FAILED"}
+ if err=r.Receipts.Save(TerminalReceipt{attempt,outcome});err!=nil{res.State=Unresolved;return res,errors.New("terminal receipt persistence unresolved; reconcile attempt ID")}
  // A cancelled acquisition still needs a bounded terminal journal attempt.
  jctx,cancel=context.WithTimeout(context.WithoutCancel(ctx),r.JournalTimeout)
  err=r.Journal.Finish(jctx,attempt,outcome);cancel()
