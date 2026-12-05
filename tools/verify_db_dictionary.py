@@ -17,9 +17,9 @@ TABLE = re.compile(
     re.S,
 )
 COLUMN = re.compile(
-    r"^    ([a-z_][a-z_0-9]*) "
+    r"^\s+([a-z_][a-z_0-9]*) "
     r"(character\(64\)|timestamptz|timestamp with time zone|bigint|integer|"
-    r"boolean|macaddr|jsonb|uuid|inet|text)(?=\s|,|$)"
+    r"boolean|macaddr|jsonb|uuid|inet|numeric\(20,0\)|text\[\]|text)(?=\s|,|$)"
 )
 HEADING = re.compile(r"^### `pathfinder\.([a-z_]+)` — migration (\d{4})$", re.M)
 DOCUMENTED_COLUMN = re.compile(r"^\| `([a-z_][a-z_0-9]*)` \| `([^`]+)` \| (Required|Nullable) \|", re.M)
@@ -42,6 +42,29 @@ def main():
             if name in expected:
                 raise ValueError(f"duplicate CREATE TABLE {name}")
             expected[name] = (migration.name[:4], columns)
+
+    # 0011 is the effective relational sensor profile. Later migrations
+    # 0012–0014 change keys/checks/indexes/partition layout, not columns.
+    # Keep the original CREATE migration in the dictionary headings.
+    relational = (SQL / "0011-sensor-relational-only.sql").read_text()
+    for change in re.finditer(r"ALTER TABLE pathfinder\.(sensor_[a-z_]+)\n(.*?);", relational, re.S):
+        table, body = change.groups()
+        _, columns = expected[table]
+        for field in re.findall(r"DROP COLUMN (\w+)", body):
+            del columns[field]
+        for field, pgtype in re.findall(r"ALTER COLUMN (\w+) TYPE (numeric\(20,0\))", body):
+            columns[field] = (pgtype, columns[field][1])
+        for line in body.splitlines():
+            if not line.lstrip().startswith("ADD COLUMN "):
+                continue
+            declaration = "    " + line.lstrip().removeprefix("ADD COLUMN ")
+            match = COLUMN.match(declaration)
+            if match is None:
+                raise ValueError(f"unrecognized added column: {line}")
+            field, pgtype = match.groups()
+            if field in columns:
+                raise ValueError(f"duplicate added column {table}.{field}")
+            columns[field] = (pgtype, "Required" if "NOT NULL" in line else "Nullable")
 
     doc = DOC.read_text()
     heads = list(HEADING.finditer(doc))
