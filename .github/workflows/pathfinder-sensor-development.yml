@@ -206,12 +206,12 @@ jobs:
           done
           pg -c 'GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pathfinder_c1_verifier; GRANT SELECT, INSERT ON pathfinder.sensor_enrichment_name,pathfinder.sensor_health_interface,pathfinder.sensor_health_storage,pathfinder.sensor_health_lifecycle TO pathfinder_app;'
           pg <<'SQL'
-          DO $
+          DO $$
           BEGIN
             IF EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relname LIKE 'sensor_%' AND a.attnum>0 AND NOT a.attisdropped AND (a.atttypid IN ('json'::regtype,'jsonb'::regtype) OR a.attname IN ('raw_record','raw_endpoint'))) THEN
               RAISE EXCEPTION 'JSON column remains in sensor SoR';
             END IF;
-          END $;
+          END $$;
           SQL
       - name: Relational-only READY to final tables and independent B proof
         working-directory: go
@@ -219,7 +219,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATHFINDER_C1_PG_TEST_WRAPPER="$RUNNER_TEMP/pathfinder-c1-psql-wrapper"
-          go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18RelationalOnly
+          go test -tags pathfinder_pg18_integration -count=1 -v ./internal/sensorc1 -run '^TestActualPostgres18RelationalOnly$'
+      - name: Always destroy disposable PostgreSQL container
         if: always()
         shell: bash
         run: docker rm -fv pathfinder-c1-pg18 || true
