@@ -89,6 +89,7 @@ type DeliveryEvent struct{
  Err error
 }
 type DeliveryConfig struct{
+ BulkBytes int64
  Workers int
  PollInterval time.Duration
  RetryBackoff time.Duration
@@ -110,6 +111,7 @@ func(p *Pool) RunDelivery(ctx context.Context,c DeliveryConfig,transport Deliver
  if ctx==nil||transport==nil||c.Workers<1||c.Workers>16||c.PollInterval<=0||c.RetryBackoff<=0||c.TransferTimeout<=0{
   return errors.New("sender: invalid delivery schedule")
  }
+ if c.BulkBytes!=0{return p.runBulkDelivery(ctx,c,transport)}
  p.mu.Lock()
  if p.lock==nil||p.delivering{p.mu.Unlock();return errors.New("sender: delivery pool not available")}
  p.delivering=true;p.admissionChanges=make(map[string]pendingHeader);p.admissionReset=true;p.admissionWake=make(chan struct{},1);wake:=p.admissionWake;p.mu.Unlock()

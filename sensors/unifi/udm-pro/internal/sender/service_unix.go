@@ -69,7 +69,7 @@ func(c *serviceCounters) delivery(e DeliveryEvent){
  if e.Err!=nil{l.DeliveryFailures++;l.LastDeliveryError=errorClass(e.Err);return}
  l.DeliverySettled++;l.DeliveryRecords+=uint64(e.Descriptor.RecordCount)
  if e.Receipt.AlreadyPreserved{l.DuplicateReceipts++}
- l.LastDeliveryError=""
+ // Retain the last failure class even after successful retry.
 }
 func(c *serviceCounters) rollover(e RolloverEvent){
  c.mu.Lock();defer c.mu.Unlock()

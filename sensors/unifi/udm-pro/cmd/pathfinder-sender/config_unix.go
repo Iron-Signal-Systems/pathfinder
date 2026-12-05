@@ -23,6 +23,7 @@ type Config struct{
  ReleaseBytes map[string]int64 `json:"release_bytes"`
  PoolBytes int64 `json:"pool_bytes"`
  Workers int `json:"workers"`
+ BulkBytes int64 `json:"bulk_bytes,omitempty"`
  RolloverSeconds int64 `json:"rollover_seconds"`
  PollSeconds int64 `json:"poll_seconds"`
  RetrySeconds int64 `json:"retry_seconds"`
@@ -57,6 +58,7 @@ func(c Config) validate()error{
  !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||!validPath(c.CRLCheckpoint)||c.CRLCheckpoint==c.ReceiverCRL||c.CRLCheckpoint==c.Certificate||c.CRLCheckpoint==c.PrivateKey||c.CRLCheckpoint==c.TrustCA||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
   return errors.New("invalid sender configuration")
  }
+ if c.BulkBytes!=0&&(c.BulkBytes<8<<20||c.BulkBytes>128<<20||c.Workers!=1||c.TimeoutSeconds<60||c.TimeoutSeconds>1800){return errors.New("bulk requires 8..128 MiB, one streaming worker, timeout 60..1800 seconds")}
  if c.ReceiverIntermediates!=""&&!validPath(c.ReceiverIntermediates){return errors.New("invalid receiver intermediate path")}
  if c.CRLSourceURL!=""{
   u,err:=url.Parse(c.CRLSourceURL)
