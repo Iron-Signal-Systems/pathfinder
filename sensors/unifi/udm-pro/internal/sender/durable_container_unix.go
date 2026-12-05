@@ -8,6 +8,7 @@ import (
  "os"
  "path/filepath"
  "syscall"
+ "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
@@ -17,6 +18,7 @@ import (
 type DurableContainer struct {
  Path string
  Plan bulk.Plan
+ StagedAt time.Time
 }
 
 // OpenDurableContainer reads only the manifest and stat metadata.
@@ -28,7 +30,7 @@ func OpenDurableContainer(path string, limit int64)(DurableContainer,error){
  if !info.Mode().IsRegular()||info.Size()<1||info.Size()>limit||info.Mode().Perm()&0077!=0{return zero,ErrConflict}
  p,err:=bulk.ReadManifest(f,limit);if err!=nil{return zero,err}
  if p.WireBytes!=info.Size()||filepath.Base(path)!=p.ID+".bulk"{return zero,ErrConflict}
- return DurableContainer{Path:path,Plan:p},nil
+ return DurableContainer{Path:path,Plan:p,StagedAt:info.ModTime().UTC()},nil
 }
 
 // PublishDurableContainer checks encoded hashes while writing, then syncs
@@ -62,7 +64,7 @@ func PublishDurableContainer(root string,limit int64,budget *VolumeBudget,m bulk
  if err=(&Pool{root:root}).syncDir();err!=nil{return out,err}
  if err=os.Remove(f.Name());err!=nil{return out,err}
  if err=(&Pool{root:root}).syncDir();err!=nil{return out,err}
- return DurableContainer{Path:dest,Plan:p},nil
+ return OpenDurableContainer(dest,limit)
 }
 
 // Open returns one sequential reader of the already framed body. Recheck

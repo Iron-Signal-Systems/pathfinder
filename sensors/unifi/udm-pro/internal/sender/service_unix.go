@@ -37,6 +37,7 @@ type ServiceStatus struct{
  SnapshotComplete bool `json:"snapshot_complete"`
  SnapshotError string `json:"snapshot_error,omitempty"`
  Lanes []LaneStatus `json:"lanes"`
+ Containers *ContainerStatus `json:"containers,omitempty"`
 }
 type ServiceConfig struct{
  Delivery DeliveryConfig

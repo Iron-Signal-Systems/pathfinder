@@ -52,18 +52,20 @@ func run(args []string)error{
  path:=flags.String("config","","sender JSON configuration")
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
  check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
+ migrate:=flags.Bool("migrate-container-pool",false,"offline resumable legacy pool conversion; no network or producer stop")
  producerPath:=flags.String("producer-config","","compare shared settings with managed producer configuration")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
+ if *migrate&&(*check||c.BulkBytes==0){return errors.New("migration requires bulk configuration and excludes check-config")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
  if *producerPath!=""{if err=verifyProducerConfig(c,*producerPath);err!=nil{return err}}
  client:=&credentialManager{config:c,checkOnly:*check}
- if err=client.refresh();err!=nil{
+ if !*migrate{if err=client.refresh();err!=nil{
   if *check||c.CRLSourceURL==""{return err}
   fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_PKI_SUSPENDED: awaiting current signed CRL or credentials")
- };defer client.Close()
+ }};defer client.Close()
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_CONFIG_PASS network=false custody=false");return nil}
  // Existing managed producer directories must be initialized first. No
  // legacy ring adoption, active-writer ownership, or capture sockets.
@@ -86,30 +88,44 @@ func run(args []string)error{
   if err=s.VerifyManagedOrigin(active);err!=nil{return err}
   lanes=append(lanes,s)
  }
- var p *sender.Pool
- recoveryStarted:=time.Now()
- if c.BulkBytes!=0{
-  fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_RECOVERY_START mode=bulk_metadata")
-  p,err=sender.OpenBulkPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget,c.SensorID)
- }else{
-  p,err=sender.OpenPoolWithBudget(filepath.Join(c.Root,"pool"),c.PoolBytes,budget)
-  if err==nil{err=p.VerifyManagedPoolSensor(c.SensorID)}
- }
- if err!=nil{if p!=nil{return errors.Join(err,p.Close())};return err}
- if c.BulkBytes!=0{fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_RECOVERY_PASS mode=bulk_metadata elapsed_ms=%d pending_payload_reads=0\n",time.Since(recoveryStarted).Milliseconds())}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ poolRoot:=filepath.Join(c.Root,"pool")
+ if *migrate{
+  fmt.Fprintln(os.Stderr,"PATHFINDER_CONTAINER_MIGRATION_START")
+  progress,err:=sender.MigrateContainerPool(ctx,poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID,func(p sender.MigrationProgress){
+   fmt.Fprintf(os.Stderr,"PATHFINDER_CONTAINER_MIGRATION_PROGRESS members=%d receipts=%d containers=%d encoded_bytes=%d records=%d\n",p.PendingMembers,p.LegacyReceipts,p.Containers,p.EncodedBytes,p.Records)
+  })
+  if err!=nil{return err}
+  fmt.Fprintf(os.Stderr,"PATHFINDER_CONTAINER_MIGRATION_PASS members=%d receipts=%d containers=%d encoded_bytes=%d records=%d\n",progress.PendingMembers,progress.LegacyReceipts,progress.Containers,progress.EncodedBytes,progress.Records)
+  return nil
+ }
+ recoveryStarted:=time.Now()
+ var p *sender.Pool
+ var containers *sender.ContainerPool
+ if c.BulkBytes!=0{
+  fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_RECOVERY_START mode=durable_container")
+  containers,err=sender.OpenContainerPool(poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID)
+  if err!=nil{return err}
+  fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_RECOVERY_PASS mode=durable_container elapsed_ms=%d pending_payload_reads=0\n",time.Since(recoveryStarted).Milliseconds())
+ }else{
+  p,err=sender.OpenPoolWithBudget(poolRoot,c.PoolBytes,budget)
+  if err==nil{err=p.VerifyManagedPoolSensor(c.SensorID)}
+  if err!=nil{if p!=nil{return errors.Join(err,p.Close())};return err}
+ }
  pkiCtx,pkiStop:=context.WithCancel(ctx)
  pkiDone:=make(chan struct{})
  go func(){defer close(pkiDone);client.maintain(pkiCtx)}()
  enc:=json.NewEncoder(os.Stdout)
- err=p.RunService(ctx,sender.ServiceConfig{
+ serviceConfig:=sender.ServiceConfig{
   Delivery:sender.DeliveryConfig{BulkBytes:c.BulkBytes,Workers:c.Workers,PollInterval:secs(c.PollSeconds),RetryBackoff:secs(c.RetrySeconds),TransferTimeout:secs(c.TimeoutSeconds)},
   Rollover:sender.RolloverConfig{Interval:secs(c.RolloverSeconds),MaxReleasesPerIteration:c.MaxReleases,MaxReceiptsPerIteration:c.MaxReceipts},
   HealthInterval:secs(c.HealthSeconds),Emit:func(st sender.ServiceStatus)error{
    return enc.Encode(struct{sender.ServiceStatus; PKI credentialStatus `json:"pki"`}{st,client.status()})
   },
- },client,lanes...)
+ }
+ if containers!=nil{err=containers.RunContainerService(ctx,serviceConfig,client,lanes...)}else{err=p.RunService(ctx,serviceConfig,client,lanes...)}
  pkiStop();<-pkiDone
+ if containers!=nil{return errors.Join(err,containers.Close())}
  return errors.Join(err,p.Close())
 }
 func main(){if err:=run(os.Args[1:]);err!=nil{fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_FAILED: %v\n",err);os.Exit(1)}}

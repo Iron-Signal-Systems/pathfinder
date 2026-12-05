@@ -48,6 +48,7 @@ type ContainerPool struct {
  limit,wireLimit int64
  budget *VolumeBudget
  lock *os.File
+ running bool
  fault error
  compactAfter string
  used,reserved int64
@@ -78,6 +79,7 @@ func(p *ContainerPool) Close()error{
  p.publishMu.Lock();defer p.publishMu.Unlock()
  p.mu.Lock();defer p.mu.Unlock()
  if p.lock==nil{return nil}
+ if p.running{return errors.New("sender: stop container service before closing pool")}
  err:=p.lock.Close();p.lock=nil;return err
 }
 func(p *ContainerPool) valid()error{
@@ -224,9 +226,12 @@ func(p *ContainerPool) PendingContainers()([]DurableContainer,error){
  if err:=p.valid();err!=nil{return nil,err}
  out:=make([]DurableContainer,0,len(p.pending))
  for _,c:=range p.pending{out=append(out,c)}
- // Manifest IDs provide a stable order independent of map iteration.
- // Runtime can add an age/stream policy without touching payloads.
- sort.Slice(out,func(i,j int)bool{return out[i].Plan.ID<out[j].Plan.ID})
+ // Oldest first, with a stable tie-breaker. Never let a new release
+ // indefinitely displace a retained outage container.
+ sort.Slice(out,func(i,j int)bool{
+  if out[i].StagedAt.Equal(out[j].StagedAt){return out[i].Plan.ID<out[j].Plan.ID}
+  return out[i].StagedAt.Before(out[j].StagedAt)
+ })
  return out,nil
 }
 
