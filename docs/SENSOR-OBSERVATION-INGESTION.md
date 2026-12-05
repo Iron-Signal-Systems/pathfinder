@@ -44,4 +44,4 @@ Sensor health and capture coverage are evidence. Missing observations under inco
 
 ## Acceptance and deployment
 
-See [backend architecture](PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md), [receiver security](SENSOR-RECEIVER-DEVELOPMENT.md), [acceptance gates](SENSOR-SOR-ACCEPTANCE.md) and [C220 deployment](../deploy/sensor-v6-c220/INSTALL.md). No production release or sensor readiness is implied.
+See [backend architecture](EVIDENCE-BACKEND-ARCHITECTURE.md), [receiver security](SENSOR-RECEIVER.md), [acceptance gates](SENSOR-SOR-ACCEPTANCE.md) and [C220 deployment](../deploy/sensor-v6-c220/INSTALL.md). No production release or sensor readiness is implied.

@@ -1,4 +1,4 @@
-# Pathfinder V6 backend architecture
+# Pathfinder backend architecture
 
 **Current development deployment:** C220, FreeBSD 15.1, PostgreSQL 18.6, isolated `pathfinder_c1_clone`. No production release or sensor acceptance implied.
 
@@ -45,17 +45,17 @@ flowchart TB
  N --> P
  subgraph RJ["pathfinder-receiver · 172.20.10.11"]
  R["Receiver · TCP 9443 mTLS"]
- Q["/var/db/pathfinder-v6-ready"]
+ Q["Receiver-owned READY custody"]
  R --> Q
- M["/mnt/pathfinder-v6-verified"]
+ M["Read-only verification proof mount"]
  M --> R
  end
  subgraph SJ["pathfinder-sor · 172.20.10.12"]
  P["PostgreSQL 18.6 · Unix /tmp"]
- A["A · pf-c1-sor"]
- B["B · pf-c1-verifier"]
- QR["/mnt/pathfinder-v6-ready"]
- V["/var/db/pathfinder-v6-verified"]
+ A["A · evidence writer"]
+ B["B · read-only verifier"]
+ QR["Read-only READY mount"]
+ V["Verifier-owned proof custody"]
  QR --> A
  QR --> B
  A --> P
@@ -67,7 +67,7 @@ flowchart TB
  H -->|persistent pgdata / pgwal| P
 ```
 
-Both jails depend on net-core; both mount persistent host directories before rc startup. No circular dependency on peer service initialization. A/B require NETWORKING and postgresql. READY is receiver-owned, proof directory B-owned, private 0700 state directories independent. No archive mounted in SoR. Service logs are root-owned. See [deployment](../deploy/sensor-v6-c220/INSTALL.md).
+Both jails depend on net-core; both mount persistent host directories before rc startup. No circular dependency on peer service initialization. A/B require NETWORKING and postgresql. READY is receiver-owned, proof directory B-owned, private 0700 state directories independent. No archive mounted in SoR. Service logs are root-owned. Exact current service names, filesystem paths, database and role identifiers are defined in [deployment](../deploy/sensor-v6-c220/INSTALL.md).
 
 ## Operating limits and acceptance
 

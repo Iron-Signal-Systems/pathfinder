@@ -6,7 +6,7 @@ The roadmap defines current implementation and remaining acceptance work. The ev
 
 ## Current backend milestone
 
-The V6 receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) and [acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
+The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
 
 ## Product Objective
 
@@ -162,7 +162,7 @@ Sighting != attribution
 
 ### 1.8 Sensor Ingestion Contract — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody, exact original replay and durable receipt. See [receiver contract](docs/SENSOR-RECEIVER-DEVELOPMENT.md).
+Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody, exact original replay and durable receipt. See [receiver contract](docs/SENSOR-RECEIVER.md).
 
 ### 1.9 Sensor Evidence SoR — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 

@@ -1,6 +1,6 @@
 # Pathfinder evidence backend acceptance
 
-The current V6 backend is integrated into main and has been exercised on C220 in the isolated PostgreSQL 18 development clone. Acceptance does not authorize a production release or certify the sensor implementation.
+The current backend is integrated into main and has been exercised on C220 in the isolated PostgreSQL 18 development clone. Acceptance does not authorize a production release or certify the sensor implementation.
 
 | Gate | Current status |
 |---|---|
