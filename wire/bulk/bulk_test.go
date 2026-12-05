@@ -90,3 +90,30 @@ func TestNear256MiBStreaming(t *testing.T){
  if n!=len(m.Members){t.Fatal("missing member")}
  t.Logf("BULK_NEAR_256_MIB_PASS wire_bytes=%d members=%d records=%d seconds=%.3f",plan.WireBytes,n,plan.Records,time.Since(started).Seconds())
 }
+
+func TestFrameDecodeAndOriginalVerificationBoundaries(t *testing.T){
+ raw:=[]byte("{}\n")
+ d:=desc("split",raw)
+ var gzbuf bytes.Buffer
+ gz:=gzip.NewWriter(&gzbuf)
+ if _,err:=gz.Write(raw);err!=nil{t.Fatal(err)}
+ if err:=gz.Close();err!=nil{t.Fatal(err)}
+ encoded:=gzbuf.Bytes()
+ h:=sha256.Sum256(encoded)
+ d.Encoding="gzip";d.EncodedSHA256=hex.EncodeToString(h[:]);d.EncodedBytes=len(encoded)
+ got,err:=DecodeMemberPayload(d,encoded)
+ if err!=nil||!bytes.Equal(got,raw){t.Fatal(err)}
+ bad:=d;bad.PayloadSHA256=hex.EncodeToString(make([]byte,32))
+ if _,err=DecodeMemberPayload(bad,encoded);err!=nil{t.Fatal("partial decode unexpectedly checked original hash",err)}
+ if _,err=DecodeMember(bad,encoded);err==nil{t.Fatal("full decode accepted false original digest")}
+ bad=d;bad.RecordCount=2
+ if _,err=DecodeMember(bad,encoded);err==nil{t.Fatal("full decode accepted false count")}
+ corrupt:=append([]byte(nil),encoded...);corrupt[len(corrupt)-1]^=1
+ if _,err=DecodeMemberPayload(d,corrupt);err==nil{t.Fatal("encoded corruption accepted")}
+ h=sha256.Sum256(corrupt);bad=d;bad.EncodedSHA256=hex.EncodeToString(h[:])
+ if _,err=DecodeMemberPayload(bad,corrupt);err==nil{t.Fatal("gzip checksum corruption accepted with matching encoded hash")}
+ p,err:=BuildPlan(Manifest{Members:[]Descriptor{d}},MaxWireBytes);if err!=nil{t.Fatal(err)}
+ if err=ReadMemberFrames(bytes.NewReader(corrupt),p,func(d Descriptor,b []byte)error{
+  _,e:=DecodeMemberPayload(d,b);return e
+ });err==nil{t.Fatal("worker accepted corrupt frame")}
+}

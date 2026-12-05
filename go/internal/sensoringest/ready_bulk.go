@@ -57,14 +57,17 @@ func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a
  }
  prepare:=func(d bulk.Descriptor,encoded []byte,slot *pendingReady)error{
   if err:=ctx.Err();err!=nil{return err}
-  raw,err:=bulk.DecodeMember(d,encoded)
+  // Frame decoding checks the encoded hash and size; prepareReady
+  // checks the original SHA256 and validates/counts every record.
+  // Neither hash nor count is accepted from the manifest alone.
+  raw,err:=bulk.DecodeMemberPayload(d,encoded)
   if err!=nil{return fmt.Errorf("%w: bulk member decoding",ErrInvalidBatch)}
   pending,err:=s.prepareReady(Batch{SensorID:d.SensorID,Stream:Stream(d.Stream),SchemaVersion:d.SchemaVersion,BatchID:d.BatchID,Payload:raw},d.PayloadSHA256,d.RecordCount)
   if err!=nil{return err}
   *slot=pending
   return nil
  }
- err:=bulk.ReadMembers(r,p,func(d bulk.Descriptor,encoded []byte)error{
+ err:=bulk.ReadMemberFrames(r,p,func(d bulk.Descriptor,encoded []byte)error{
   if err:=ctx.Err();err!=nil{return err}
   slot:=&group[n]
   n++

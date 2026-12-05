@@ -139,15 +139,27 @@ func ReadManifest(r io.Reader,limit int64)(Plan,error){
 // ReadMembers keeps at most one encoded member in memory, verifies its exact
 // hash, and rejects trailing bytes. A handler must NOT publish an aggregate
 // receipt until this succeeds and all members are durably preserved.
+// ReadMembers verifies every encoded member before invoking the visitor.
 func ReadMembers(r io.Reader,p Plan,visit func(Descriptor,[]byte)error)error{
+ if visit==nil{return errors.New("bulk: missing visitor")}
+ return ReadMemberFrames(r,p,func(d Descriptor,payload []byte)error{
+  h:=sha256.Sum256(payload)
+  if hex.EncodeToString(h[:])!=d.EncodedSHA256{return fmt.Errorf("bulk: encoded digest mismatch for member %s",d.BatchID)}
+  return visit(d,payload)
+ })
+}
+
+// ReadMemberFrames verifies framing and bounds, NOT member hashes.
+// The visitor owns each frame and MUST validate the encoded and original
+// evidence before publication. This permits a bounded receiver worker
+// to do the encoded hash once rather than on the serial reader as well.
+func ReadMemberFrames(r io.Reader,p Plan,visit func(Descriptor,[]byte)error)error{
  if r==nil||visit==nil{return errors.New("bulk: missing reader/visitor")}
  check,err:=BuildPlan(p.Manifest,MaxWireBytes)
  if err!=nil||check.ID!=p.ID||check.WireBytes!=p.WireBytes||check.RawBytes!=p.RawBytes||check.Records!=p.Records{return errors.New("bulk: invalid plan")}
  for _,d:=range check.Manifest.Members{
   payload:=make([]byte,d.EncodedBytes)
   if _,err=io.ReadFull(r,payload);err!=nil{return err}
-  h:=sha256.Sum256(payload)
-  if hex.EncodeToString(h[:])!=d.EncodedSHA256{return fmt.Errorf("bulk: encoded digest mismatch for member %s",d.BatchID)}
   if err=visit(d,payload);err!=nil{return err}
  }
  var b [1]byte
@@ -158,6 +170,19 @@ func ReadMembers(r io.Reader,p Plan,visit func(Descriptor,[]byte)error)error{
 // DecodeMember verifies the bounded original payload, including gzip
 // checksum and exact decoded length. Never trust manifest sizes alone.
 func DecodeMember(d Descriptor,encoded []byte)([]byte,error){
+ raw,err:=DecodeMemberPayload(d,encoded)
+ if err!=nil{return nil,err}
+ h:=sha256.Sum256(raw)
+ if hex.EncodeToString(h[:])!=d.PayloadSHA256||bytes.Count(raw,[]byte{'\n'})!=d.RecordCount{return nil,errors.New("bulk: raw digest/count mismatch")}
+ return raw,nil
+}
+
+// DecodeMemberPayload validates the descriptor, encoded SHA256, gzip
+// stream and exact decoded length/termination. The result is NOT fully
+// verified evidence: the receiver MUST independently validate the raw
+// SHA256 and record count before publication. DecodeMember is the
+// complete validation API for other callers.
+func DecodeMemberPayload(d Descriptor,encoded []byte)([]byte,error){
  if err:=d.validate();err!=nil{return nil,err}
  if len(encoded)!=d.EncodedBytes{return nil,errors.New("bulk: encoded length mismatch")}
  h:=sha256.Sum256(encoded)
@@ -169,8 +194,6 @@ func DecodeMember(d Descriptor,encoded []byte)([]byte,error){
   ce:=gz.Close();if err!=nil{return nil,err};if ce!=nil{return nil,ce}
  }
  if len(raw)!=d.PayloadBytes||len(raw)==0||raw[len(raw)-1]!='\n'{return nil,errors.New("bulk: raw length or termination mismatch")}
- h=sha256.Sum256(raw)
- if hex.EncodeToString(h[:])!=d.PayloadSHA256||bytes.Count(raw,[]byte{'\n'})!=d.RecordCount{return nil,errors.New("bulk: raw digest/count mismatch")}
  return raw,nil
 }
 
