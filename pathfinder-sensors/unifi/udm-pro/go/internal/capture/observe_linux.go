@@ -30,6 +30,10 @@ const (
 type nativeObservationWriter interface{
  WriteNativeObservation(*v6.Record,time.Time,[]byte)([]byte,error)
 }
+type nativeObservationGroupWriter interface{
+ WriteNativeObservations([]v6.Record,[]time.Time,[]byte,int)([]byte,int,int,error)
+}
+const nativeGroupRecords=64 // matches the bounded managed writer contract
 type capturedObservation struct {
 	Observation *observation.Observation
  Native v6.Record
@@ -136,6 +140,9 @@ func Observe(parent context.Context, options Options) error {
 	var resultErr error
 	var encodeBuffer []byte
  nativeOutput,_:=options.Output.(nativeObservationWriter)
+ groupedOutput,_:=options.Output.(nativeObservationGroupWriter)
+ var groupedRecords [nativeGroupRecords]v6.Record
+ var groupedTimes [nativeGroupRecords]time.Time
 
 	for {
 		select {
@@ -165,6 +172,35 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
+            // Drain only already queued records; no timer, new channel
+            // or waiting for a full group. Finite Count retains exact limits.
+            if native&&groupedOutput!=nil&&options.ObservationWriteBytes>0&&options.Count==0{
+                groupedRecords[0]=captured.Native;groupedTimes[0]=captured.At
+                size:=1
+                drain:
+                for size<nativeGroupRecords{
+                    select{
+                    case next,open:=<-observations:
+                        if !open{break drain}
+                        groupedRecords[size]=next.Native;groupedTimes[size]=next.At;size++
+                    default:break drain
+                    }
+                }
+                started:=time.Now()
+                var written,expired int
+                var groupErr error
+                encodeBuffer,written,expired,groupErr=groupedOutput.WriteNativeObservations(groupedRecords[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
+                clear(groupedRecords[:size])
+                if written>0{options.Metrics.addWrittenCount(written,time.Since(started));count+=written}
+                for i:=0;i<expired;i++{options.Metrics.addWriteFailure();options.Metrics.addDiscarded()}
+                if groupErr!=nil||written+expired!=size{
+                    if groupErr==nil{groupErr=fmt.Errorf("incomplete grouped write accounting")}
+                    options.Metrics.addWriteFailure()
+                    resultErr=fmt.Errorf("write observation group: %w",groupErr);writeEnabled=false;cancel()
+                    for i:=written+expired;i<size;i++{options.Metrics.addDiscarded()}
+                }
+                continue
+            }
             writeStarted:=time.Now()
             var writeErr error
             if native&&nativeOutput!=nil{
