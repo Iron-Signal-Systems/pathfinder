@@ -5,6 +5,10 @@ on:
       - dev/v6-backend-main-20261205
       - main
     paths:
+      - 'README.md'
+      - 'ROADMAP.md'
+      - 'AGENTS.md'
+      - 'deploy/README.md'
       - 'docs/**'
       - 'go/**'
       - 'wire/**'
@@ -14,6 +18,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'README.md'
+      - 'ROADMAP.md'
+      - 'AGENTS.md'
+      - 'deploy/README.md'
       - 'docs/**'
       - 'go/**'
       - 'wire/**'
@@ -51,6 +59,11 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Shared wire contract
+        working-directory: wire
+        run: |
+          GOWORK=off go test ./...
+          GOWORK=off go vet ./...
       - run: GOWORK=off go test ./...
       - run: GOWORK=off go vet ./...
       - run: GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver ./cmd/sensor-c1-live
