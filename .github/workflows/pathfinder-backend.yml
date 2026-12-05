@@ -2,10 +2,10 @@ name: Pathfinder backend documentation and build gates
 on:
   push:
     branches: [main]
-    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
+    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/**']
   pull_request:
     branches: [main]
-    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/pathfinder-backend.yml']
+    paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read
