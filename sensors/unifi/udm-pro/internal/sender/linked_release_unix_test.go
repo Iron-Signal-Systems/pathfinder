@@ -19,9 +19,9 @@ func TestLinkedReleaseCrashReplayAndSameInode(t *testing.T){
  if _,err=w.Write(raw);err!=nil{t.Fatal(err)}
  id:=w.id
  if err=w.sealLocked();err!=nil{t.Fatal(err)}
- facts,b,err:=w.readActiveFacts();if err!=nil||!bytes.Equal(raw,b){t.Fatal(facts,err)}
+ facts,proof,err:=w.readActiveFacts();if err!=nil||facts.PayloadSHA256!=digest(raw){t.Fatal(facts,err)}
  src,err:=os.Stat(w.path);if err!=nil{t.Fatal(err)}
- if err=s.publishLinkedRelease(w.path,facts,b,&w.releaseAdmission);err!=nil{t.Fatal(err)}
+ if err=s.publishLinkedRelease(w.path,facts,proof,&w.releaseAdmission);err!=nil{t.Fatal(err)}
  dst,err:=os.Stat(s.path(batchKey(facts.descriptor())))
  if err!=nil||!os.SameFile(src,dst){t.Fatal("payload copied rather than linked",err)}
  // Receiver settlement may precede producer unlink. The origin fence must
@@ -87,5 +87,35 @@ func TestLinkedModeReadsLegacySealedSource(t *testing.T){
  if err=w.Maintain(time.Now());err!=nil{t.Fatal(err)}
  if _,err=w.Write([]byte("{}\n"));err!=nil{t.Fatal(err)}
  if !w.linkedFormat{t.Fatal("new format not selected")}
+ if err=w.Close();err!=nil{t.Fatal(err)}
+}
+
+func TestLinkedStreamRejectsReplacementAfterProof(t *testing.T){
+ c,s:=activeFixture(t,1<<20);c.ManagedReceipts=true;c.LinkReleases=true
+ w,err:=OpenActiveWriter(c,s);if err!=nil{t.Fatal(err)}
+ if _,err=w.Write([]byte("{\"x\":1}\n"));err!=nil{t.Fatal(err)}
+ if err=w.sealLocked();err!=nil{t.Fatal(err)}
+ facts,proof,err:=w.readActiveFacts();if err!=nil{t.Fatal(err)}
+ original,err:=os.ReadFile(w.path);if err!=nil{t.Fatal(err)}
+ if err=os.Rename(w.path,w.path+".old");err!=nil{t.Fatal(err)}
+ if err=os.WriteFile(w.path,original,0600);err!=nil{t.Fatal(err)}
+ if err=s.publishLinkedRelease(w.path,facts,proof,&w.releaseAdmission);!errors.Is(err,ErrConflict){t.Fatal("replacement accepted",err)}
+ if err=os.Remove(w.path);err!=nil{t.Fatal(err)}
+ if err=os.Rename(w.path+".old",w.path);err!=nil{t.Fatal(err)}
+ if err=w.Close();err!=nil{t.Fatal(err)}
+}
+func TestLinkedStreamIndependentReplayExactBytes(t *testing.T){
+ c,s:=activeFixture(t,1<<20);c.ManagedReceipts=true;c.LinkReleases=true
+ w,err:=OpenActiveWriter(c,s);if err!=nil{t.Fatal(err)}
+ if _,err=w.Write([]byte("{\"x\":1}\n"));err!=nil{t.Fatal(err)}
+ if err=w.sealLocked();err!=nil{t.Fatal(err)}
+ facts,proof,err:=w.readActiveFacts();if err!=nil{t.Fatal(err)}
+ key:=s.path(batchKey(facts.descriptor()))
+ original,err:=os.ReadFile(w.path);if err!=nil{t.Fatal(err)}
+ altered:=append([]byte(nil),original...);altered[len(altered)-3]='2'
+ if err=os.WriteFile(key,altered,0600);err!=nil{t.Fatal(err)}
+ if err=s.publishLinkedRelease(w.path,facts,proof,&w.releaseAdmission);!errors.Is(err,ErrConflict){t.Fatal("changed copy accepted",err)}
+ if err=os.WriteFile(key,original,0600);err!=nil{t.Fatal(err)}
+ if err=s.publishLinkedRelease(w.path,facts,proof,&w.releaseAdmission);err!=nil{t.Fatal("exact copy rejected",err)}
  if err=w.Close();err!=nil{t.Fatal(err)}
 }

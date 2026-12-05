@@ -10,6 +10,8 @@ import(
  "errors"
  "os"
  "path/filepath"
+ "io"
+ "syscall"
 )
 
 // The fixed-size JSON header is padded with whitespace, which the existing
@@ -43,26 +45,34 @@ type sourceArtifact struct{
 func(w *ActiveWriter) sourceArtifact()sourceArtifact{
  return sourceArtifact{path:w.path,id:w.id,linked:w.linkedFormat,sealed:w.sealed,size:w.size,count:w.count}
 }
-func(w *ActiveWriter) readActiveFacts()(Release,[]byte,error){
+func(w *ActiveWriter) readActiveFacts()(Release,os.FileInfo,error){
  return w.spool.readSourceFacts(w.sourceArtifact())
 }
-func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,[]byte,error){
- max:=int64(MaxBatchBytes);if source.linked{max+=linkedPrefixBytes}
- raw,err:=readBounded(source.path,max);if err!=nil{return Release{},nil,err}
+func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,os.FileInfo,error){
+ f,err:=os.OpenFile(source.path,os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return Release{},nil,err}
+ defer f.Close()
+ info,err:=f.Stat();if err!=nil{return Release{},nil,err}
+ offset:=int64(0)
  var prefix []byte
- if source.linked{
-  if len(raw)<=linkedPrefixBytes{return Release{},nil,errors.New("sender: incomplete linked active payload")}
-  prefix,raw=raw[:linkedPrefixBytes],raw[linkedPrefixBytes:]
+ if source.linked{offset=linkedPrefixBytes}
+ if !info.Mode().IsRegular()||info.Size()<=offset||info.Size()-offset>int64(MaxBatchBytes){return Release{},nil,ErrConflict}
+ if source.linked&&source.sealed{
+  prefix=make([]byte,linkedPrefixBytes)
+  if _,err=io.ReadFull(f,prefix);err!=nil{return Release{},nil,err}
  }
- facts,err:=releaseFacts(s.sensor,s.stream,s.version,source.id,raw)
+ count,size,hash,err:=scanReleaseFacts(io.NewSectionReader(f,offset,info.Size()-offset),nil,MaxBatchRecords,int(info.Size()-offset))
  if err!=nil{return Release{},nil,err}
- // Active2 cannot have been published; its header may be repaired.
- // Sealed2 requires exact header equality with the verified payload.
+ facts:=Release{SensorID:s.sensor,Stream:s.stream,SchemaVersion:s.version,BatchID:source.id,PayloadSHA256:hash,PayloadBytes:size,RecordCount:count}
+ if err=facts.descriptor().validate();err!=nil{return Release{},nil,err}
+ // Only an unpublished active2 header may be repaired during recovery.
  if source.linked&&source.sealed{
   expected,err:=linkedHeader(facts)
   if err!=nil||!bytes.Equal(prefix,expected){return Release{},nil,ErrConflict}
  }
- return facts,raw,nil
+ after,err:=f.Stat();if err!=nil{return Release{},nil,err}
+ current,err:=os.Lstat(source.path);if err!=nil{return Release{},nil,err}
+ if !sameImmutableSource(info,after)||!sameImmutableSource(info,current){return Release{},nil,ErrConflict}
+ return facts,info,nil
 }
 // publishSealedSource has no access to live writer state. Its input must
 // be exclusively owned, sealed and fsynced. The caller retains the source
@@ -71,9 +81,9 @@ func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,[]byte,erro
 func(s *ReleaseSpool) publishSealedSource(source sourceArtifact,managed bool,admission *releaseAdmission)error{
  if !source.sealed||source.id==""{return ErrConflict}
  if source.linked{
-  facts,raw,err:=s.readSourceFacts(source);if err!=nil{return err}
+  facts,proof,err:=s.readSourceFacts(source);if err!=nil{return err}
   if facts.PayloadBytes!=source.size||facts.RecordCount!=source.count{return ErrConflict}
-  return s.publishLinkedRelease(source.path,facts,raw,admission)
+  return s.publishLinkedRelease(source.path,facts,proof,admission)
  }
  raw,err:=readBounded(source.path,MaxBatchBytes);if err!=nil{return err}
  if len(raw)!=source.size||bytes.Count(raw,[]byte{'\n'})!=source.count{return ErrConflict}
@@ -85,20 +95,36 @@ func(s *ReleaseSpool) publishSealedSource(source sourceArtifact,managed bool,adm
 // to the exclusive active writer. It adds only a directory entry, never
 // mutates payload bytes or overwrites a release identity. The caller unlinks
 // the source only after this durable publication returns.
-func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,raw []byte,admission *releaseAdmission)error{
- if filepath.Ext(source)!=".sealed2"||filepath.Base(source)!=r.BatchID+".sealed2"||len(raw)!=r.PayloadBytes||r.descriptor().validate()!=nil{return ErrConflict}
+func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,proof os.FileInfo,admission *releaseAdmission)error{
+ if filepath.Ext(source)!=".sealed2"||filepath.Base(source)!=r.BatchID+".sealed2"||proof==nil||r.descriptor().validate()!=nil{return ErrConflict}
  lock,err:=s.lock(".release-lock",false);if err!=nil{return err};defer lock.Close()
  o,err:=s.readOrigin();if err!=nil{return err}
  if err=o.verifyRoot(filepath.Dir(source));err!=nil{return err}
  if !o.outstanding(r.BatchID)||r.SensorID!=s.sensor||r.Stream!=s.stream||r.SchemaVersion!=s.version{return ErrConflict}
  key:=batchKey(r.descriptor())
- if prior,b,e:=s.readRelease(key);e==nil{
-  if prior!=r||!bytes.Equal(b,raw){return ErrConflict}
+ info,err:=os.Lstat(source);if err!=nil{return err}
+ need:=int64(linkedPrefixBytes)+int64(r.PayloadBytes)
+ if !sameImmutableSource(proof,info)||info.Size()!=need{return ErrConflict}
+ if f,prior,offset,existing,e:=s.openReleaseStream(key);e==nil{
+  defer f.Close()
+  if prior!=r{return ErrConflict}
+  // Ordinary crash replay is the same inode. A separately published
+  // exact copy must still prove byte equality, without buffering a batch.
+  if !os.SameFile(info,existing){
+   src,e:=os.OpenFile(source,os.O_RDONLY|syscall.O_NOFOLLOW,0);if e!=nil{return e}
+   defer src.Close()
+   opened,e:=src.Stat();if e!=nil{return e}
+   if !sameImmutableSource(info,opened){return ErrConflict}
+   if e=compareReleasePayloads(io.NewSectionReader(src,linkedPrefixBytes,int64(r.PayloadBytes)),io.NewSectionReader(f,offset,int64(r.PayloadBytes)),int64(r.PayloadBytes));e!=nil{return e}
+   end,e:=src.Stat();if e!=nil{return e}
+   if !sameImmutableSource(info,end){return ErrConflict}
+  }else if !sameImmutableSource(info,existing){return ErrConflict}
+  end,e:=f.Stat();if e!=nil{return e}
+  current,e:=os.Lstat(s.path(key));if e!=nil{return e}
+  currentSource,e:=os.Lstat(source);if e!=nil{return e}
+  if !sameImmutableSource(existing,end)||!sameImmutableSource(existing,current)||!sameImmutableSource(info,currentSource){return ErrConflict}
   return (&Pool{root:s.root}).syncDir()
  }else if !errors.Is(e,os.ErrNotExist){return e}
- info,err:=os.Lstat(source);if err!=nil{return err}
- need:=int64(linkedPrefixBytes+r.PayloadBytes)
- if !info.Mode().IsRegular()||info.Size()!=need{return ErrConflict}
  var used int64
  if admission!=nil&&admission.valid&&admission.upper<=s.limit&&need<=s.limit-admission.upper{
   used=admission.upper
@@ -111,6 +137,7 @@ func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,raw []byte,ad
  // The source blocks are already allocated. Reserve only metadata
  // overhead, not a second payload. The source file was fsynced at seal.
  err=s.budget.write(s.root,1,false,func()error{
+  current,e:=os.Lstat(source);if e!=nil{return e};if !sameImmutableSource(info,current){return ErrConflict}
   if err:=os.Link(source,s.path(key));err!=nil{return err}
   return (&Pool{root:s.root}).syncDir()
  })
@@ -141,4 +168,18 @@ func(w *ActiveWriter) sealFacts()(Release,error){
   PayloadSHA256:hex.EncodeToString(w.activeDigest.Sum(nil)),PayloadBytes:w.size,RecordCount:w.count}
  if err=facts.descriptor().validate();err!=nil{return Release{},err}
  return facts,nil
+}
+
+// Compare independent replay files in fixed chunks. Exact equality remains
+// stronger than merely accepting equal metadata or claimed digests.
+func compareReleasePayloads(a,b io.Reader,size int64)error{
+ var x,y [64<<10]byte
+ for size>0{
+  n:=int64(len(x));if size<n{n=size}
+  if _,err:=io.ReadFull(a,x[:int(n)]);err!=nil{return err}
+  if _,err:=io.ReadFull(b,y[:int(n)]);err!=nil{return err}
+  if !bytes.Equal(x[:int(n)],y[:int(n)]){return ErrConflict}
+  size-=n
+ }
+ return nil
 }

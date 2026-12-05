@@ -47,26 +47,35 @@ func releaseLine(data []byte,atEOF bool)(int,[]byte,error){
  if atEOF&&len(data)>0{return 0,nil,errors.New("sender: incomplete release")}
  return 0,nil,nil
 }
-func proveReleaseStream(r Release,raw io.Reader,compressed io.Writer)error{
+// scanReleaseFacts proves the entire byte stream, with bounded per-record
+// memory. expectedCount and expectedBytes bound both recovery and handoff.
+func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedBytes int)(count,size int,digest string,err error){
  h:=sha256.New()
  var target io.Writer=h
  if compressed!=nil{target=io.MultiWriter(h,compressed)}
- // Scanner pulls bounded chunks through the hash and compressor together.
- // The existing maximum record length is retained until the new wire
- // contract introduces an independent record safety limit.
  scan:=bufio.NewScanner(io.TeeReader(raw,target))
  scan.Buffer(make([]byte,64<<10),MaxBatchBytes+1)
  scan.Split(releaseLine)
- count:=0
  for scan.Scan(){
-  line:=bytes.TrimSpace(scan.Bytes())
-  if len(line)==0||line[0]!='{'||!json.Valid(line){return errors.New("sender: malformed release record")}
-  count++
-  if count>r.RecordCount{return ErrConflict}
+  record:=scan.Bytes()
+  line:=bytes.TrimSpace(record)
+  if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,0,"",errors.New("sender: malformed release record")}
+  if count>=expectedCount||len(record)+1>expectedBytes-size{return 0,0,"",ErrConflict}
+  size+=len(record)+1;count++
  }
- if err:=scan.Err();err!=nil{return err}
- if count!=r.RecordCount||hex.EncodeToString(h.Sum(nil))!=r.PayloadSHA256{return ErrConflict}
+ if err:=scan.Err();err!=nil{return 0,0,"",err}
+ if count==0||size!=expectedBytes{return 0,0,"",ErrConflict}
+ return count,size,hex.EncodeToString(h.Sum(nil)),nil
+}
+func proveReleaseStream(r Release,raw io.Reader,compressed io.Writer)error{
+ count,size,digest,err:=scanReleaseFacts(raw,compressed,r.RecordCount,r.PayloadBytes)
+ if err!=nil{return err}
+ if count!=r.RecordCount||size!=r.PayloadBytes||digest!=r.PayloadSHA256{return ErrConflict}
  return nil
+}
+
+func sameImmutableSource(a,b os.FileInfo)bool{
+ return a!=nil&&b!=nil&&a.Mode().IsRegular()&&b.Mode().IsRegular()&&os.SameFile(a,b)&&a.Size()==b.Size()&&a.ModTime().Equal(b.ModTime())
 }
 
 func truncateScratch(f *os.File,offset int64)error{
