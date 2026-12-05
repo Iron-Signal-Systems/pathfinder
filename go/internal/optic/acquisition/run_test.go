@@ -20,7 +20,7 @@ func(j *journal)Finish(_ context.Context,a Attempt,o Outcome)error{if !j.began||
 func fixture(t *testing.T)(Runner,source.Collection,source.Adapter,*journal){
  t.Helper();z,e:=exec.LookPath("zstd");if e!=nil{t.Skip("zstd unavailable")};a,b:=t.TempDir(),t.TempDir();for _,d:=range []string{a,b}{if e=os.Chmod(d,0700);e!=nil{t.Fatal(e)}}
  cap,e:=budget.New(budget.Limits{ParentBytes:100000,StagingBytes:20000,ArtifactBytes:20000,PoolReserveBytes:1000,CriticalPercent:90,MaxSampleAge:time.Minute});if e!=nil{t.Fatal(e)};if e=cap.Refresh(budget.Sample{At:time.Now(),PoolFree:100000});e!=nil{t.Fatal(e)}
- j:=&journal{};r:=Runner{Budget:cap,Store:custody.Store{StagingDir:a,ArtifactDir:b,ZstdPath:z,Level:3},Journal:j,Approve:func(context.Context,source.Collection)error{return nil},OperationTimeout:time.Second*10,JournalTimeout:time.Second,StoredLimit:2048,OverheadBytes:1024}
+ receipts:=t.TempDir();if e=os.Chmod(receipts,0700);e!=nil{t.Fatal(e)};j:=&journal{};r:=Runner{Receipts:ReceiptStore{receipts},Budget:cap,Store:custody.Store{StagingDir:a,ArtifactDir:b,ZstdPath:z,Level:3},Journal:j,Approve:func(context.Context,source.Collection)error{return nil},OperationTimeout:time.Second*10,JournalTimeout:time.Second,StoredLimit:2048,OverheadBytes:1024}
  adapter:=source.Adapter{Key:"fixture",Endpoint:"https://feed.example.test/list",Snapshot:true}
  c:=source.Collection{Provider:"fixture",Key:"networks",Adapter:adapter.Key,Endpoint:adapter.Endpoint,Enabled:true,PolicyRef:"approved-v1",CommercialUse:source.Allowed,Redistribution:source.Unknown,ScheduleSeconds:3600,TimeoutSeconds:30,RetrySeconds:60,MaxBytes:1024,MaxExpandedBytes:2048}
  return r,c,adapter,j
