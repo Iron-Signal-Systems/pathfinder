@@ -440,10 +440,10 @@ one non-root wheel user
 The stable operator entry point is:
 
 ```sh
-sh install.sh --config /path/to/pathfinder.conf
+sh pathfinder-backend/platform/install.sh --config /path/to/pathfinder.conf
 ```
 
-Until every required construction stage is automated and clean-host tested, `install.sh` must fail closed rather than perform a partial installation and report success.
+Until every required construction stage is automated and clean-host tested, `pathfinder-backend/platform/install.sh` must fail closed rather than perform a partial installation and report success.
 
 ## Phase 1.1 Exit Result
 

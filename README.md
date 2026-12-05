@@ -122,7 +122,7 @@ The implemented backend in main is the evidence pipeline. The receiver preserves
 
 The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
 
-See [backend architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](docs/DB-DATA-DICTIONARY.md), [acceptance gates](docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 
 ## Why Sensor Data Belongs in Pathfinder
 
@@ -195,7 +195,7 @@ PATHFINDER
 
 Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. Sensor development is separate from backend integration; main does not certify the device implementation.
 
-See [sensor ingestion contract](docs/SENSOR-OBSERVATION-INGESTION.md).
+See [sensor ingestion contract](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
 ## Source Preservation
 
@@ -430,10 +430,10 @@ Current implementation direction:
 
 - [`ROADMAP.md`](ROADMAP.md)
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
-- [`docs/DB-DATA-DICTIONARY.md`](docs/DB-DATA-DICTIONARY.md) — source of record schema dictionary (development)
-- [`docs/SENSOR-SOR-ACCEPTANCE.md`](docs/SENSOR-SOR-ACCEPTANCE.md) — live backend acceptance, replay and performance gates
-- [`deploy/sensor-v6-c220/INSTALL.md`](deploy/sensor-v6-c220/INSTALL.md) — current backend deployment and persistent startup
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md`](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md) — source of record schema dictionary (development)
+- [`pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md`](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) — live backend acceptance, replay and performance gates
+- [`pathfinder-backend/dev/deploy/c220/INSTALL.md`](pathfinder-backend/dev/deploy/c220/INSTALL.md) — current backend deployment and persistent startup
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The governing semantic contracts define current product behavior. Superseded pre-release designs belong in Git history, not current documentation.
@@ -469,3 +469,11 @@ See [`LICENSE`](LICENSE) for permitted evaluation use and restrictions.
 ---
 
 > **Preserve the source. Preserve the observation. Preserve the original record. Preserve uncertainty. Re-evaluate interpretation without rewriting history.**
+
+## Repository ownership
+
+- [Backend suite](pathfinder-backend/README.md): independent component source and deployment assets.
+- [Sensors](pathfinder-sensors/unifi/udm-pro/README.md): device implementation.
+- [Framework](pathfinder-framework/README.md): common Go contracts and utilities.
+
+The repository layout does not change deployed service identifiers, custody, database identities or configuration.

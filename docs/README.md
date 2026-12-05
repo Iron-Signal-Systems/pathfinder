@@ -9,7 +9,7 @@ Start here:
 1. [`../README.md`](../README.md) — product overview and current operating model
 2. [`../ROADMAP.md`](../ROADMAP.md) — current implementation sequence
 3. [`OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md) — threat intelligence + observation + interpretation architecture
-4. [`SENSOR-OBSERVATION-INGESTION.md`](SENSOR-OBSERVATION-INGESTION.md) — intended sensor-to-server boundary
+4. [`SENSOR-OBSERVATION-INGESTION.md`](../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md) — intended sensor-to-server boundary
 5. [`CORRELATION-HISTORICAL-REPROCESSING.md`](CORRELATION-HISTORICAL-REPROCESSING.md) — correlation, applicability, Assessment, and historical reprocessing
 
 The current implementation goal is:
@@ -29,13 +29,13 @@ threat source
 
 ## Current Evidence Backend
 
-- [Backend architecture and diagrams](EVIDENCE-BACKEND-ARCHITECTURE.md)
-- [Database dictionary, current relational profile](DB-DATA-DICTIONARY.md)
-- [Live acceptance and remaining gates](SENSOR-SOR-ACCEPTANCE.md)
-- [C220 deployment and boot configuration](../deploy/sensor-v6-c220/INSTALL.md)
-- [Receiver trust and custody](SENSOR-RECEIVER.md)
-- [Native efficiency and worker policy](EVIDENCE-BACKEND-EFFICIENCY.md)
-- [Relational SoR contract](RELATIONAL-SOR.md)
+- [Backend architecture and diagrams](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
+- [Database dictionary, current relational profile](../pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
+- [Live acceptance and remaining gates](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md)
+- [C220 deployment and boot configuration](../pathfinder-backend/dev/deploy/c220/INSTALL.md)
+- [Receiver trust and custody](../pathfinder-backend/receiver/docs/SENSOR-RECEIVER.md)
+- [Native efficiency and worker policy](../pathfinder-backend/docs/EVIDENCE-BACKEND-EFFICIENCY.md)
+- [Relational SoR contract](../pathfinder-backend/sor/docs/RELATIONAL-SOR.md)
 
 Current backend documentation replaces superseded experimental designs. Git retains earlier revisions; legacy architectures are not alternate supported runtimes. Sensor and sender development and acceptance are separate.
 
@@ -86,7 +86,7 @@ The existing foundation documents describe the runtime, source model, preservati
 
 ## Sensor Documentation
 
-Sensor implementation and acceptance are governed independently. The current backend contract is [sensor observation ingestion](SENSOR-OBSERVATION-INGESTION.md).
+Sensor implementation and acceptance are governed independently. The current backend contract is [sensor observation ingestion](../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
 ## Documentation Precedence
 

@@ -257,7 +257,7 @@ repository-owned Phase 1.2 verification
 removal of temporary Go build dependencies
 ```
 
-Until the full Phase 1 construction path is automated and clean-host validated, `install.sh` continues to fail closed in install mode rather than claim a partial product installation.
+Until the full Phase 1 construction path is automated and clean-host validated, `pathfinder-backend/platform/install.sh` continues to fail closed in install mode rather than claim a partial product installation.
 
 ## Exit Gate
 

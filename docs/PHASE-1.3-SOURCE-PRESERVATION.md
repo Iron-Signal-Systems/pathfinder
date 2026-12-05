@@ -378,5 +378,5 @@ runtime configuration, SourceArtifact authority boundary, and repository-owned
 verification from the documented clean FreeBSD starting contract.
 
 Until the complete Phase 1 construction path is repository-owned and
-clean-host validated, `install.sh` continues to fail closed in install mode
+clean-host validated, `pathfinder-backend/platform/install.sh` continues to fail closed in install mode
 rather than report a partial product installation as complete.

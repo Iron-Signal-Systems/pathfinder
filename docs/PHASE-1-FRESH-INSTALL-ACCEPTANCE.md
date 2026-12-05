@@ -42,7 +42,7 @@ If a package or runtime dependency is required, the Pathfinder installer owns in
 The stable installation entry point is the repository-root script:
 
 ```sh
-sh install.sh --config /path/to/pathfinder.conf
+sh pathfinder-backend/platform/install.sh --config /path/to/pathfinder.conf
 ```
 
 The implementation may use supporting files under `deploy/`, but the operator must not need to manually execute the individual construction steps.
@@ -69,7 +69,7 @@ PostgreSQL jail address
 jail/template dataset names where configurable
 ```
 
-The repository reference is `deploy/pathfinder.conf.example`.
+The repository reference is `pathfinder-backend/platform/deploy/pathfinder.conf.example`.
 
 Credentials, private keys, database passwords, API tokens, and other secrets must not be stored in that file.
 
@@ -220,7 +220,7 @@ Phase 1 may not be declared complete until all of the following are true:
 ```text
 one narrow intelligence vertical slice passes
 Phase 1 semantic/history invariants pass
-install.sh reconstructs the Phase 1 system from the defined clean-host starting state
+pathfinder-backend/platform/install.sh reconstructs the Phase 1 system from the defined clean-host starting state
 repository-owned verification passes
 full reboot persistence passes
 no undocumented manual construction step is required

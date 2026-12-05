@@ -6,7 +6,7 @@ The roadmap defines current implementation and remaining acceptance work. The ev
 
 ## Current backend milestone
 
-The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
+The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
 
 ## Product Objective
 
@@ -72,7 +72,7 @@ These are current foundation capabilities and contracts.
 Current implementation is governed by:
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 Existing Phase 0 documents remain semantic contracts unless explicitly reconciled by a later committed contract.
@@ -162,11 +162,11 @@ Sighting != attribution
 
 ### 1.8 Sensor Ingestion Contract — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody, exact original replay and durable receipt. See [receiver contract](docs/SENSOR-RECEIVER.md).
+Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody, exact original replay and durable receipt. See [receiver contract](pathfinder-backend/receiver/docs/SENSOR-RECEIVER.md).
 
 ### 1.9 Sensor Evidence SoR — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](docs/DB-DATA-DICTIONARY.md). Reporting and correlation use separately governed projections; never query the ingest SoR for operator reporting. Complete the remaining [acceptance gates](docs/SENSOR-SOR-ACCEPTANCE.md).
+Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md). Reporting and correlation use separately governed projections; never query the ingest SoR for operator reporting. Complete the remaining [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
 
 ### 1.10 High-Context Network Intelligence Source
 
