@@ -61,6 +61,10 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
  var ready bool
  if err:=b.v.conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",id).Scan(&ready);err!=nil{return false,err}
  if !ready{return false,nil}
+ if b.o.Relational{
+  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  return err==nil,err
+ }
  p,err:=PrepareLiveReady(b.o.Directory,key,b.o.Sensor,true,b.o.Relational);if err!=nil{return false,err}
  err=b.v.VerifyCommitted(ctx,p,time.Millisecond,30*time.Second)
  return err==nil,err

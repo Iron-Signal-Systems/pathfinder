@@ -75,8 +75,21 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   if e!=nil||result.NewBatches!=1||result.NewRecords!=5||result.CopyCalls<3{t.Fatalf("stream copy %+v %v",result,e)}
   proof,e:=PrepareLiveReady(dir,key,sensor,true,true);if e!=nil{t.Fatal(e)}
   if e=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);e!=nil{t.Fatal(e)}
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
   result,e=w.commitLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes)
   if e!=nil||result.ReplayedBatches!=1||result.ReplayedRecords!=5||result.CopyCalls!=0{t.Fatalf("stream replay %+v %v",result,e)}
+  // A missing, changed, or additional child must not be hidden by a
+  // projection-window boundary or an entirely empty expected table.
+  pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_dns_question SET question_name='changed.invalid' WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id='%s' AND record_ordinal=3);",proof.BatchUUID))
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("changed middle-window child accepted")}
+  pgAdminIntegration(t,fmt.Sprintf("UPDATE pathfinder.sensor_dns_question SET question_name='example.org' WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id='%s' AND record_ordinal=3);",proof.BatchUUID))
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+  pgAdminIntegration(t,fmt.Sprintf("INSERT INTO pathfinder.sensor_dns_question(observation_at,observation_id,question_ordinal,question_name,question_type) SELECT observed_at,observation_id,99,'extra.invalid','A' FROM pathfinder.sensor_observation WHERE batch_id='%s' AND record_ordinal=5;",proof.BatchUUID))
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("extra trailing child accepted")}
+  pgAdminIntegration(t,fmt.Sprintf("DELETE FROM pathfinder.sensor_dns_question WHERE question_ordinal=99 AND observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id='%s');",proof.BatchUUID))
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+  pgAdminIntegration(t,fmt.Sprintf("DELETE FROM pathfinder.sensor_dns_question WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id='%s' AND record_ordinal=5);",proof.BatchUUID))
+  if e=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("missing trailing child accepted")}
  })
  // Exercise the actual continuous A/B services with an isolated receiver
  // directory. Successful SQL verification alone must not imply deletion

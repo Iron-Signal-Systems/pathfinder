@@ -1,0 +1,85 @@
+package sensorc1
+
+import(
+ "context"
+ "errors"
+ "fmt"
+ "strings"
+
+ "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/go/internal/sensorsor"
+ "github.com/jackc/pgx/v5"
+ "github.com/jackc/pgx/v5/pgtype"
+)
+
+// The B worker opens one read-only snapshot and one ordered cursor per
+// evidence table. Each cursor advances only forward: no OFFSET paging,
+// repeated full-batch scans, or ingest-side projection dependency.
+// Final one-row probes cover even tables expected to be entirely empty.
+func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)error{
+ if v==nil||v.conn==nil||!v.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return errors.New("C1 live B: invalid streaming verifier")}
+ meta,err:=sensoringest.ReadReadyReceipt(directory,key);if err!=nil{return err}
+ initial,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return err}
+ base,err:=readbackBase(initial.Stream);if err!=nil{return err}
+ names:=localFamilyTables(base,true)
+ tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
+ defer tx.Rollback(context.Background())
+ // Establish visibility inside the same snapshot, before reading any
+ // evidence. The live scheduler's precheck is not acceptance evidence.
+ var complete bool
+ if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",initial.BatchUUID).Scan(&complete);err!=nil{return err}
+ if !complete{return errors.New("C1 live B: original not committed in snapshot")}
+ cursors:=make(map[string]string,len(names))
+ for i,name:=range names{
+  q,e:=localBQuery(name,true);if e!=nil{return e}
+  // The query is a fixed catalog-generated statement. Only the validated
+  // deterministic UUID is substituted; cursor names are internal integers.
+  if strings.Count(q,"$1::text::uuid")!=1||!uuidPattern.MatchString(initial.BatchUUID){return errors.New("C1 live B: invalid cursor query")}
+  q=strings.Replace(q,"$1::text::uuid",sensorsor.Quote(initial.BatchUUID)+"::uuid",1)
+  cursor:=fmt.Sprintf("pf_verify_%d",i)
+  if _,e=tx.Exec(ctx,"DECLARE "+cursor+" NO SCROLL CURSOR FOR "+q);e!=nil{return e}
+  cursors[name]=cursor
+ }
+ next:=1
+ actual,err:=prepareLiveRelational(ctx,directory,key,sensor,true,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{
+  if chunk.First!=next||!chunk.Evidence.IsRelational()||!chunk.Evidence.IsNative(){return errors.New("C1 live B: invalid projection continuity")}
+  if parent:=chunk.Evidence.Tables[base];parent==nil||parent.RowCount()!=chunk.Evidence.Count{return errors.New("C1 live B: missing parent projection")}
+  for name,table:=range chunk.Evidence.Tables{
+   if !localAllowedTable(base,name,true)||table==nil||!localSameSchema(table,name,true)||table.NativeRows==nil||len(table.Rows)!=0{return fmt.Errorf("C1 live B: invalid projected table %s",name)}
+  }
+  for _,name:=range names{
+   table:=chunk.Evidence.Tables[name]
+   count:=table.RowCount()
+   if count==0{continue}
+   // FETCH streams rows through pgx, not an application-side result
+   // materialization. The requested count is the exact projected count.
+   rows,e:=tx.Query(ctx,fmt.Sprintf("FETCH FORWARD %d FROM %s",count,cursors[name]),pgx.QueryResultFormats{pgtype.BinaryFormatCode})
+   if e!=nil{return e}
+   e=v.compareTableRows(rows,table,name,count)
+   rows.Close()
+   if e!=nil{return e}
+  }
+  next+=chunk.Evidence.Count
+  return nil
+ })
+ if err!=nil{return err}
+ if next!=actual.Evidence.Count+1{return errors.New("C1 live B: incomplete source projection")}
+ // The source reader verifies the original digest, record count and size
+ // before returning. Reconcile all immutable identity and time metadata
+ // against the snapshot; never substitute A's summary for independent B.
+ summary:=actual;summary.Evidence=nil
+ if summary!=initial{return errors.New("C1 live B: READY metadata changed")}
+ var state string
+ if err=tx.QueryRow(ctx,pgInspectQuery(actual)).Scan(&state);err!=nil{return err}
+ if SQLBatchState(state)!=SQLComplete{return fmt.Errorf("C1 live B: refuse %s original",state)}
+ for _,name:=range names{
+  rows,e:=tx.Query(ctx,"FETCH FORWARD 1 FROM "+cursors[name],pgx.QueryResultFormats{pgtype.BinaryFormatCode})
+  if e!=nil{return e}
+  // Check the SQL field contract even on a zero-row table and fail on
+  // any extra evidence (including trailing children or unexpected tables).
+  e=v.compareTableRows(rows,nil,name,0)
+  rows.Close()
+  if e!=nil{return e}
+ }
+ return tx.Commit(ctx)
+}

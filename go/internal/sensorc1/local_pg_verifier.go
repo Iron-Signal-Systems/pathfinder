@@ -223,6 +223,12 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
     rows,err:=tx.Query(ctx,q,pgx.QueryResultFormats{pgtype.BinaryFormatCode},b.BatchUUID)
     if err!=nil{return err}
     defer rows.Close()
+    return v.compareTableRows(rows,table,name,expectedCount)
+}
+
+// Both full-table readback and bounded cursor fetch compare the exact
+// PostgreSQL binary column contract and every expected cell.
+func(v *LocalPGVerifier)compareTableRows(rows pgx.Rows,table *sensorsor.Columns,name string,expectedCount int)error{
     oids:=v.types[name]
     fields:=rows.FieldDescriptions()
     if len(fields)!=len(oids){return errors.New("C1 local B: SQL column count drift")}
