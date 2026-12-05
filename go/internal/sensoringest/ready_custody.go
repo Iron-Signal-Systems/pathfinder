@@ -106,8 +106,8 @@ func (s *ReadyCustody) PreservePinned(batch Batch,expectedSHA string,expectedCou
     return s.preserve(batch,expectedSHA,expectedCount)
 }
 
-func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
-    var zero CustodyReceipt
+func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount int)(pendingReady,error){
+    var zero pendingReady
     if s==nil{return zero,errors.New("ready custody not configured")}
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
@@ -118,7 +118,6 @@ func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int
     r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:batch.SensorID,Stream:batch.Stream,BatchID:batch.BatchID,SHA256:digest,RecordCount:count},SchemaVersion:batch.SchemaVersion,PayloadBytes:len(batch.Payload),PreservedAt:time.Now().UTC()}
     payload:=filepath.Join(s.directory,key+".ndjson")
     receipt:=filepath.Join(s.directory,key+".receipt.json")
-    ready:=filepath.Join(s.directory,key+".ready.json")
     created,err:=readyLink(s.directory,payload,batch.Payload);if err!=nil{return zero,err}
     if !created{
         prior,e:=readReadyFile(payload,MaxBatchBytes);if e!=nil{return zero,e}
@@ -134,18 +133,48 @@ func (s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int
         if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
     }
     if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved{return zero,ErrCustodyCorrupt}
-    // Payload and receipt are durable before the READY link is visible.
-    if err=syncDirectory(s.directory);err!=nil{return zero,err}
-    err=os.Link(receipt,ready)
-    if err!=nil&&!errors.Is(err,os.ErrExist){return zero,err}
-    if errors.Is(err,os.ErrExist){
-        prior,e:=readReadyFile(ready,64<<10);if e!=nil{return zero,e}
-        if !bytes.Equal(prior,previous){return zero,ErrCustodyCorrupt}
+    return pendingReady{key:key,receipt:p.CustodyReceipt,previous:previous,created:created},nil
+}
+
+type pendingReady struct {
+    key string
+    receipt CustodyReceipt
+    previous []byte
+    created bool
+}
+
+// Each underlying payload/receipt file has already been fsynced before
+// linking. One directory barrier makes all their names durable; a second
+// makes the READY names durable. No READY name precedes the first barrier.
+func(s *ReadyCustody) publishReadyGroup(group []pendingReady)([]CustodyReceipt,error){
+    if len(group)==0{return nil,nil}
+    if err:=syncDirectory(s.directory);err!=nil{return nil,err}
+    for _,p:=range group{
+        receipt:=filepath.Join(s.directory,p.key+".receipt.json")
+        ready:=filepath.Join(s.directory,p.key+".ready.json")
+        err:=os.Link(receipt,ready)
+        if err!=nil&&!errors.Is(err,os.ErrExist){return nil,err}
+        if errors.Is(err,os.ErrExist){
+            prior,e:=readReadyFile(ready,64<<10);if e!=nil{return nil,e}
+            if !bytes.Equal(prior,p.previous){return nil,ErrCustodyCorrupt}
+        }
     }
-    if err=syncDirectory(s.directory);err!=nil{return zero,err}
-    if !created{p.AlreadyPreserved=true}
-    s.publishHint(key)
-    return p.CustodyReceipt,nil
+    if err:=syncDirectory(s.directory);err!=nil{return nil,err}
+    receipts:=make([]CustodyReceipt,0,len(group))
+    for _,p:=range group{
+        r:=p.receipt;r.AlreadyPreserved=!p.created
+        receipts=append(receipts,r)
+        s.publishHint(p.key)
+    }
+    return receipts,nil
+}
+
+func(s *ReadyCustody) preserve(batch Batch,expectedSHA string,expectedCount int)(CustodyReceipt,error){
+    p,err:=s.prepareReady(batch,expectedSHA,expectedCount)
+    if err!=nil{return CustodyReceipt{},err}
+    receipts,err:=s.publishReadyGroup([]pendingReady{p})
+    if err!=nil{return CustodyReceipt{},err}
+    return receipts[0],nil
 }
 
 // ReadReady is the shared C1 read boundary. READY is not an SQL receipt.

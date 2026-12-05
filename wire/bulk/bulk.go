@@ -5,6 +5,7 @@ package bulk
 
 import (
  "bytes"
+ "compress/gzip"
  "crypto/sha256"
  "encoding/binary"
  "encoding/hex"
@@ -151,5 +152,50 @@ func ReadMembers(r io.Reader,p Plan,visit func(Descriptor,[]byte)error)error{
  }
  var b [1]byte
  if n,e:=io.ReadFull(r,b[:]);n!=0||e!=io.EOF{return errors.New("bulk: trailing data")}
+ return nil
+}
+
+// DecodeMember verifies the bounded original payload, including gzip
+// checksum and exact decoded length. Never trust manifest sizes alone.
+func DecodeMember(d Descriptor,encoded []byte)([]byte,error){
+ if err:=d.validate();err!=nil{return nil,err}
+ if len(encoded)!=d.EncodedBytes{return nil,errors.New("bulk: encoded length mismatch")}
+ h:=sha256.Sum256(encoded)
+ if hex.EncodeToString(h[:])!=d.EncodedSHA256{return nil,errors.New("bulk: encoded digest mismatch")}
+ var raw []byte
+ if d.Encoding=="identity"{raw=encoded}else{
+  gz,err:=gzip.NewReader(bytes.NewReader(encoded));if err!=nil{return nil,err}
+  raw,err=io.ReadAll(io.LimitReader(gz,int64(d.PayloadBytes)+1))
+  ce:=gz.Close();if err!=nil{return nil,err};if ce!=nil{return nil,ce}
+ }
+ if len(raw)!=d.PayloadBytes||len(raw)==0||raw[len(raw)-1]!='\n'{return nil,errors.New("bulk: raw length or termination mismatch")}
+ h=sha256.Sum256(raw)
+ if hex.EncodeToString(h[:])!=d.PayloadSHA256||bytes.Count(raw,[]byte{'\n'})!=d.RecordCount{return nil,errors.New("bulk: raw digest/count mismatch")}
+ return raw,nil
+}
+
+type Receipt struct{
+ SensorID string `json:"sensor_id"`
+ Stream string `json:"stream"`
+ BatchID string `json:"batch_id"`
+ SHA256 string `json:"sha256"`
+ RecordCount int `json:"record_count"`
+ AlreadyPreserved bool `json:"already_preserved"`
+}
+type Response struct{
+ Status string `json:"status"`
+ ManifestSHA256 string `json:"manifest_sha256"`
+ Indexed bool `json:"indexed"`
+ Receipts []Receipt `json:"receipts"`
+}
+const MaxResponseBytes=4<<20
+// ValidateResponse requires exact ordered membership, no missing, extra,
+// substituted or duplicate receipt. Transport success alone never settles.
+func ValidateResponse(p Plan,r Response)error{
+ if r.Status!="preserved"||r.Indexed||r.ManifestSHA256!=p.ID||len(r.Receipts)!=len(p.Manifest.Members){return errors.New("bulk: mismatched receipt roster")}
+ for i,d:=range p.Manifest.Members{
+  v:=r.Receipts[i]
+  if v.SensorID!=d.SensorID||v.Stream!=d.Stream||v.BatchID!=d.BatchID||v.SHA256!=d.PayloadSHA256||v.RecordCount!=d.RecordCount{return errors.New("bulk: mismatched member receipt")}
+ }
  return nil
 }

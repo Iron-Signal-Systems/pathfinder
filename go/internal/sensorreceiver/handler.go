@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/Iron-Signal-Systems/pathfinder/go/internal/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
 const BatchPath = "/v1/sensor/batches"
@@ -34,6 +35,7 @@ type Handler struct {
 	identities IdentityPolicy
 	admission *batchAdmission
  verifyPeer func(tls.ConnectionState) error
+ bulkLimit int64
 }
 
 func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, error) {
@@ -64,7 +66,7 @@ func NewAdaptiveHandler(custody BatchCustody,identities IdentityPolicy,minWorker
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != BatchPath { http.NotFound(w,r); return }
+	if r.URL.Path != BatchPath && (r.URL.Path!=bulk.Path||h.bulkLimit==0) { http.NotFound(w,r); return }
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		replyError(w,http.StatusMethodNotAllowed,"method_not_allowed")
@@ -83,6 +85,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
   return
  }
  defer h.admission.release()
+ if r.URL.Path==bulk.Path{h.serveBulk(w,r,sensorID);return}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-ndjson" {
 		replyError(w,http.StatusUnsupportedMediaType,"unsupported_media_type")

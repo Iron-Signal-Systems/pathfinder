@@ -44,7 +44,9 @@ func run() error {
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
-	flag.Parse()
+	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 128 MiB")
+ bulkTimeout := flag.Duration("development-bulk-timeout",10*time.Minute,"bounded bulk HTTP transfer and custody timeout")
+ flag.Parse()
 	if flag.NArg() > 0 { return fmt.Errorf("unexpected positional arguments") }
 	if *crlState==""||(*crlURL=="")!=(*crlCA=="")||*crlInterval<10*time.Second||*crlInterval>time.Hour{return fmt.Errorf("invalid client CRL state/source configuration")}
  fixed,adaptive:=false,false
@@ -54,7 +56,8 @@ func run() error {
  if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
-	if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
+	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
+ if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
 		return fmt.Errorf("listen must be a literal, non-wildcard IP address and port")
@@ -82,7 +85,8 @@ func run() error {
 	if err != nil { return fmt.Errorf("open custody: %w",err) }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }
-	server := &http.Server{
+	if *bulkBytes!=0{if err=handler.EnableBulk(*bulkBytes);err!=nil{return err}}
+ server := &http.Server{
 		Addr: *listen,
 		Handler: handler,
 		TLSConfig: &tls.Config{
@@ -98,7 +102,8 @@ func run() error {
 		IdleTimeout: 60*time.Second,
 		MaxHeaderBytes: 16<<10,
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
+	if *bulkBytes!=0{server.ReadTimeout=*bulkTimeout;server.WriteTimeout=*bulkTimeout}
+ ctx, cancel := signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM)
 	defer cancel()
  maintained:=make(chan struct{})
  go func(){defer close(maintained);revocation.Maintain(ctx,source,*crlInterval)}()
