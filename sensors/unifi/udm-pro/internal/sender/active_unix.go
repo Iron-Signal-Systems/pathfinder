@@ -72,6 +72,7 @@ type ActiveWriter struct{
  publishing bool
  wake chan struct{}
  capacityWake chan struct{}
+ periodicSync *activePeriodicSync
 }
 
 func validActiveLimits(c ActiveConfig)bool{
@@ -175,17 +176,65 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
  if err=w.dirSync();err!=nil{w.poisoned=true;return err}
  return nil
 }
+// A single in-flight periodic synchronization pins the current file.
+// Its result is published before reacquiring mu, so a sealing writer can
+// join it while holding mu without deadlocking. Only the completion owner
+// updates the durable progress or poisons the writer.
+type activePeriodicSync struct{
+ file *os.File
+ started time.Time
+ size int
+ done chan struct{}
+ err error
+ elapsed time.Duration
+}
+func(w *ActiveWriter) finishPeriodicLocked(p *activePeriodicSync)error{
+ <-p.done
+ if w.periodicSync!=p{return p.err}
+ w.periodicSync=nil
+ if p.err!=nil{w.poisoned=true;return p.err}
+ if w.file!=p.file{w.poisoned=true;return ErrConflict}
+ // Use the start boundary, never the completion time: concurrent appends
+ // are not necessarily included in this sync's durable coverage.
+ w.lastSync=p.started;w.syncs++
+ if w.cfg.RecordTimeOnly&&w.spool.stream=="observations"&&p.elapsed>=100*time.Millisecond{
+  log.Printf("PATHFINDER_CAPTURE_SYNC duration_us=%d bytes=%d mode=periodic_unlocked",p.elapsed.Microseconds(),p.size)
+ }
+ return nil
+}
+func(w *ActiveWriter) joinPeriodicLocked()error{
+ if p:=w.periodicSync;p!=nil{return w.finishPeriodicLocked(p)}
+ return nil
+}
+// Called with mu held; always returns with mu held. Only the maintenance
+// caller performs I/O, with no additional goroutine or queue per record.
+// The file remains open until sealing/Close joins this exact operation.
+func(w *ActiveWriter) periodicSyncLocked(now time.Time,syncFile func(*os.File)error)error{
+ if w.file==nil||w.periodicSync!=nil{return nil}
+ p:=&activePeriodicSync{file:w.file,started:now,size:w.size,done:make(chan struct{})}
+ w.periodicSync=p
+ w.mu.Unlock()
+ started:=time.Now()
+ p.err=syncFile(p.file)
+ p.elapsed=time.Since(started)
+ close(p.done)
+ w.mu.Lock()
+ return w.finishPeriodicLocked(p)
+}
 func(w *ActiveWriter) syncLocked(now time.Time)error{
+ if err:=w.joinPeriodicLocked();err!=nil{return err}
  if w.file==nil{return nil}
  started:=time.Now()
  if err:=w.file.Sync();err!=nil{w.poisoned=true;return err}
- if elapsed:=time.Since(started);w.cfg.RecordTimeOnly&&w.spool.stream=="observations"&&elapsed>=100*time.Millisecond{log.Printf("PATHFINDER_CAPTURE_SYNC duration_us=%d bytes=%d",elapsed.Microseconds(),w.size)}
+ if elapsed:=time.Since(started);w.cfg.RecordTimeOnly&&w.spool.stream=="observations"&&elapsed>=100*time.Millisecond{log.Printf("PATHFINDER_CAPTURE_SYNC duration_us=%d bytes=%d mode=final_locked",elapsed.Microseconds(),w.size)}
  w.lastSync=now;w.syncs++
  return nil
 }
 func(w *ActiveWriter) sealLocked()error{
  if w.sealed||w.id==""{return nil}
  if w.poisoned||w.file==nil||w.count==0{return errors.New("sender: unsafe active seal")}
+ // Join before touching the header, final fsync, rename or close.
+ if err:=w.joinPeriodicLocked();err!=nil{return err}
  var liveFacts Release
  if w.linkedFormat{
   facts,err:=w.sealFacts();if err!=nil{w.poisoned=true;return err}
@@ -286,7 +335,7 @@ func(w *ActiveWriter) Maintain(now time.Time)error{
  w.mu.Lock();defer w.mu.Unlock()
  if w.lock==nil||w.poisoned{return errors.New("sender: active writer not available")}
  if w.sealed||(w.count>0&&((!w.cfg.RecordTimeOnly&&w.size>=w.cfg.MaxBytes)||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){return w.flushLocked()}
- if w.file!=nil&&now.Sub(w.lastSync)>=w.cfg.SyncInterval{return w.syncLocked(now)}
+ if w.file!=nil&&now.Sub(w.lastSync)>=w.cfg.SyncInterval{return w.periodicSyncLocked(now,(*os.File).Sync)}
  return nil
 }
 // RunMaintenance handles idle time rollover and periodic fsync. Capacity
@@ -320,8 +369,10 @@ func(w *ActiveWriter) Close()error{
  w.mu.Lock();defer w.mu.Unlock()
  if w.lock==nil{return nil}
  if w.running||w.publishing{return errors.New("sender: stop maintenance and publication before close")}
- var err error
- if w.cfg.PipelineReleases{err=w.closePipelineLocked()}else{err=w.flushLocked()}
+ err:=w.joinPeriodicLocked()
+ if err==nil{
+  if w.cfg.PipelineReleases{err=w.closePipelineLocked()}else{err=w.flushLocked()}
+ }
  if w.file!=nil{err=errors.Join(err,w.file.Sync(),w.file.Close());w.file=nil}
  err=errors.Join(err,w.reservation.Release());w.reservation=nil
  err=errors.Join(err,w.lock.Close());w.lock=nil
