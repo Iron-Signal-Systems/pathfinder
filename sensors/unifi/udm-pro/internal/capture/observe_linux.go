@@ -25,6 +25,11 @@ const (
 	statisticsPollInterval = 5 * time.Second
 )
 
+// The managed store implements this typed boundary; stdout and other raw
+// writers retain the ordinary encoding path.
+type nativeObservationWriter interface{
+ WriteNativeObservation(*v6.Record,time.Time,[]byte)([]byte,error)
+}
 type capturedObservation struct {
 	Observation *observation.Observation
  Native v6.Record
@@ -128,6 +133,7 @@ func Observe(parent context.Context, options Options) error {
 	writeEnabled := true
 	var resultErr error
 	var encodeBuffer []byte
+ nativeOutput,_:=options.Output.(nativeObservationWriter)
 
 	for {
 		select {
@@ -157,20 +163,20 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
-			var data []byte
-            var err error
-            if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
-			if err != nil {
-				resultErr = fmt.Errorf("encode observation: %w", err)
-				writeEnabled = false
-				cancel()
-				options.Metrics.addDiscarded()
-				continue
-			}
-
-			data = append(data, '\n')
-			encodeBuffer = data
-			if _, err := options.Output.Write(data); err != nil {
+            var writeErr error
+            if native&&nativeOutput!=nil{
+                encodeBuffer,writeErr=nativeOutput.WriteNativeObservation(&captured.Native,captured.At,encodeBuffer)
+            }else{
+                var data []byte
+                var err error
+                if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
+                if err!=nil{
+                    resultErr=fmt.Errorf("encode observation: %w",err);writeEnabled=false;cancel();options.Metrics.addDiscarded();continue
+                }
+                data=append(data,'\n');encodeBuffer=data
+                _,writeErr=options.Output.Write(data)
+            }
+            if err:=writeErr;err!=nil{
 				options.Metrics.addWriteFailure()
     if errors.Is(err,storage.ErrAdmissionTimeout){options.Metrics.addDiscarded();continue}
 				resultErr = fmt.Errorf("write observation: %w", err)

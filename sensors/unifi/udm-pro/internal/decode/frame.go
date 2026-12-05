@@ -246,7 +246,8 @@ func decodeTLSFields(
 	// in one TCP segment. Reassemble only those record payloads transiently.
 	// Nothing from the TLS payload is retained after metadata extraction.
 	if len(payload)<5||payload[0]!=tlsContentTypeHandshake||payload[1]!=3{return}
-	handshake := make([]byte, 0, len(payload))
+	var handshake []byte
+	var copied bool
 
 	for len(payload) >= 5 {
 		contentType := payload[0]
@@ -262,10 +263,19 @@ func decodeTLSFields(
 			return
 		}
 
-		handshake = append(
-			handshake,
-			payload[5:5+recordLength]...,
-		)
+		chunk := payload[5:5+recordLength]
+        if handshake==nil {
+            // Borrow the first record only for this synchronous parse.
+            // Do not append into the packet receive buffer.
+            handshake=chunk
+        } else if !copied {
+            joined:=make([]byte,0,len(handshake)+len(payload))
+            joined=append(joined,handshake...)
+            handshake=append(joined,chunk...)
+            copied=true
+        } else {
+            handshake=append(handshake,chunk...)
+        }
 
 		if len(handshake) >= 4 {
 			if handshake[0] != tlsHandshakeClientHello {

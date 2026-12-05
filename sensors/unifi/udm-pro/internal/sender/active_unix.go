@@ -212,7 +212,18 @@ func(w *ActiveWriter) flushLocked()error{
 func(w *ActiveWriter) Write(record []byte)(int,error){return w.writeRecord(record,nil)}
 // Register a capacity waiter under the same lock as the rejection, so
 // a publisher cannot release a slot between rejection and subscription.
+func(w *ActiveWriter) validateRecord(record []byte)error{
+ if len(record)<2||len(record)>w.cfg.MaxBytes||record[len(record)-1]!='\n'||
+ bytes.Count(record,[]byte{'\n'})!=1{return errors.New("sender: invalid record boundary")}
+ line:=bytes.TrimSpace(record)
+ if len(line)==0||line[0]!='{'||!json.Valid(line){return errors.New("sender: invalid record JSON")}
+ return nil
+}
 func(w *ActiveWriter) writeRecord(record []byte,wait *<-chan struct{})(n int,err error){
+ if err=w.validateRecord(record);err!=nil{return 0,err}
+ return w.writePreparedRecord(record,wait)
+}
+func(w *ActiveWriter) writePreparedRecord(record []byte,wait *<-chan struct{})(n int,err error){
  w.mu.Lock();defer w.mu.Unlock()
  if wait!=nil{
   *wait=nil
@@ -224,10 +235,9 @@ func(w *ActiveWriter) writeRecord(record []byte,wait *<-chan struct{})(n int,err
   }()
  }
  if w.lock==nil||w.poisoned{return 0,errors.New("sender: active writer not available")}
- if len(record)<2||len(record)>w.cfg.MaxBytes||record[len(record)-1]!='\n'||
- bytes.Count(record,[]byte{'\n'})!=1{return 0,errors.New("sender: invalid record boundary")}
- line:=bytes.TrimSpace(record)
- if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,errors.New("sender: invalid record JSON")}
+ // This private path accepts bytes validated by the raw entry point or
+ // constructed by the native V6 encoder. Bound every write independently.
+ if len(record)<2||len(record)>w.cfg.MaxBytes||record[len(record)-1]!='\n'{return 0,errors.New("sender: invalid prepared record boundary")}
  now:=time.Now()
  if w.cfg.PipelineReleases{return w.writePipelineLocked(record,now)}
  if w.sealed||(w.count>0&&(w.size+len(record)>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){

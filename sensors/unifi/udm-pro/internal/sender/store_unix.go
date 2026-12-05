@@ -8,6 +8,8 @@ import (
  "time"
  "sync/atomic"
  "math"
+ "io"
+ v6 "github.com/Iron-Signal-Systems/pathfinder/wire/observationv6"
  "os"
  "strings"
  "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/storage"
@@ -34,10 +36,26 @@ func NewRetryingProducerStore(w *ActiveWriter,ctx context.Context,limit,interval
  return &ProducerStore{writer:w,retryContext:ctx,retryLimit:limit,retryInterval:interval},nil
 }
 func(s *ProducerStore) Write(b []byte)(int,error){
- if s.retryContext==nil{return s.writer.Write(b)}
+ if err:=s.writer.validateRecord(b);err!=nil{return 0,err}
+ return s.writePrepared(b)
+}
+// WriteNativeObservation is the typed managed V6 trust boundary. Only the
+// canonical encoder constructs the line passed to private prepared admission.
+// Caller owns scratch and record until return; retry never re-encodes or
+// repeats syntax validation. Arbitrary byte writers still validate once.
+func(s *ProducerStore) WriteNativeObservation(r *v6.Record,at time.Time,scratch []byte)([]byte,error){
+ if s.writer.spool.stream!="observations"||s.writer.spool.version!=v6.Version{return scratch,errors.New("sender: native observation on wrong lane")}
+ b,err:=v6.AppendNative(scratch[:0],r,at);if err!=nil{return scratch,err}
+ b=append(b,'\n')
+ n,err:=s.writePrepared(b)
+ if err==nil&&n!=len(b){err=io.ErrShortWrite}
+ return b,err
+}
+func(s *ProducerStore) writePrepared(b []byte)(int,error){
+ if s.retryContext==nil{return s.writer.writePreparedRecord(b,nil)}
  return retryUnacceptedWithWake(s.retryContext,s.retryLimit,s.retryInterval,b,func(b []byte)(int,error,<-chan struct{}){
   var wake <-chan struct{}
-  n,err:=s.writer.writeRecord(b,&wake)
+  n,err:=s.writer.writePreparedRecord(b,&wake)
   return n,err,wake
  },func(err error)bool{
   if !errors.Is(err,ErrSpoolCapacity)&&!errors.Is(err,ErrVolumeCapacity){return false}

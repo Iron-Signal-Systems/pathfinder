@@ -54,7 +54,7 @@ jobs:
         run: |
           go test -run TestNativeFrameEquivalence ./internal/decode
           go test -run '^$' -fuzz FuzzNativeFrameEquivalence -fuzztime=10s ./internal/decode
-          go test -run '^$' -bench BenchmarkNativeFrame -benchmem -benchtime=500ms ./internal/decode
+          go test -run '^$' -bench 'BenchmarkNativeFrame|BenchmarkFrameToJSON' -benchmem -benchtime=500ms ./internal/decode
       - run: go test -run '^$' -bench BenchmarkObservationEncoding -benchmem -benchtime=200ms ./internal/observationv6
       - name: Unprivileged unit and race tests
         run: |

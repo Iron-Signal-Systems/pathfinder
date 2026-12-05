@@ -2,6 +2,7 @@ package decode
 import(
  "bytes"
  "encoding/binary"
+ "encoding/json"
  "testing"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/observation"
@@ -35,3 +36,40 @@ func nativeFixtures()[][]byte{
 func TestNativeFrameEquivalence(t *testing.T){for _,f:=range nativeFixtures(){for i:=0;i<=len(f);i++{compareNative(t,f[:i])}}}
 func FuzzNativeFrameEquivalence(f *testing.F){for _,b:=range nativeFixtures(){f.Add(b)};f.Fuzz(func(t *testing.T,b []byte){if len(b)>65536{return};compareNative(t,b)})}
 func BenchmarkNativeFrame(b *testing.B){f:=nativeFixtures()[0];b.Run("legacy",func(b *testing.B){b.ReportAllocs();for i:=0;i<b.N;i++{Frame(f)}});b.Run("native",func(b *testing.B){b.ReportAllocs();for i:=0;i<b.N;i++{FrameV6(f)}})}
+
+func TestTLSRecordSplitEquivalence(t *testing.T){
+ payload:=tlsClientHelloForTest("test.example",true)
+ handshake:=payload[5:]
+ for split:=1;split<len(handshake);split++{
+  wrap:=func(b []byte)[]byte{return append([]byte{22,3,1,byte(len(b)>>8),byte(len(b))},b...)}
+  fragmented:=append(wrap(handshake[:split]),wrap(handshake[split:])...)
+  packet:=ipv4TCPFrameForTest("192.0.2.1","192.0.2.2",50000,443,fragmented)
+  before:=append([]byte(nil),packet...)
+  compareNative(t,packet)
+  r,ok:=FrameV6(packet)
+  if !ok||r.TLS==nil||r.TLS.SNI!="test.example"{t.Fatalf("split %d lost SNI",split)}
+  if !bytes.Equal(packet,before){t.Fatal("packet buffer mutated")}
+ }
+}
+func BenchmarkFrameToJSON(b *testing.B){
+ f:=nativeFixtures()[0];at:=time.Unix(1796390400,123).UTC()
+ b.Run("legacy_v5_convert_marshal",func(b *testing.B){
+  b.ReportAllocs()
+  for i:=0;i<b.N;i++{
+   x,ok:=Frame(f);if !ok{b.Fatal("decode")}
+   o:=observation.New();o.Observed=x;o.ObservedAt=at;o.SensorID="Gateway"
+   r,err:=v6.FromV5(o);if err!=nil{b.Fatal(err)}
+   if _,err=json.Marshal(r);err!=nil{b.Fatal(err)}
+  }
+ })
+ b.Run("native_append",func(b *testing.B){
+  b.ReportAllocs();buf:=make([]byte,0,2048)
+  for i:=0;i<b.N;i++{
+   r,ok:=FrameV6(f);if !ok{b.Fatal("decode")}
+   r.Context=observation.Context{Direction:observation.ValueNotKnown,NetworkName:observation.ValueNotKnown,SVI:observation.ValueNotKnown,Zone:observation.ValueNotKnown}
+   r.SensorID="Gateway";r.TimestampSource=observation.ValueNotKnown;r.Interface=observation.ValueNotKnown
+   var err error
+   buf,err=v6.AppendNative(buf[:0],&r,at);if err!=nil{b.Fatal(err)}
+  }
+ })
+}
