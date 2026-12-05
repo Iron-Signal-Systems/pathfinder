@@ -21,7 +21,10 @@ func TestVerifiedRetirementReplay(t *testing.T){
  s.retireMu.RLock()
  done,e:=s.RetireVerified(key,proof);s.retireMu.RUnlock()
  if done||e!=nil{t.Fatal("active receiver not fenced",done,e)}
+ before,e:=os.Stat(filepath.Join(dir,key+".receipt.json"));if e!=nil{t.Fatal(e)}
  if done,e=s.RetireVerified(key,proof);e!=nil||!done{t.Fatal(done,e)}
+ after,e:=os.Stat(filepath.Join(dir,RetiredDirectory,key+".receipt.json"));if e!=nil{t.Fatal(e)}
+ if !os.SameFile(before,after){t.Fatal("retirement copied the durable receipt instead of linking it")}
  if ok,e:=RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
  for _,suffix:=range []string{".ndjson",".ready.json",".receipt.json"}{if _,e=os.Stat(filepath.Join(dir,key+suffix));!errors.Is(e,os.ErrNotExist){t.Fatal("temporary file retained",suffix,e)}}
  s,e=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}

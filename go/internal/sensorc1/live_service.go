@@ -88,7 +88,9 @@ func livePublish(path string,body []byte)error{
   if !errors.Is(err,os.ErrExist){return err}
   if _,err=liveDone(path,body);err!=nil{return err}
  }
- if err=liveSyncDir(root);err!=nil{return err}
+ // The file contents are already durable. Publish the final link and
+ // remove the temporary name before one directory barrier. Neither
+ // checkpoint success nor a B proof is issued before this barrier.
  if err=os.Remove(f.Name());err!=nil{return err}
  return liveSyncDir(root)
 }

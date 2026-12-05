@@ -74,9 +74,18 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
   // Check both receipt names before publishing the replay tombstone.
   // No payload is read or decoded again after B's independent proof.
   ready,e:=readReadyFile(filepath.Join(s.directory,key+".ready.json"),64<<10);if e!=nil{return false,e}
-  receipt,e:=readReadyFile(filepath.Join(s.directory,key+".receipt.json"),64<<10);if e!=nil{return false,e}
+  source:=filepath.Join(s.directory,key+".receipt.json")
+  receipt,e:=readReadyFile(source,64<<10);if e!=nil{return false,e}
   if !bytes.Equal(ready,receipt){return false,ErrCustodyCorrupt}
-  if _,e=readyLink(root,dest,receipt);e!=nil{return false,e}
+  // READY publication already made this immutable receipt's bytes
+  // durable. Under the retirement lock, link that same inode into
+  // retired rather than writing and syncing a duplicate receipt.
+  // The directory barrier below still precedes every payload unlink.
+  if e=os.Link(source,dest);e!=nil{
+   if !errors.Is(e,os.ErrExist){return false,e}
+   existing,x:=readReadyFile(dest,64<<10);if x!=nil{return false,x}
+   if !bytes.Equal(existing,receipt){return false,ErrCustodyCorrupt}
+  }
  }
  // Repeat this barrier even after restart with an existing tombstone.
  if e=syncDirectory(root);e!=nil{return false,e}
