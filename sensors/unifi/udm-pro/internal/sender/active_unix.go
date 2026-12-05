@@ -64,6 +64,9 @@ type ActiveWriter struct{
  written,released,syncs uint64
  reservation *VolumeReservation
  activeDigest hash.Hash
+ // Process-local seal identity; recovery never trusts this shortcut.
+ liveSeal Release
+ liveSealInfo os.FileInfo
  releaseAdmission releaseAdmission
  pending []sourceArtifact
  publishing bool
@@ -163,6 +166,7 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
  w.reservation=reservation
  w.file=f;w.id=key;w.path=path;w.started=now;w.lastSync=now;w.linkedFormat=w.cfg.LinkReleases
  w.activeDigest=nil
+ w.liveSeal=Release{};w.liveSealInfo=nil
  if w.linkedFormat{
   w.activeDigest=sha256.New()
   prefix:=make([]byte,linkedPrefixBytes)
@@ -173,19 +177,28 @@ func(w *ActiveWriter) createLocked(now time.Time)error{
 }
 func(w *ActiveWriter) syncLocked(now time.Time)error{
  if w.file==nil{return nil}
+ started:=time.Now()
  if err:=w.file.Sync();err!=nil{w.poisoned=true;return err}
+ if elapsed:=time.Since(started);w.cfg.RecordTimeOnly&&w.spool.stream=="observations"&&elapsed>=100*time.Millisecond{log.Printf("PATHFINDER_CAPTURE_SYNC duration_us=%d bytes=%d",elapsed.Microseconds(),w.size)}
  w.lastSync=now;w.syncs++
  return nil
 }
 func(w *ActiveWriter) sealLocked()error{
  if w.sealed||w.id==""{return nil}
  if w.poisoned||w.file==nil||w.count==0{return errors.New("sender: unsafe active seal")}
+ var liveFacts Release
  if w.linkedFormat{
   facts,err:=w.sealFacts();if err!=nil{w.poisoned=true;return err}
+  if w.cfg.RecordTimeOnly&&w.activeDigest!=nil{liveFacts=facts}
   prefix,err:=linkedHeader(facts);if err!=nil{w.poisoned=true;return err}
   n,err:=w.file.WriteAt(prefix,0);if err!=nil||n!=len(prefix){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return err}
  }
  if err:=w.syncLocked(time.Now());err!=nil{return err}
+ if liveFacts.BatchID!=""{
+  info,err:=w.file.Stat();if err!=nil{w.poisoned=true;return err}
+  if !info.Mode().IsRegular()||info.Size()!=int64(linkedPrefixBytes+liveFacts.PayloadBytes){w.poisoned=true;return ErrConflict}
+  w.liveSeal=liveFacts;w.liveSealInfo=info
+ }
  if err:=w.file.Close();err!=nil{w.file=nil;w.poisoned=true;return err}
  w.file=nil
  ext:=".sealed";if w.linkedFormat{ext=".sealed2"}
@@ -203,10 +216,17 @@ func(w *ActiveWriter) sealLocked()error{
 func(w *ActiveWriter) flushLocked()error{
  if w.poisoned{return errors.New("sender: active writer fault; preserve and recover source")}
  if w.id==""{return nil}
+ started:=time.Now()
+ records,size:=w.count,w.size
+ fast:=false
+ defer func(){if w.cfg.RecordTimeOnly&&w.spool.stream=="observations"{log.Printf("PATHFINDER_CAPTURE_ROLLOVER records=%d bytes=%d duration_us=%d live_seal=%t",records,size,time.Since(started).Microseconds(),fast)}}()
  if err:=w.sealLocked();err!=nil{return err}
  // Re-sync namespace before publication on every retry.
  if err:=w.dirSync();err!=nil{return err}
- if err:=w.spool.publishSealedSource(w.sourceArtifact(),w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
+ if w.liveSealInfo!=nil{
+  fast=true
+  if err:=w.spool.publishLiveSeal(w.sourceArtifact(),w.liveSeal,w.liveSealInfo,&w.releaseAdmission);err!=nil{return err}
+ }else if err:=w.spool.publishSealedSource(w.sourceArtifact(),w.cfg.ManagedReceipts,&w.releaseAdmission);err!=nil{return err}
  if err:=os.Remove(w.path);err!=nil{return err}
  // Clear only after unlink; failure to sync is terminal so an uncertain
  // directory transaction cannot permit a new active batch.
@@ -214,6 +234,7 @@ func(w *ActiveWriter) flushLocked()error{
  if err:=w.closeOrigin(w.id);err!=nil{w.poisoned=true;return err}
  w.released+=uint64(w.count)
  w.id="";w.path="";w.size=0;w.count=0;w.sealed=false;w.linkedFormat=false;w.activeDigest=nil
+ w.liveSeal=Release{};w.liveSealInfo=nil
  return nil
 }
 func(w *ActiveWriter) Write(record []byte)(int,error){return w.writeRecord(record,nil)}

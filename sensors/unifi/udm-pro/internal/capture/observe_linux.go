@@ -101,6 +101,8 @@ func Observe(parent context.Context, options Options) error {
 	defer cancel()
 
 	observations := make(chan capturedObservation, options.ObservationQueue)
+ options.Metrics.setQueueDepth(func()int{return len(observations)})
+ defer options.Metrics.setQueueDepth(nil)
 	errorsCh := make(chan error, len(selected))
 
 	var captureWG sync.WaitGroup
@@ -163,6 +165,7 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
+            writeStarted:=time.Now()
             var writeErr error
             if native&&nativeOutput!=nil{
                 encodeBuffer,writeErr=nativeOutput.WriteNativeObservation(&captured.Native,captured.At,encodeBuffer)
@@ -185,7 +188,7 @@ func Observe(parent context.Context, options Options) error {
 				options.Metrics.addDiscarded()
 				continue
 			}
-			options.Metrics.addWritten()
+			options.Metrics.addWritten(time.Since(writeStarted))
 
 			count++
 			if options.Count > 0 && count >= options.Count {
@@ -353,7 +356,13 @@ func captureInterface(
             continue
         }
         metrics.addDecoded(networkInterface.Name)
-        observations <- captured
+        select{
+        case observations <- captured:
+        default:
+            blocked:=time.Now()
+            observations <- captured
+            metrics.addQueueBlocked(time.Since(blocked))
+        }
 		metrics.addQueued(networkInterface.Name, len(observations))
 
 		pollPacketStatisticsIfDue(

@@ -4,6 +4,7 @@ package sender
 
 import(
  "bytes"
+ "context"
  "errors"
  "os"
  "path/filepath"
@@ -118,4 +119,33 @@ func TestLinkedStreamIndependentReplayExactBytes(t *testing.T){
  if err=os.WriteFile(key,original,0600);err!=nil{t.Fatal(err)}
  if err=s.publishLinkedRelease(w.path,facts,proof,&w.releaseAdmission);err!=nil{t.Fatal("exact copy rejected",err)}
  if err=w.Close();err!=nil{t.Fatal(err)}
+}
+
+func TestManagedLiveSealDefersPayloadProofToSender(t *testing.T){
+ for _,corrupt:=range []bool{false,true}{t.Run(map[bool]string{false:"exact",true:"corrupt"}[corrupt],func(t *testing.T){
+  c,s:=activeFixture(t,1<<20)
+  c.ManagedReceipts=true;c.LinkReleases=true;c.RecordTimeOnly=true;c.MaxBytes=1024;c.MaxRecords=1
+  w,err:=OpenActiveWriter(c,s);if err!=nil{t.Fatal(err)}
+  raw:=[]byte("{\"x\":1}\n")
+  if _,err=w.Write(raw);err!=nil{t.Fatal(err)}
+  if corrupt{
+   // Same-size valid JSON changed before seal: accepted-input digest must
+   // stay unchanged, and independent sender must retain the failed source.
+   if _,err=w.file.WriteAt([]byte("2"),linkedPrefixBytes+5);err!=nil{t.Fatal(err)}
+  }
+  if err=w.sealLocked();err!=nil{t.Fatal(err)}
+  if w.liveSealInfo==nil||w.liveSeal.PayloadSHA256!=digest(raw){t.Fatal("missing accepted-input seal")}
+  path:=w.path
+  if err=w.Maintain(time.Now());err!=nil{t.Fatal(err)}
+  if _,err=os.Stat(path);!errors.Is(err,os.ErrNotExist){t.Fatal("active name not retired",err)}
+  keys,_,err:=s.keysAndUsed();if err!=nil||len(keys)!=1{t.Fatal(keys,err)}
+  root:=filepath.Join(filepath.Dir(c.Root),"containers");if err=os.Mkdir(root,0700);err!=nil{t.Fatal(err)}
+  p:=&testContainerPublication{root:root}
+  n,err:=s.HandoffContainer(context.Background(),root,8<<20,1,p)
+  if corrupt{
+   if err==nil||n!=0||len(p.containers)!=0{t.Fatal("corruption accepted",n,err)}
+   if _,err=os.Stat(s.path(keys[0]));err!=nil{t.Fatal("corrupt source lost",err)}
+  }else if err!=nil||n!=1||len(p.containers)!=1{t.Fatal("exact source rejected",n,err)}
+  if err=w.Close();err!=nil{t.Fatal(err)}
+ })}
 }

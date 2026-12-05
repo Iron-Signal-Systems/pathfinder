@@ -146,6 +146,8 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  // after the other producers have stopped.
  writeHealth:=func(final bool)error{
   captureStats,connStats,identityStats:=metrics.Snapshot(),conn.Stats(),ident.Stats()
+  q:=metrics.QueueDiagnostics()
+  fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_QUEUE depth=%d capacity=%d high_water=%d blocked_sends=%d blocked_total_us=%d blocked_max_us=%d writer_max_us=%d\n",q.Depth,q.Capacity,q.HighWater,q.Blocked,q.BlockedTime.Microseconds(),q.BlockedMax.Microseconds(),q.WriterMax.Microseconds())
   states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
   // Older readers ignore lifecycle metadata. Conservatively withhold
   // capture coverage and conntrack enabled status after a lane stops.

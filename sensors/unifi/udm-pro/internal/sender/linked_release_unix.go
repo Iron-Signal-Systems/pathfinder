@@ -79,7 +79,7 @@ func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,os.FileInfo
 // publishSealedSource has no access to live writer state. Its input must
 // be exclusively owned, sealed and fsynced. The caller retains the source
 // until release publication succeeds and closes the origin only after
-// durable unlink. All full source proof remains in this boundary.
+// durable unlink. Recovery and legacy paths retain full source proof.
 func(s *ReleaseSpool) publishSealedSource(source sourceArtifact,managed bool,admission *releaseAdmission)error{
  if !source.sealed||source.id==""{return ErrConflict}
  if source.linked{
@@ -93,7 +93,25 @@ func(s *ReleaseSpool) publishSealedSource(source sourceArtifact,managed bool,adm
  return err
 }
 
-// publishLinkedRelease accepts a fully verified sealed2 artifact belonging
+// publishLiveSeal checks the exact fsynced inode and header against the
+// producer's accepted-input digest. No payload scan here: the independent
+// sender must prove the complete original before durable container custody.
+func(s *ReleaseSpool) publishLiveSeal(source sourceArtifact,r Release,proof os.FileInfo,admission *releaseAdmission)error{
+ if !source.sealed||!source.linked||source.id!=r.BatchID||source.size!=r.PayloadBytes||source.count!=r.RecordCount||proof==nil{return ErrConflict}
+ f,err:=os.OpenFile(source.path,os.O_RDONLY|syscall.O_NOFOLLOW,0);if err!=nil{return err}
+ defer f.Close()
+ info,err:=f.Stat();if err!=nil{return err}
+ if !sameImmutableSource(proof,info){return ErrConflict}
+ expected,err:=linkedHeader(r);if err!=nil{return err}
+ header:=make([]byte,linkedPrefixBytes)
+ if _,err=io.ReadFull(f,header);err!=nil{return err}
+ if !bytes.Equal(expected,header){return ErrConflict}
+ after,err:=f.Stat();if err!=nil{return err}
+ if !sameImmutableSource(proof,after){return ErrConflict}
+ return s.publishLinkedRelease(source.path,r,proof,admission)
+}
+
+// publishLinkedRelease accepts a sealed2 artifact belonging
 // to the exclusive active writer. It adds only a directory entry, never
 // mutates payload bytes or overwrites a release identity. The caller unlinks
 // the source only after this durable publication returns.
@@ -150,7 +168,8 @@ func(s *ReleaseSpool) publishLinkedRelease(source string,r Release,proof os.File
 
 // Hash only completely accepted, validated records. The checksum represents
 // the exact input accepted by this writer, not whatever happens to be read
-// from storage later. Never use it as permission to skip publisher proof.
+// from storage later. The independent sender proves the stored payload
+// before compressed custody; recovered sources still require full proof.
 func(w *ActiveWriter) acceptRecord(record []byte){
  if w.activeDigest!=nil{_,_=w.activeDigest.Write(record)}
  w.size+=len(record);w.count++;w.written++
