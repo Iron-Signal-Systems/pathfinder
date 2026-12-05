@@ -3,6 +3,7 @@ package sensoringest
 import(
  "bytes"
  "context"
+ "compress/gzip"
  "crypto/sha256"
  "encoding/hex"
  "errors"
@@ -87,4 +88,37 @@ func TestScheduledBulkReadyReplayAndInvalidTail(t *testing.T){
  reader:=bytes.NewReader(body);plan,e:=bulk.ReadManifest(reader,bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
  a:=&testBulkAdmission{slots:make(chan struct{},4),firstTwo:make(chan struct{})}
  if r,e:=s.PreserveBulkScheduled(canceled,reader,plan,a);r!=nil||!errors.Is(e,context.Canceled){t.Fatal("cancellation",r,e)}
+}
+
+func TestScheduledBulkRejectsFalseOriginalPinsBeforeCustody(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"ready")
+ if err:=os.Mkdir(dir,0750);err!=nil{t.Fatal(err)}
+ if err:=os.Chmod(dir,0750);err!=nil{t.Fatal(err)}
+ s,err:=OpenReadyCustodyV6(dir);if err!=nil{t.Fatal(err)}
+ o:=v5.New();o.SensorID="sensor-a";o.ObservedAt=time.Unix(1796390400,123456789).UTC();o.Observed.Network.Protocol="tcp"
+ raw,err:=v6.Encode(o);if err!=nil{t.Fatal(err)};raw=append(raw,'\n')
+ var gzbuf bytes.Buffer
+ gz:=gzip.NewWriter(&gzbuf)
+ if _,err=gz.Write(raw);err!=nil{t.Fatal(err)}
+ if err=gz.Close();err!=nil{t.Fatal(err)}
+ encoded:=gzbuf.Bytes()
+ rh,eh:=sha256.Sum256(raw),sha256.Sum256(encoded)
+ d:=bulk.Descriptor{SensorID:o.SensorID,Stream:"observations",SchemaVersion:"6",BatchID:"false-original",
+  PayloadSHA256:hex.EncodeToString(rh[:]),PayloadBytes:len(raw),RecordCount:1,Encoding:"gzip",EncodedSHA256:hex.EncodeToString(eh[:]),EncodedBytes:len(encoded)}
+ for _,which:=range []string{"digest","count","sensor"}{
+  bad:=d
+  switch which{
+  case "digest":bad.PayloadSHA256=hex.EncodeToString(make([]byte,32))
+  case "count":bad.RecordCount=2
+  case "sensor":bad.SensorID="different"
+  }
+  p,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{bad}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+  a:=&testBulkAdmission{slots:make(chan struct{},4),firstTwo:make(chan struct{}),entered:2}
+  close(a.firstTwo)
+  got,e:=s.PreserveBulkScheduled(context.Background(),bytes.NewReader(encoded),p,a)
+  if e==nil||got!=nil{t.Fatal("false original admitted",which,e)}
+  entries,e:=os.ReadDir(dir);if e!=nil||len(entries)!=0{t.Fatal("invalid evidence reached custody",which,entries,e)}
+  a.mu.Lock();active:=a.active;a.mu.Unlock()
+  if active!=0{t.Fatal("leaked worker",active)}
+ }
 }
