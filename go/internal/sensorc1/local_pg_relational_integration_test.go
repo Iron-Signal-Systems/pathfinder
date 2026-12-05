@@ -61,6 +61,23 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   if err=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);err==nil{t.Fatal("modified typed evidence accepted")}
  })}
 
+ t.Run("bounded-live-copy",func(t *testing.T){
+  var payload []byte
+  for _,i:=range []int{4,1,5,2,3}{
+   sample:=o;sample.ObservedAt=o.ObservedAt.Add(time.Duration(i)*time.Second)
+   line,e:=v6.Encode(sample);if e!=nil{t.Fatal(e)}
+   payload=append(payload,line...);payload=append(payload,'\n')
+  }
+  wire:="bounded-live-copy"
+  if _,e:=store.Preserve(sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:wire,Payload:payload});e!=nil{t.Fatal(e)}
+  key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,wire);if e!=nil{t.Fatal(e)}
+  result,e:=w.commitLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes)
+  if e!=nil||result.NewBatches!=1||result.NewRecords!=5||result.CopyCalls<3{t.Fatalf("stream copy %+v %v",result,e)}
+  proof,e:=PrepareLiveReady(dir,key,sensor,true,true);if e!=nil{t.Fatal(e)}
+  if e=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);e!=nil{t.Fatal(e)}
+  result,e=w.commitLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes)
+  if e!=nil||result.ReplayedBatches!=1||result.ReplayedRecords!=5||result.CopyCalls!=0{t.Fatalf("stream replay %+v %v",result,e)}
+ })
  // Exercise the actual continuous A/B services with an isolated receiver
  // directory. Successful SQL verification alone must not imply deletion
  // until B has published the exact durable proof.

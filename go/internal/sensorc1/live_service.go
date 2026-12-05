@@ -44,6 +44,10 @@ type liveWorker interface {
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
 func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt)(bool,error){
+ if a.o.Relational{
+  _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  return err==nil,err
+ }
  p,err:=PrepareLiveReady(a.o.Directory,key,a.o.Sensor,false,a.o.Relational);if err!=nil{return false,err}
  _,err=a.w.commitBulk(ctx,[]sensorsor.BatchSQL{p})
  return err==nil,err

@@ -50,16 +50,8 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
  }
  meta,err:=sensoringest.VisitReadyRecords(ctx,directory,key,func(meta sensoringest.ReadyReceipt,ordinal int,raw []byte)error{
   if projection==nil{
-   if meta.SensorID!=sensor.SensorID||!localDigest(meta.SHA256){return errors.New("C1 live: custody identity mismatch")}
-   version,e:=localSegmentVersion(meta.Stream,meta.SchemaVersion)
-   if e!=nil||version!=meta.SchemaVersion||(meta.Stream==sensoringest.Observations&&version!="6"){return errors.New("C1 live: managed wire profile mismatch")}
-   plan=sensorsor.BatchSQL{
-    SensorUUID:sensor.SensorUUID,SegmentUUID:sensorsor.ID("receiver-live-segment-v1",sensor.SensorUUID,string(meta.Stream),meta.SHA256),
-    BatchUUID:sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID),
-    Stream:string(meta.Stream),WireBatchID:meta.BatchID,SchemaVersion:version,SegmentFilename:meta.SHA256+".ndjson",SegmentSHA:meta.SHA256,
-    SegmentReference:"receiver-payload-sha256:"+meta.SHA256,SegmentBytes:int64(meta.PayloadBytes),SegmentRecords:int64(meta.RecordCount),
-    SHA:meta.SHA256,Reference:receiverBatchReference(key),Bytes:meta.PayloadBytes,PreservedAt:meta.PreservedAt,
-   }
+   var e error
+   plan,e=liveOriginalPlan(meta,key,sensor);if e!=nil{return e}
    projection=sensorsor.NewRelationalNative()
   }
   if bytes.IndexByte(raw,'\r')>=0{return errors.New("C1 live relational: invalid record framing")}
@@ -87,5 +79,20 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
   plan.Evidence.Count=total;plan.Evidence.First=minAt;plan.Evidence.Last=maxAt
  }
  if err=plan.Validate();err!=nil{return zero,err}
+ return plan,nil
+}
+
+// Shared immutable metadata construction for streaming source consumers.
+func liveOriginalPlan(meta sensoringest.ReadyReceipt,key string,sensor LiveSensor)(sensorsor.BatchSQL,error){
+   if meta.SensorID!=sensor.SensorID||!localDigest(meta.SHA256){return sensorsor.BatchSQL{},errors.New("C1 live: custody identity mismatch")}
+   version,e:=localSegmentVersion(meta.Stream,meta.SchemaVersion)
+   if e!=nil||version!=meta.SchemaVersion||(meta.Stream==sensoringest.Observations&&version!="6"){return sensorsor.BatchSQL{},errors.New("C1 live: managed wire profile mismatch")}
+   plan:=sensorsor.BatchSQL{
+    SensorUUID:sensor.SensorUUID,SegmentUUID:sensorsor.ID("receiver-live-segment-v1",sensor.SensorUUID,string(meta.Stream),meta.SHA256),
+    BatchUUID:sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID),
+    Stream:string(meta.Stream),WireBatchID:meta.BatchID,SchemaVersion:version,SegmentFilename:meta.SHA256+".ndjson",SegmentSHA:meta.SHA256,
+    SegmentReference:"receiver-payload-sha256:"+meta.SHA256,SegmentBytes:int64(meta.PayloadBytes),SegmentRecords:int64(meta.RecordCount),
+    SHA:meta.SHA256,Reference:receiverBatchReference(key),Bytes:meta.PayloadBytes,PreservedAt:meta.PreservedAt,
+   }
  return plan,nil
 }
