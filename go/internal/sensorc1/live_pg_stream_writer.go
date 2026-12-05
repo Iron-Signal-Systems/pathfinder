@@ -61,7 +61,17 @@ func sameLiveOriginalSummary(a,b sensorsor.BatchSQL)bool{
 func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
  if w==nil||w.conn==nil||!w.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("C1 live: invalid streaming writer")}
  summaryStart:=time.Now()
- plan,err:=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
+ meta,err:=sensoringest.ReadReadyReceipt(directory,key);if err!=nil{return result,err}
+ var plan sensorsor.BatchSQL
+ if meta.HasObservedRange(){
+  plan,err=liveOriginalPlan(meta,key,sensor);if err!=nil{return result,err}
+  plan.Evidence=sensorsor.NewRelationalNative()
+  plan.Evidence.Count=meta.RecordCount;plan.Evidence.First=meta.FirstObservedAt;plan.Evidence.Last=meta.LastObservedAt
+  if err=plan.Validate();err!=nil{return result,err}
+ }else{
+  // Historical receipts do not contain the range. Retain exact proof.
+  plan,err=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
+ }
  result.SourceSummaryTime=time.Since(summaryStart)
  plans:=[]sensorsor.BatchSQL{plan}
  transactionStart:=time.Now()
@@ -73,8 +83,13 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  result.InspectTime=time.Since(began)
  switch states[0]{
  case SQLComplete:
-  // The metadata pre-read proved the original bytes and exact timestamps.
-  // A never rewrites complete evidence; B independently checks SQL rows.
+  // A never rewrites complete evidence. On replay with a receiver summary,
+  // independently prove the original bytes and timestamps before success.
+  if meta.HasObservedRange(){
+   proof, e:=summarizeLiveOriginal(ctx,directory,key,sensor);if e!=nil{return result,e}
+   if !sameLiveOriginalSummary(plan,proof){return result,errors.New("C1 live: replay summary differs from original")}
+  }
+  // B independently checks SQL rows.
   if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},err}
   result.ReplayedBatches=1;result.ReplayedRecords=int64(plan.Evidence.Count)
   result.TransactionTime=time.Since(transactionStart)
@@ -104,7 +119,7 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  result.SourceProjectionTime=time.Since(projectionStart)-callbackTime
  result.CopyPreparationTime=callbackTime-result.CopyTime
  if err!=nil{return result,err}
- if !sameLiveOriginalSummary(plan,actual)||next!=plan.Evidence.Count+1{return result,errors.New("C1 live: original changed between metadata and COPY passes")}
+ if !sameLiveOriginalSummary(plan,actual)||next!=plan.Evidence.Count+1{return result,errors.New("C1 live: original differs from batch metadata")}
  began=time.Now()
  if err=completeBulkBatches(ctx,tx,plans);err!=nil{return result,err}
  result.CompletionTime=time.Since(began)

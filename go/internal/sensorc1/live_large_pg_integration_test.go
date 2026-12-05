@@ -79,6 +79,7 @@ func TestActualPostgres18LargeManagedOriginal(t *testing.T){
  }
  key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,wire);if e!=nil{t.Fatal(e)}
  if _,_,e=sensoringest.ReadReady(dir,key);e==nil{t.Fatal("legacy reader admitted oversized original")}
+ meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil||!meta.HasObservedRange()||!meta.FirstObservedAt.Equal(o.ObservedAt)||!meta.LastObservedAt.Equal(o.ObservedAt){t.Fatal("missing exact receiver timestamp range",meta,e)}
  started:=time.Now()
  result,e:=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
  if e!=nil||result.NewBatches!=1||result.NewRecords!=count||result.CopyCalls<7{t.Fatalf("A %+v %v",result,e)}

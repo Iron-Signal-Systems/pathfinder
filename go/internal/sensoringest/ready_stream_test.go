@@ -27,7 +27,7 @@ func TestReadyStreamChunkBoundaries(t *testing.T){
    n,e:=w.Write(raw[pos:end]);if e!=nil||n!=end-pos{t.Fatal(chunkSize,n,e)}
    pos=end
   }
-  if w.count!=3||len(w.tail)!=0||!bytes.Equal(dst.Bytes(),raw){t.Fatal("changed evidence",chunkSize)}
+  if w.count!=3||len(w.tail)!=0||!w.first.Equal(o.ObservedAt)||!w.last.Equal(o.ObservedAt)||!bytes.Equal(dst.Bytes(),raw){t.Fatal("changed evidence",chunkSize)}
  }
 }
 func TestReadyStreamReplayConflict(t *testing.T){
@@ -50,7 +50,8 @@ func TestReadyStreamReplayConflict(t *testing.T){
  plan,e=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
  if got,e:=s.PreserveBulk(context.Background(),bytes.NewReader(other),plan);got!=nil||!errors.Is(e,ErrBatchConflict){t.Fatal(got,e)}
  key,e:=ReadyKey(o.SensorID,Observations,"same");if e!=nil{t.Fatal(e)}
- _,got,e:=ReadReady(dir,key);if e!=nil||!bytes.Equal(got,raw){t.Fatal("original lost",e)}
+ receipt,got,e:=ReadReady(dir,key);if e!=nil||!bytes.Equal(got,raw){t.Fatal("original lost",e)}
+ if !receipt.HasObservedRange()||!receipt.FirstObservedAt.Equal(o.ObservedAt.Add(-time.Second))||!receipt.LastObservedAt.Equal(receipt.FirstObservedAt){t.Fatal("incorrect receipt range",receipt)}
  entries,e:=os.ReadDir(dir);if e!=nil{t.Fatal(e)}
  for _,entry:=range entries{if bytes.HasPrefix([]byte(entry.Name()),[]byte(".pending-")){t.Fatal("temporary file leaked")}}
 }

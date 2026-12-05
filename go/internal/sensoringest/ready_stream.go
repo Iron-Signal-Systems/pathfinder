@@ -22,6 +22,7 @@ type readyStreamWriter struct{
  allowV6 bool
  tail []byte
  count int
+ first,last time.Time
  diskErr error
 }
 func(w *readyStreamWriter) validate(line []byte)error{
@@ -35,7 +36,10 @@ func(w *readyStreamWriter) validate(line []byte)error{
   record,err=ValidateV6Observation(line,w.batch.SensorID)
  }else{record,err=Validate(w.batch.Stream,line,w.batch.SensorID)}
  if err!=nil{return fmt.Errorf("batch record %d: %w",w.count+1,err)}
- if record.SchemaVersion!=w.batch.SchemaVersion{return ErrInvalidBatch}
+ if record.SchemaVersion!=w.batch.SchemaVersion||record.ObservedAt.IsZero(){return ErrInvalidBatch}
+ at:=record.ObservedAt.UTC()
+ if w.count==0||at.Before(w.first){w.first=at}
+ if w.count==0||at.After(w.last){w.last=at}
  w.count++
  return nil
 }
@@ -78,7 +82,7 @@ func(s *ReadyCustody) prepareReadyStream(ctx context.Context,d bulk.Descriptor,e
  }
  if len(w.tail)!=0||w.count!=d.RecordCount{return zero,ErrInvalidBatch}
  if err=ctx.Err();err!=nil{return zero,err}
- r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:d.SensorID,Stream:batch.Stream,BatchID:d.BatchID,SHA256:d.PayloadSHA256,RecordCount:d.RecordCount},SchemaVersion:d.SchemaVersion,PayloadBytes:d.PayloadBytes,PreservedAt:time.Now().UTC()}
+ r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:d.SensorID,Stream:batch.Stream,BatchID:d.BatchID,SHA256:d.PayloadSHA256,RecordCount:d.RecordCount},SchemaVersion:d.SchemaVersion,PayloadBytes:d.PayloadBytes,PreservedAt:time.Now().UTC(),FirstObservedAt:w.first,LastObservedAt:w.last}
  return s.finishReady(key,r,func(payload string)(bool,error){
   if err=f.Chmod(0440);err!=nil{return false,err}
   if err=f.Sync();err!=nil{return false,err}

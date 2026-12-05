@@ -26,6 +26,18 @@ type ReadyReceipt struct {
     SchemaVersion string `json:"schema_version"`
     PayloadBytes int `json:"payload_bytes"`
     PreservedAt time.Time `json:"preserved_at"`
+    FirstObservedAt time.Time `json:"first_observed_at,omitzero"`
+    LastObservedAt time.Time `json:"last_observed_at,omitzero"`
+}
+
+// HasObservedRange identifies a receiver-derived summary. Historical receipts
+// omit both fields and retain their original digest and replay semantics.
+func(r ReadyReceipt) HasObservedRange() bool {return !r.FirstObservedAt.IsZero()&&!r.LastObservedAt.IsZero()}
+func(r ReadyReceipt) validObservedRange() bool {
+ return (r.FirstObservedAt.IsZero()&&r.LastObservedAt.IsZero())||(r.HasObservedRange()&&!r.LastObservedAt.Before(r.FirstObservedAt))
+}
+func compatibleObservedRange(a,b ReadyReceipt)bool{
+ return a.validObservedRange()&&b.validObservedRange()&&(!a.HasObservedRange()||!b.HasObservedRange()||(a.FirstObservedAt.Equal(b.FirstObservedAt)&&a.LastObservedAt.Equal(b.LastObservedAt)))
 }
 
 // ReadyHintFilename is an advisory append-only publication index. It is
@@ -136,7 +148,7 @@ func(s *ReadyCustody) finishReady(key string,r ReadyReceipt,link func(string)(bo
     if s.retirement{
         prior,e:=ReadRetiredReceipt(s.directory,key)
         if e==nil{
-            if prior.SensorID!=r.SensorID||prior.Stream!=r.Stream||prior.BatchID!=r.BatchID||prior.SchemaVersion!=r.SchemaVersion||prior.SHA256!=r.SHA256||prior.RecordCount!=r.RecordCount||prior.PayloadBytes!=r.PayloadBytes{return zero,ErrBatchConflict}
+            if prior.SensorID!=r.SensorID||prior.Stream!=r.Stream||prior.BatchID!=r.BatchID||prior.SchemaVersion!=r.SchemaVersion||prior.SHA256!=r.SHA256||prior.RecordCount!=r.RecordCount||prior.PayloadBytes!=r.PayloadBytes||!compatibleObservedRange(prior,r){return zero,ErrBatchConflict}
             return pendingReady{key:key,receipt:prior.CustodyReceipt,retired:true},nil
         }
         if !errors.Is(e,os.ErrNotExist){return zero,e}
@@ -153,7 +165,7 @@ func(s *ReadyCustody) finishReady(key string,r ReadyReceipt,link func(string)(bo
         previous,err=readReadyFile(receipt,64<<10);if err!=nil{return zero,err}
         if err=json.Unmarshal(previous,&p);err!=nil{return zero,ErrCustodyCorrupt}
     }
-    if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved{return zero,ErrCustodyCorrupt}
+    if p.Format!=r.Format||p.SensorID!=r.SensorID||p.Stream!=r.Stream||p.BatchID!=r.BatchID||p.SchemaVersion!=r.SchemaVersion||p.SHA256!=r.SHA256||p.RecordCount!=r.RecordCount||p.PayloadBytes!=r.PayloadBytes||p.PreservedAt.IsZero()||p.AlreadyPreserved||!compatibleObservedRange(p,r){return zero,ErrCustodyCorrupt}
     return pendingReady{key:key,receipt:p.CustodyReceipt,previous:previous,created:created},nil
 }
 
@@ -218,7 +230,7 @@ func readReceiptAt(path,key string)(ReadyReceipt,error){
     if err=dec.Decode(&r);err!=nil{return r,ErrCustodyCorrupt}
     var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
     expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
-    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes{return r,ErrCustodyCorrupt}
+    if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes||!r.validObservedRange(){return r,ErrCustodyCorrupt}
     return r,nil
 }
 

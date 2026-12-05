@@ -72,6 +72,9 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
  if err!=nil{return zero,err}
  if err=flush();err!=nil{return zero,err}
  if total!=meta.RecordCount{return zero,errors.New("C1 live: projection record count mismatch")}
+ // Both A and B recompute exact source timestamps from their own source
+ // traversal; receiver metadata is provisional until independently proven.
+ if meta.HasObservedRange()&&(!meta.FirstObservedAt.Equal(minAt)||!meta.LastObservedAt.Equal(maxAt)){return zero,errors.New("C1 live: receiver timestamp range differs from original")}
  if emit==nil{
   plan.Evidence=projection
  }else{
