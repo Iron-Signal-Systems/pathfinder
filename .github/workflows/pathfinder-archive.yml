@@ -1,0 +1,32 @@
+name: Pathfinder cold archive development gates
+on:
+  push:
+    branches: [dev/tiered-storage-20261205, main]
+    paths: ['pathfinder-backend/archive/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-backend/archive/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Require Zstandard
+        run: command -v zstd && zstd --version
+      - name: Codec tests
+        working-directory: pathfinder-framework/go
+        run: GOWORK=off go test -count=1 -v ./archivecodec && GOWORK=off go vet ./archivecodec
+      - name: Cold writer tests and FreeBSD build
+        working-directory: pathfinder-backend/archive/go
+        run: |
+          set -eu
+          GOWORK=off go test -count=1 -v ./...
+          GOWORK=off go vet ./...
+          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
