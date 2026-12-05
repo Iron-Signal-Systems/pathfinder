@@ -99,7 +99,7 @@ func testLargeManagedOriginal(t *testing.T,count int,mixed bool){
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil||!meta.HasObservedRange()||!meta.FirstObservedAt.Equal(o.ObservedAt)||!meta.LastObservedAt.Equal(lastObserved){t.Fatal("missing exact receiver timestamp range",meta,e)}
  started:=time.Now()
  result,e:=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
- if e!=nil||result.NewBatches!=1||result.NewRecords!=count||result.CopyCalls<7{t.Fatalf("A %+v %v",result,e)}
+ if e!=nil||result.NewBatches!=1||result.NewRecords!=int64(count)||result.CopyCalls<7{t.Fatalf("A %+v %v",result,e)}
  aElapsed:=time.Since(started)
  t.Logf("PATHFINDER_A_PHASES records=%d windows=%d rows=%d copy_calls=%d copy_estimated_bytes=%d summary=%s source_projection=%s copy_preparation=%s inspect=%s register=%s copy=%s completion=%s commit=%s transaction=%s total=%s",count,result.ProjectionWindows,result.EvidenceRows,result.CopyCalls,result.CopyBytes,result.SourceSummaryTime,result.SourceProjectionTime,result.CopyPreparationTime,result.InspectTime,result.MetadataTime,result.CopyTime,result.CompletionTime,result.CommitTime,result.TransactionTime,aElapsed)
  for _,name:=range localOrder(true){if m,ok:=result.CopyTables[name];ok{t.Logf("PATHFINDER_A_TABLE table=%s rows=%d calls=%d estimated_bytes=%d copy=%s",name,m.Rows,m.Calls,m.Bytes,m.Time)}}
@@ -108,13 +108,13 @@ func testLargeManagedOriginal(t *testing.T,count int,mixed bool){
  if e=b.verifyLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  bElapsed:=time.Since(started)
  result,e=w.commitLiveRelational(ctx,dir,key,sensor,liveProjectionRecords,liveProjectionSourceBytes)
- if e!=nil||result.ReplayedBatches!=1||result.ReplayedRecords!=count||result.CopyCalls!=0{t.Fatalf("replay %+v %v",result,e)}
+ if e!=nil||result.ReplayedBatches!=1||result.ReplayedRecords!=int64(count)||result.CopyCalls!=0{t.Fatalf("replay %+v %v",result,e)}
  var batches,parents,complete int64
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,"observations",wire)
  if e=b.conn.QueryRow(ctx,`SELECT
  (SELECT count(*) FROM pathfinder.sensor_batch WHERE batch_id=$1::text::uuid AND record_count=$2),
  (SELECT count(*) FROM pathfinder.sensor_observation WHERE batch_id=$1::text::uuid),
- (SELECT indexed_record_count FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)`,id,int64(count)).Scan(&batches,&parents,&complete);e!=nil||batches!=1||parents!=count||complete!=count{t.Fatal(batches,parents,complete,e)}
+ (SELECT indexed_record_count FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)`,id,int64(count)).Scan(&batches,&parents,&complete);e!=nil||batches!=1||parents!=int64(count)||complete!=int64(count){t.Fatal(batches,parents,complete,e)}
  expectedDNS:=int64(count);if mixed{expectedDNS=int64(count/4)}
  var questions int64
  if e=b.conn.QueryRow(ctx,`SELECT count(*) FROM pathfinder.sensor_dns_question q JOIN pathfinder.sensor_observation o ON o.observed_at=q.observation_at AND o.observation_id=q.observation_id WHERE o.batch_id=$1::text::uuid`,id).Scan(&questions);e!=nil||questions!=expectedDNS{t.Fatal("DNS child count",questions,expectedDNS,e)}
