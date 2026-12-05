@@ -56,6 +56,12 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   proof,err:=PrepareLiveReady(dir,key,sensor,true,true);if err!=nil{t.Fatal(err)}
   result,err:=w.commitBulk(ctx,[]sensorsor.BatchSQL{a});if err!=nil||result.NewRecords!=1||result.CopyCalls<1{t.Fatalf("COPY %+v %v",result,err)}
   if err=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);err!=nil{t.Fatal(err)}
+  // Reuse this exact B connection across all four distinct table families.
+  // Each stream uses the same FETCH row count, including final empty probes.
+  // A family-relative cursor name would alias cached result descriptions.
+  for repeat:=0;repeat<2;repeat++{
+   if err=b.verifyLiveRelational(ctx,dir,key,sensor,2,liveProjectionSourceBytes);err!=nil{t.Fatalf("mixed-family streaming verification %s repeat %d: %v",in.stream,repeat,err)}
+  }
   result,err=w.commitBulk(ctx,[]sensorsor.BatchSQL{a});if err!=nil||result.ReplayedBatches!=1||result.CopyCalls!=0{t.Fatalf("replay %+v %v",result,err)}
   pgAdminIntegration(t,fmt.Sprintf(in.tamper,a.BatchUUID))
   if err=b.VerifyCommitted(ctx,proof,time.Millisecond,time.Second);err==nil{t.Fatal("modified typed evidence accepted")}

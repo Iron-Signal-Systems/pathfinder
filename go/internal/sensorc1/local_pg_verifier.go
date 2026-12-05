@@ -231,7 +231,13 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
 func(v *LocalPGVerifier)compareTableRows(rows pgx.Rows,table *sensorsor.Columns,name string,expectedCount int)error{
     oids:=v.types[name]
     fields:=rows.FieldDescriptions()
-    if len(fields)!=len(oids){return errors.New("C1 local B: SQL column count drift")}
+    if len(fields)!=len(oids){
+        // Query can return Rows before a server-side execution error is
+        // surfaced. Do not disguise that error as a column contract drift.
+        rows.Close()
+        if err:=rows.Err();err!=nil{return fmt.Errorf("C1 local B: %s readback: %w",name,err)}
+        return fmt.Errorf("C1 local B: %s SQL column count drift: got %d want %d",name,len(fields),len(oids))
+    }
     for j,f:=range fields{
         if f.DataTypeOID!=oids[j]||f.Format!=pgtype.BinaryFormatCode||f.Name!=localSchema(v.relational)[name][j]{
             return errors.New("C1 local B: SQL field type or format drift")

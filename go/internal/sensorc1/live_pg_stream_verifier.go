@@ -33,13 +33,16 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",initial.BatchUUID).Scan(&complete);err!=nil{return err}
  if !complete{return errLiveOriginalNotCommitted}
  cursors:=make(map[string]string,len(names))
- for i,name:=range names{
+ for _,name:=range names{
   q,e:=localBQuery(name,true);if e!=nil{return e}
   // The query is a fixed catalog-generated statement. Only the validated
-  // deterministic UUID is substituted; cursor names are internal integers.
+  // deterministic UUID is substituted; cursor names are fixed catalog names.
+  // A persistent pgx connection caches FETCH descriptions by SQL text.
+  // Bind each cursor name to its table, never to a family-relative ordinal:
+  // otherwise a health FETCH can reuse an observation result description.
   if strings.Count(q,"$1::text::uuid")!=1||!uuidPattern.MatchString(initial.BatchUUID){return errors.New("C1 live B: invalid cursor query")}
   q=strings.Replace(q,"$1::text::uuid",sensorsor.Quote(initial.BatchUUID)+"::uuid",1)
-  cursor:=fmt.Sprintf("pf_verify_%d",i)
+  cursor:="pf_verify_"+name
   if _,e=tx.Exec(ctx,"DECLARE "+cursor+" NO SCROLL CURSOR FOR "+q);e!=nil{return e}
   cursors[name]=cursor
  }
