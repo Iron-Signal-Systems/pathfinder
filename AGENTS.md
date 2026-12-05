@@ -19,7 +19,7 @@ The Phase 0 reconciliation remains the authority for conflicts among earlier Pha
 
 [`docs/PHASE-0-RECONCILIATION-EXIT.md`](docs/PHASE-0-RECONCILIATION-EXIT.md)
 
-A later narrowly scoped reconciliation may refine implementation direction without erasing historical completion records.
+Maintain one current pre-release design and implementation description. Superseded development documentation and diagrams belong in Git history, not main's active documentation. Retain historical release documentation only for actual releases. This rule does not change immutable operational evidence or audit retention.
 
 ## Governing Principles
 

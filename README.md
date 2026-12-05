@@ -62,32 +62,32 @@ new intelligence != rewritten history
 
 ## The Operational Intelligence Loop
 
-Pathfinder is being built around one complete loop:
-
-```text
-External / Internal Threat Intelligence
-              |
-              v
-      Source Preservation
-              |
-              v
-   Assertions / Observables
-              |
-              |
-              +-----------------------------+
-                                            |
-                                            v
-Pathfinder Sensors                    Correlation
-      |                                     |
-      v                                     v
-Observed Network Activity -------> Applicability
-      |                                     |
-      v                                     v
-Sensor Observation Store --------> Assessment
-                                            |
-                                            v
-                                  Historical Reprocessing
+```mermaid
+flowchart LR
+  subgraph E["Implemented evidence backend"]
+    S["Registered sensor"] --> R["mTLS receiver"]
+    R --> Q["Durable READY"]
+    Q --> A["A: atomic relational ingest"]
+    Q --> B["B: independent verification"]
+    A --> DB[("Evidence SoR")]
+    DB -->|"Read-only exact comparison"| B
+    B --> V["Durable verification proof"]
+    V --> R
+  end
+  subgraph F["Planned downstream capabilities"]
+    P["Governed verified projection"]
+    T["Threat intelligence"]
+    I["Correlation and assessment"]
+    U["Query and reporting"]
+    P --> I
+    T --> I
+    I --> U
+    P --> U
+  end
+  DB -. "Verified evidence only" .-> P
 ```
+
+The dashed connection denotes a planned projection boundary, not a currently deployed reporting or analysis service. No downstream consumer queries the ingest SoR directly.
 
 A sensor can tell Pathfinder:
 
@@ -118,58 +118,11 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-The live V6 development backend is an evidence-only receiver and independent A/B SoR pipeline on C220. See [V6 backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md) and [live acceptance](docs/SENSOR-SOR-ACCEPTANCE.md). The wider intelligence and interpretation planes describe separate responsibilities, not workloads on the sensor SoR.
+The implemented backend in main is the V6 evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
 
-Pathfinder is organized conceptually into three data planes.
+The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
 
-```text
-THREAT INTELLIGENCE PLANE
-    Source
-    SourceCollection
-    RetrievalEvent
-    SourceArtifact
-    SourceRecord
-    Assertion
-    Observable
-    Indicator
-    Campaign
-    Malware
-    Infrastructure
-    Vulnerability
-    Relationship
-    Report
-            |
-            | correlation
-            v
-INTERPRETATION PLANE
-    Sighting
-    Assessment
-    IntelligenceConflict
-    applicability
-    lifecycle
-    historical reprocessing
-    processing/change/audit history
-            ^
-            |
-            | observations
-            |
-SENSOR OBSERVATION PLANE
-    sensor identity
-    endpoint identity
-    IP / port / protocol
-    DNS
-    TLS SNI
-    NAT / observed path
-    conntrack
-    observation time
-    vantage/interface
-    sensor health
-    coverage state
-```
-
-The sensor SoR is isolated from reporting, interpretation and threat-intelligence processing. Downstream projections carry provenance, completeness and watermarks. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
-
-See [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md), [database dictionary](docs/DB-DATA-DICTIONARY.md), [acceptance gates](docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 
 ## Why Sensor Data Belongs in Pathfinder
 
@@ -238,34 +191,11 @@ PATHFINDER
     and where do those two intersect?
 ```
 
-## Sensor Direction
+## Sensor Boundary
 
-The first supported sensor is the UniFi UDM-Pro sensor under:
+Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. Sensor development is separate from backend integration; main does not certify the device implementation.
 
-```text
-sensors/unifi/udm-pro
-```
-
-It currently provides directly observed or explicitly derived network context including:
-
-```text
-packet observations
-DNS observations
-plaintext TLS SNI when visible
-endpoint identity history
-conntrack history
-NAT correlation
-observed LAN-to-WAN path correlation
-sensor health
-bounded compressed local history
-diagnostic historical queries
-```
-
-The local sensor ring is primarily for delivery resilience, short-term source record, validation, and sensor troubleshooting.
-
-Normal broad historical operator queries are intended to run against the Pathfinder server's indexed sensor observation store rather than repeatedly scanning the sensor's local compressed ring.
-
-See [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md) and [`sensors/unifi/udm-pro/README.md`](sensors/unifi/udm-pro/README.md).
+See [sensor ingestion contract](docs/SENSOR-OBSERVATION-INGESTION.md).
 
 ## Source Preservation
 
@@ -469,7 +399,7 @@ Phase 1.4
     COMPLETE
 ```
 
-The implementation roadmap was reset on 2026-09-15 after validating the UDM-Pro sensor and clarifying Pathfinder's operational-correlation role.
+The current roadmap separates evidence ingestion from downstream operational intelligence.
 
 The V6 evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
 
@@ -506,7 +436,7 @@ Current implementation direction:
 - [`deploy/sensor-v6-c220/INSTALL.md`](deploy/sensor-v6-c220/INSTALL.md) — current backend deployment and persistent startup
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
-Existing Phase 0 documents remain the semantic foundation unless a later committed reconciliation explicitly refines them. The reset changes implementation priority; it does not erase completed design history.
+The governing semantic contracts define current product behavior. Superseded pre-release designs belong in Git history, not current documentation.
 
 ## Engineering Direction
 
