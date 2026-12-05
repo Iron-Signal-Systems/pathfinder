@@ -120,7 +120,7 @@ Raw custody may be retired only after the sender has durably established equival
 
 ### Current Gateway development profile
 
-The operational reference is the running Gateway profile recorded in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8), not the older pre-integration package defaults. The tested rollover, synchronization, coalescing and delivery settings are listed below. Capacity values are the managed deployment example and must be checked against installed configuration; they have not been independently re-read from the device.
+The operational reference is the running Gateway profile recorded in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8), now reflected in the integrated managed deployment examples. The tested rollover, synchronization, coalescing and delivery settings are listed below. Capacity values are the managed deployment example and must be checked against installed configuration; they have not been independently re-read from the device.
 
 | Setting | Current profile |
 |---|---:|
@@ -140,7 +140,7 @@ The operational reference is the running Gateway profile recorded in [PR #8](htt
 
 The producer rollover and sender release discovery timers are independent. The delivery poll is not the raw release discovery timer. The selected serial hard-link publication mode avoids copying sealed raw payloads; no fallback or live mode conversion is authorized. See [installation and configuration](deploy/INSTALL.md).
 
-Observation write coalescing drains up to 64 available records without waiting for additional traffic, retaining order and each original's record/time/byte boundaries. It does not add another capture queue or change sync, wire schema or receipt semantics. The recorded Gateway test observed 1,388,615 accepted observations and 169,601 payload writes (87.79% fewer than one write per record), with exact reconciliation of a 357,046-record original. This is development evidence, not a general performance guarantee. The running changes are tracked for main integration in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). Until that integration passes, main's older package lacks the coalescing setting and uses a 300-second raw-release discovery interval; do not replace the running configuration with those defaults.
+Observation write coalescing drains up to 64 available records without waiting for additional traffic, retaining order and each original's record/time/byte boundaries. It does not add another capture queue or change sync, wire schema or receipt semantics. The recorded Gateway test observed 1,388,615 accepted observations and 169,601 payload writes (87.79% fewer than one write per record), with exact reconciliation of a 357,046-record original. This is development evidence, not a general performance guarantee. The running changes were integrated via [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8) and passed post-merge backend and sensor CI. Existing installations require explicit configuration changes and target validation; the package does not overwrite installed settings.
 
 Broad historical queries belong to a separate verified reporting projection, not the sensor ring or the ingest SoR. See the [sensor ingestion contract](../../../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 

@@ -11,7 +11,7 @@
   },
   "pool_bytes": 21474836480,
   "workers": 1,
-  "rollover_seconds": 300,
+  "rollover_seconds": 1,
   "poll_seconds": 1,
   "retry_seconds": 5,
   "timeout_seconds": 300,

@@ -46,6 +46,7 @@ type ActiveStats struct{
  Written uint64
  Released uint64
  Syncs uint64
+ PayloadWrites uint64 // attempted serial payload writes, excluding headers
  PendingBytes,PendingRecords,PendingBatches int
 }
 // ActiveWriter is an io.Writer for exactly one newline-terminated JSON
@@ -61,7 +62,7 @@ type ActiveWriter struct{
  started,lastSync time.Time
  size,count int
  sealed,poisoned,running,linkedFormat bool
- written,released,syncs uint64
+ written,released,syncs,payloadWrites uint64
  reservation *VolumeReservation
  activeDigest hash.Hash
  // Process-local seal identity; recovery never trusts this shortcut.
@@ -317,17 +318,23 @@ func(w *ActiveWriter) writePreparedRecord(record []byte,wait *<-chan struct{})(n
  if len(record)<2||len(record)>w.cfg.MaxBytes||len(record)>MaxManagedRecordBytes+1||record[len(record)-1]!='\n'{return 0,errors.New("sender: invalid prepared record boundary")}
  now:=time.Now()
  if w.cfg.PipelineReleases{return w.writePipelineLocked(record,now)}
- if w.sealed||(w.count>0&&(w.size+len(record)>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){
-  if w.cfg.RecordTimeOnly&&!w.sealed&&w.size+len(record)>w.cfg.MaxBytes&&w.count<w.cfg.MaxRecords&&now.Sub(w.started)<w.cfg.RolloverInterval{log.Printf("PATHFINDER_BATCH_SAFETY_ROLLOVER stream=%s bytes=%d records=%d limit=%d",w.spool.stream,w.size,w.count,w.cfg.MaxBytes)}
-  if err:=w.flushLocked();err!=nil{return 0,err}
- }
- if w.file==nil{if err:=w.createLocked(now);err!=nil{return 0,err}}
+ if err:=w.prepareSerialLocked(len(record),now);err!=nil{return 0,err}
+ w.payloadWrites++
  n,err=w.file.Write(record)
  if err!=nil||n!=len(record){w.poisoned=true;if err==nil{err=io.ErrShortWrite};return n,err}
  w.acceptRecord(record)
  // Do not return an error for a subsequent release failure after accepting
  // this record. The next maintenance or admission observes the failure.
  return n,nil
+}
+// prepareSerialLocked applies identical admission and rollover boundaries.
+func(w *ActiveWriter) prepareSerialLocked(firstBytes int,now time.Time)error{
+ if w.sealed||(w.count>0&&(w.size+firstBytes>w.cfg.MaxBytes||w.count>=w.cfg.MaxRecords||now.Sub(w.started)>=w.cfg.RolloverInterval)){
+  if w.cfg.RecordTimeOnly&&!w.sealed&&w.size+firstBytes>w.cfg.MaxBytes&&w.count<w.cfg.MaxRecords&&now.Sub(w.started)<w.cfg.RolloverInterval{log.Printf("PATHFINDER_BATCH_SAFETY_ROLLOVER stream=%s bytes=%d records=%d limit=%d",w.spool.stream,w.size,w.count,w.cfg.MaxBytes)}
+  if err:=w.flushLocked();err!=nil{return err}
+ }
+ if w.file==nil{if err:=w.createLocked(now);err!=nil{return err}}
+ return nil
 }
 // Maintain is independently callable and never touches another producer.
 func(w *ActiveWriter) Maintain(now time.Time)error{
@@ -359,7 +366,7 @@ func(w *ActiveWriter) RunMaintenance(ctx context.Context,report func(error))erro
 }
 func(w *ActiveWriter) Stats()ActiveStats{
  w.mu.Lock();defer w.mu.Unlock()
- st:=ActiveStats{Bytes:w.size,Records:w.count,BatchID:w.id,Sealed:w.sealed,Written:w.written,Released:w.released,Syncs:w.syncs}
+ st:=ActiveStats{Bytes:w.size,Records:w.count,BatchID:w.id,Sealed:w.sealed,Written:w.written,Released:w.released,Syncs:w.syncs,PayloadWrites:w.payloadWrites}
  for _,src:=range w.pending{st.PendingBytes+=src.size;st.PendingRecords+=src.count;st.PendingBatches++}
  return st
 }

@@ -202,10 +202,15 @@ func (metrics *Metrics) QueueDiagnostics()QueueDiagnostics{
 func(metrics *Metrics)setQueueDepth(depth func()int){metrics.mu.Lock();defer metrics.mu.Unlock();metrics.queueDepth=depth}
 func(metrics *Metrics)addQueueBlocked(elapsed time.Duration){metrics.mu.Lock();defer metrics.mu.Unlock();metrics.queueBlocked++;metrics.queueBlockedTime+=elapsed;if elapsed>metrics.queueBlockedMax{metrics.queueBlockedMax=elapsed};metrics.observationQueueHighWater=metrics.observationQueueCapacity}
 func (metrics *Metrics) addWritten(elapsed ...time.Duration) {
-	metrics.mu.Lock()
-	metrics.observationsWritten++
- if len(elapsed)>0&&elapsed[0]>metrics.writerMax{metrics.writerMax=elapsed[0]}
-	metrics.mu.Unlock()
+ var d time.Duration
+ if len(elapsed)>0{d=elapsed[0]}
+ metrics.addWrittenCount(1,d)
+}
+func(metrics *Metrics) addWrittenCount(n int,elapsed time.Duration){
+ metrics.mu.Lock()
+ metrics.observationsWritten+=uint64(n)
+ if elapsed>metrics.writerMax{metrics.writerMax=elapsed}
+ metrics.mu.Unlock()
 }
 
 func (metrics *Metrics) configureObservationQueue(capacity int) {
