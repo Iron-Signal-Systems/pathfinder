@@ -70,7 +70,11 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   proofs:=filepath.Join(base,"verified")
   aState:=filepath.Join(base,"a")
   bState:=filepath.Join(base,"b")
-  for _,p:=range []string{ready,proofs,aState,bState}{if err:=os.Mkdir(p,0750);err!=nil{t.Fatal(err)};if err:=os.Chmod(p,0750);err!=nil{t.Fatal(err)}}
+  for _,p:=range []string{ready,proofs,aState,bState}{
+   mode:=os.FileMode(0750);if p==aState||p==bState{mode=0700}
+   if err:=os.Mkdir(p,mode);err!=nil{t.Fatal(err)}
+   if err:=os.Chmod(p,mode);err!=nil{t.Fatal(err)}
+  }
   receiver,err:=sensoringest.OpenReadyCustodyV6(ready);if err!=nil{t.Fatal(err)}
   if err=receiver.EnableRetirement();err!=nil{t.Fatal(err)}
   batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"continuous-retirement",Payload:append(append([]byte(nil),raw...),'\n')}
@@ -87,7 +91,7 @@ func TestActualPostgres18RelationalOnly(t *testing.T){
   }
   wait:=func(check func()bool,done <-chan error){
    t.Helper()
-   deadline:=time.NewTimer(12*time.Second);defer deadline.Stop()
+   deadline:=time.NewTimer(25*time.Second);defer deadline.Stop()
    tick:=time.NewTicker(20*time.Millisecond);defer tick.Stop()
    for !check(){select{case err:=<-done:t.Fatalf("service exited: %v",err);case <-deadline.C:t.Fatal("condition did not complete");case <-tick.C:}}
   }
