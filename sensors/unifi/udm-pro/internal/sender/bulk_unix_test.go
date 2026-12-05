@@ -4,6 +4,7 @@ package sender
 
 import(
  "context"
+ "bytes"
  "errors"
  "io"
  "os"
@@ -60,4 +61,19 @@ func TestGroupSettlementRejectsMismatchedReceipt(t *testing.T){
  if err=p.settleGroup([]Descriptor{d},[]Receipt{r});!errors.Is(err,ErrReceipt){t.Fatal(err)}
  if _,err=os.Stat(p.path(batchKey(d),".batch"));err!=nil{t.Fatal(err)}
  if _,err=os.Stat(p.path(batchKey(d),".ack"));!errors.Is(err,os.ErrNotExist){t.Fatal(err)}
+}
+
+func TestBulkDirectReadDetectsPayloadCorruption(t *testing.T){
+ p,err:=OpenPool(filepath.Join(t.TempDir(),"pool"),32<<20);if err!=nil{t.Fatal(err)}
+ defer p.Close()
+ d,b,err:=Seal("Gateway","observations","6","corrupt",bytes.Repeat([]byte("{}\n"),100));if err!=nil{t.Fatal(err)}
+ if _,err=p.Stage(d,b);err!=nil{t.Fatal(err)}
+ f,err:=os.OpenFile(p.path(batchKey(d),".batch"),os.O_WRONLY,0);if err!=nil{t.Fatal(err)}
+ info,err:=f.Stat();if err!=nil{f.Close();t.Fatal(err)}
+ if _,err=f.WriteAt([]byte{b[len(b)-1]^1},info.Size()-1);err!=nil{f.Close();t.Fatal(err)}
+ if err=f.Close();err!=nil{t.Fatal(err)}
+ manifest:=bulk.Manifest{Members:[]bulk.Descriptor{bulk.Descriptor(d)}}
+ if _,err=bulk.Write(io.Discard,manifest,bulk.MaxWireBytes,p.openBulkMember);err==nil{t.Fatal("changed encoded bytes accepted")}
+ if _,err=os.Stat(p.path(batchKey(d),".batch"));err!=nil{t.Fatal("pending evidence removed",err)}
+ if _,err=os.Stat(p.path(batchKey(d),".ack"));!errors.Is(err,os.ErrNotExist){t.Fatal("unexpected ACK",err)}
 }

@@ -3,7 +3,9 @@
 package sender
 
 import(
- "bytes"
+ "encoding/binary"
+ "os"
+ "syscall"
  "context"
  "encoding/json"
  "errors"
@@ -44,16 +46,27 @@ func selectBulkPlan(headers []pendingHeader,limit int64)(bulk.Plan,error){
  return bulk.BuildPlan(bulk.Manifest{Members:members},limit)
 }
 
-// openBulkMember reads only one original compressed artifact at a time.
-// Stage/recovery verified the raw evidence. The wire writer hashes the
-// encoded bytes again and the receiver validates the decoded evidence.
-// Exclusive process ownership and a single delivery worker prevent reclaim
-// of a pending member while its transfer is active.
+// openBulkMember streams directly from the immutable pool file after
+// checking its exact descriptor and physical length. bulk.Write hashes the
+// encoded body during transmission, so do not allocate/read/hash it twice.
+// Stage/recovery proved raw bytes; the receiver independently proves them.
 func(p *Pool) openBulkMember(d bulk.Descriptor)(io.ReadCloser,error){
- old,b,err:=p.readArtifact(batchKey(Descriptor(d)))
+ key:=batchKey(Descriptor(d))
+ f,err:=os.OpenFile(p.path(key,".batch"),os.O_RDONLY|syscall.O_NOFOLLOW,0)
  if err!=nil{return nil,err}
- if old!=Descriptor(d){return nil,ErrConflict}
- return io.NopCloser(bytes.NewReader(b)),nil
+ fail:=func(e error)(io.ReadCloser,error){_ = f.Close();return nil,e}
+ info,err:=f.Stat();if err!=nil{return fail(err)}
+ if !info.Mode().IsRegular()||info.Size()<5||info.Size()>MaxBatchBytes+poolMetaLimit+4{return fail(ErrConflict)}
+ var prefix [4]byte
+ if _,err=io.ReadFull(f,prefix[:]);err!=nil{return fail(err)}
+ n:=int(binary.BigEndian.Uint32(prefix[:]))
+ if n<1||n>poolMetaLimit||int64(4+n+d.EncodedBytes)!=info.Size(){return fail(ErrConflict)}
+ raw:=make([]byte,n)
+ if _,err=io.ReadFull(f,raw);err!=nil{return fail(err)}
+ var old Descriptor
+ if err=strictJSON(raw,&old);err!=nil{return fail(err)}
+ if old.validate()!=nil||old!=Descriptor(d){return fail(ErrConflict)}
+ return f,nil
 }
 
 func waitBulk(ctx context.Context,d time.Duration)bool{

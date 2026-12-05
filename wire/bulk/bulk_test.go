@@ -1,6 +1,9 @@
 package bulk
 import(
  "bytes"
+ "compress/gzip"
+ "fmt"
+ "time"
  "crypto/sha256"
  "encoding/hex"
  "io"
@@ -40,4 +43,50 @@ func TestLimitsAndIdentity(t *testing.T){
  if _,err:=BuildPlan(Manifest{Members:[]Descriptor{d,other}},MaxWireBytes);err==nil{t.Fatal("mixed sensor accepted")}
  if _,err:=BuildPlan(Manifest{Members:[]Descriptor{d}},12);err==nil{t.Fatal("wire limit ignored")}
  if _,err:=BuildPlan(Manifest{Members:[]Descriptor{d}},MaxWireBytes+1);err==nil{t.Fatal("maximum ignored")}
+}
+
+// Exercise near-ceiling compressed framing with bounded streaming, without
+// allocating a complete 128 MiB container. NoCompression makes the gzip
+// fixture large reproducibly; this is a wire test, not a sensor benchmark.
+func TestNear128MiBStreaming(t *testing.T){
+ raw:=bytes.Repeat([]byte("{\"fixture\":\""+string(bytes.Repeat([]byte("x"),1000))+"\"}\n"),8200)
+ if len(raw)>MaxMemberBytes{t.Fatal("fixture too large")}
+ var compressed bytes.Buffer
+ gz,err:=gzip.NewWriterLevel(&compressed,gzip.NoCompression);if err!=nil{t.Fatal(err)}
+ if _,err=gz.Write(raw);err!=nil{t.Fatal(err)}
+ if err=gz.Close();err!=nil{t.Fatal(err)}
+ encoded:=compressed.Bytes()
+ base:=desc("fixture",raw)
+ base.RecordCount=8200;base.Encoding="gzip";base.EncodedBytes=len(encoded)
+ h:=sha256.Sum256(encoded);base.EncodedSHA256=hex.EncodeToString(h[:])
+ m:=Manifest{}
+ for i:=0;i<32;i++{
+  d:=base;d.BatchID=fmt.Sprintf("near-limit-%03d",i)
+  candidate:=Manifest{Members:append(append([]Descriptor(nil),m.Members...),d)}
+  if _,err=BuildPlan(candidate,MaxWireBytes);err!=nil{break}
+  m=candidate
+ }
+ plan,err:=BuildPlan(m,MaxWireBytes)
+ if err!=nil||plan.WireBytes<MaxWireBytes-(8<<20){t.Fatal(plan.WireBytes,err)}
+ if _,err=BuildPlan(m,plan.WireBytes-1);err==nil{t.Fatal("one-byte overflow accepted")}
+ pr,pw:=io.Pipe()
+ done:=make(chan error,1)
+ started:=time.Now()
+ go func(){
+  _,e:=Write(pw,m,MaxWireBytes,func(Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(encoded)),nil})
+  _=pw.CloseWithError(e);done<-e
+ }()
+ defer pr.Close()
+ got,err:=ReadManifest(pr,MaxWireBytes);if err!=nil{t.Fatal(err)}
+ if got.ID!=plan.ID||got.WireBytes!=plan.WireBytes{t.Fatal("manifest changed")}
+ n:=0
+ err=ReadMembers(pr,got,func(d Descriptor,b []byte)error{
+  original,e:=DecodeMember(d,b);if e!=nil{return e}
+  if !bytes.Equal(original,raw){return fmt.Errorf("decoded fixture mismatch")}
+  n++;return nil
+ })
+ if err!=nil{t.Fatal(err)}
+ if err=<-done;err!=nil{t.Fatal(err)}
+ if n!=len(m.Members){t.Fatal("missing member")}
+ t.Logf("BULK_NEAR_128_MIB_PASS wire_bytes=%d members=%d records=%d seconds=%.3f",plan.WireBytes,n,plan.Records,time.Since(started).Seconds())
 }

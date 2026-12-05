@@ -28,11 +28,15 @@ func(p *Pool) settleGroup(ds []Descriptor,rs []Receipt)(err error){
   prior,e:=p.receipt(key)
   already:=e==nil
   if already{if prior.Descriptor!=d{return ErrConflict}}else if !errors.Is(e,os.ErrNotExist){return e}
-  old,_,e:=p.readArtifact(key)
+  // The authenticated receipt proves the exact original already exists
+  // at the receiver. Recheck local identity and size, not payload bytes
+  // already streamed and hashed. Recovery still independently validates
+  // any pending artifacts after an uncertain mutation.
+  old,e:=p.readHeader(key)
   exists:=e==nil
   var size int64
   if exists{
-   if old!=d{return ErrConflict}
+   if old.d!=d{return ErrConflict}
    info,e:=os.Lstat(p.path(key,".batch"));if e!=nil{return e}
    size=info.Size()+poolMetaLimit
   }else if !already||!errors.Is(e,os.ErrNotExist){return e}
