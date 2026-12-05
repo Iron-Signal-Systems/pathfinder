@@ -12,7 +12,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 type bulkCustody interface{
- PreserveBulk(context.Context,io.Reader,bulk.Plan)([]sensoringest.CustodyReceipt,error)
+ PreserveBulkScheduled(context.Context,io.Reader,bulk.Plan,sensoringest.BulkMemberAdmission)([]sensoringest.CustodyReceipt,error)
 }
 // EnableBulk is called only during isolated listener initialization,
 // before any requests. Legacy storage cannot silently accept bulk.
@@ -31,7 +31,7 @@ func(h *Handler) serveBulk(w http.ResponseWriter,r *http.Request,sensorID string
  if err!=nil||p.WireBytes!=r.ContentLength||r.Header.Get("X-Pathfinder-Manifest-SHA256")!=p.ID{replyError(w,http.StatusBadRequest,"invalid_bulk_manifest");return}
  if p.Manifest.Members[0].SensorID!=sensorID{replyError(w,http.StatusForbidden,"sensor_identity_mismatch");return}
  store:=h.custody.(bulkCustody)
- receipts,err:=store.PreserveBulk(r.Context(),body,p)
+ receipts,err:=store.PreserveBulkScheduled(r.Context(),body,p,h.admission)
  if err!=nil{
   code,status:="bulk_preserve_failed",http.StatusServiceUnavailable
   switch{
@@ -45,7 +45,6 @@ func(h *Handler) serveBulk(w http.ResponseWriter,r *http.Request,sensorID string
   response.Receipts=append(response.Receipts,bulk.Receipt{SensorID:v.SensorID,Stream:string(v.Stream),BatchID:v.BatchID,SHA256:v.SHA256,RecordCount:v.RecordCount,AlreadyPreserved:v.AlreadyPreserved})
  }
  if err=bulk.ValidateResponse(p,response);err!=nil{replyError(w,http.StatusServiceUnavailable,"bulk_receipt_mismatch");return}
- h.admission.completed(p.RawBytes)
  w.Header().Set("Content-Type","application/json")
  w.Header().Set("Cache-Control","no-store")
  w.WriteHeader(http.StatusCreated)

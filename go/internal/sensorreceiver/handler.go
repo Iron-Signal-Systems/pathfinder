@@ -36,6 +36,7 @@ type Handler struct {
 	admission *batchAdmission
  verifyPeer func(tls.ConnectionState) error
  bulkLimit int64
+ bulkRequests chan struct{}
 }
 
 func NewHandler(custody BatchCustody, identities IdentityPolicy) (*Handler, error) {
@@ -48,7 +49,7 @@ func NewBoundedHandler(custody BatchCustody, identities IdentityPolicy, workers 
  return NewAdaptiveHandler(custody,identities,workers,workers,verifyPeer)
 }
 
-// NewAdaptiveHandler uses the HTTP request goroutines as workers. No additional queue.
+// NewAdaptiveHandler shares processing admission between individual requests and bulk members.
 func NewAdaptiveHandler(custody BatchCustody,identities IdentityPolicy,minWorkers,maxWorkers int,verifyPeer func(tls.ConnectionState)error)(*Handler,error){
  admission,err:=newBatchAdmission(minWorkers,maxWorkers);if err!=nil{return nil,err}
  if custody == nil { return nil, fmt.Errorf("custody required") }
@@ -62,7 +63,7 @@ func NewAdaptiveHandler(custody BatchCustody,identities IdentityPolicy,minWorker
 		if strings.TrimSpace(id) == "" || strings.ContainsAny(id, " \t\r\n") { return nil, fmt.Errorf("invalid configured sensor identity") }
 		copyMap[uri] = id
 	}
-	return &Handler{custody: custody, identities: copyMap, admission: admission, verifyPeer:verifyPeer}, nil
+	return &Handler{custody: custody, identities: copyMap, admission: admission, verifyPeer:verifyPeer, bulkRequests:make(chan struct{},maxWorkers)}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,13 +80,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		replyError(w,http.StatusForbidden,"sensor_identity_mismatch")
 		return
 	}
-	if !h.admission.acquire(){
+	if r.URL.Path==bulk.Path{
+  // Bound concurrent envelope readers separately. They do not consume
+  // processing slots: their members do, under the same global limit.
+  select{
+  case h.bulkRequests<-struct{}{}:
+   defer func(){<-h.bulkRequests}()
+   h.serveBulk(w,r,sensorID);return
+  default:
+   w.Header().Set("Retry-After","1")
+   replyError(w,http.StatusServiceUnavailable,"receiver_busy");return
+  }
+ }
+ if !h.admission.acquire(){
   w.Header().Set("Retry-After","1")
   replyError(w,http.StatusServiceUnavailable,"receiver_busy")
   return
  }
  defer h.admission.release()
- if r.URL.Path==bulk.Path{h.serveBulk(w,r,sensorID);return}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/x-ndjson" {
 		replyError(w,http.StatusUnsupportedMediaType,"unsupported_media_type")

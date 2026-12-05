@@ -4,37 +4,92 @@ import(
  "context"
  "io"
  "fmt"
+ "sync"
  "github.com/Iron-Signal-Systems/pathfinder/wire/bulk"
 )
 
-// PreserveBulk streams bounded original members, validates encoded and raw
-// hashes and records, and amortizes READY directory barriers. File fsyncs
-// are unchanged. A failed envelope may have a durable prefix, but receives
-// NO aggregate receipt. Exact member identities make retry idempotent.
+// BulkMemberAdmission is shared across every envelope and individual
+// receiver request. Slots cover decode, validation and durable preparation;
+// publication remains ordered within each envelope.
+type BulkMemberAdmission interface{
+ AcquireBulkMember(context.Context)error
+ ReleaseBulkMember(preparedBytes int64)
+}
+
+// PreserveBulk retains the serial direct-call contract.
 func(s *ReadyCustody) PreserveBulk(ctx context.Context,r io.Reader,p bulk.Plan)([]CustodyReceipt,error){
+ return s.preserveBulk(ctx,r,p,nil)
+}
+
+// PreserveBulkScheduled streams one member at a time into a globally
+// bounded admission budget. At most one encoded member waits per envelope;
+// at most the configured worker count holds active decoded payloads.
+// No aggregate receipt is returned for a partial or invalid envelope.
+func(s *ReadyCustody) PreserveBulkScheduled(ctx context.Context,r io.Reader,p bulk.Plan,a BulkMemberAdmission)([]CustodyReceipt,error){
+ if a==nil{return nil,ErrInvalidBatch}
+ return s.preserveBulk(ctx,r,p,a)
+}
+func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a BulkMemberAdmission)([]CustodyReceipt,error){
  if s==nil||ctx==nil{return nil,ErrInvalidBatch}
+ ctx,cancel:=context.WithCancel(ctx)
+ defer cancel()
  const groupSize=64
- group:=make([]pendingReady,0,groupSize)
+ var group [groupSize]pendingReady
+ n:=0
+ var wg sync.WaitGroup
+ var once sync.Once
+ var failure error
+ fail:=func(e error){once.Do(func(){failure=e;cancel()})}
+ // Join admitted work on every exit, including truncated framing, canceled
+ // requests and conflicts. No goroutine outlives the envelope.
+ defer wg.Wait()
  receipts:=make([]CustodyReceipt,0,len(p.Manifest.Members))
  flush:=func()error{
-  got,err:=s.publishReadyGroup(group)
+  wg.Wait()
+  if failure!=nil{return failure}
+  if err:=ctx.Err();err!=nil{return err}
+  got,err:=s.publishReadyGroup(group[:n])
   if err!=nil{return err}
   receipts=append(receipts,got...)
-  group=group[:0]
+  for i:=0;i<n;i++{group[i]=pendingReady{}}
+  n=0
   return nil
  }
- err:=bulk.ReadMembers(r,p,func(d bulk.Descriptor,encoded []byte)error{
+ prepare:=func(d bulk.Descriptor,encoded []byte,slot *pendingReady)error{
   if err:=ctx.Err();err!=nil{return err}
   raw,err:=bulk.DecodeMember(d,encoded)
   if err!=nil{return fmt.Errorf("%w: bulk member decoding",ErrInvalidBatch)}
   pending,err:=s.prepareReady(Batch{SensorID:d.SensorID,Stream:Stream(d.Stream),SchemaVersion:d.SchemaVersion,BatchID:d.BatchID,Payload:raw},d.PayloadSHA256,d.RecordCount)
   if err!=nil{return err}
-  group=append(group,pending)
-  if len(group)==groupSize{return flush()}
+  *slot=pending
+  return nil
+ }
+ err:=bulk.ReadMembers(r,p,func(d bulk.Descriptor,encoded []byte)error{
+  if err:=ctx.Err();err!=nil{return err}
+  slot:=&group[n]
+  n++
+  if a==nil{
+   if err:=prepare(d,encoded,slot);err!=nil{return err}
+  }else{
+   if err:=a.AcquireBulkMember(ctx);err!=nil{return err}
+   wg.Add(1)
+   go func(){
+    defer wg.Done()
+    var prepared int64
+    defer func(){a.ReleaseBulkMember(prepared)}()
+    if e:=prepare(d,encoded,slot);e!=nil{fail(e);return}
+    prepared=int64(d.PayloadBytes)
+   }()
+  }
+  if n==groupSize{return flush()}
   return nil
  })
- if err!=nil{return nil,err}
- if err=ctx.Err();err!=nil{return nil,err}
+ if err!=nil{
+  cancel()
+  wg.Wait()
+  if failure!=nil{return nil,failure}
+  return nil,err
+ }
  if err=flush();err!=nil{return nil,err}
  if len(receipts)!=len(p.Manifest.Members){return nil,ErrCustodyCorrupt}
  return receipts,nil

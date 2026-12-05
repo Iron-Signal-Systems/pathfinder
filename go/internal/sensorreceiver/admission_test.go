@@ -2,6 +2,7 @@ package sensorreceiver
 
 import (
  "testing"
+ "context"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/go/internal/hostcpu"
 )
@@ -33,4 +34,32 @@ func TestReceiverAdaptiveBounds(t *testing.T){
  a,err:=newBatchAdmission(8,8);if err!=nil{t.Fatal(err)}
  for i:=0;i<8;i++{if !a.acquire(){t.Fatal(i)}}
  if a.acquire(){t.Fatal("fixed cap exceeded")}
+}
+
+func TestBulkAdmissionSharesSlotsAndWakes(t *testing.T){
+ a,err:=newBatchAdmission(1,2);if err!=nil{t.Fatal(err)}
+ if !a.acquire(){t.Fatal("legacy admission")}
+ ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel()
+ got:=make(chan error,1)
+ go func(){got<-a.AcquireBulkMember(ctx)}()
+ deadline:=time.Now().Add(time.Second)
+ for {
+  a.mu.Lock();waiting:=a.waiting;a.mu.Unlock()
+  if waiting==1{break}
+  if time.Now().After(deadline){t.Fatal("waiter not registered")}
+  time.Sleep(time.Millisecond)
+ }
+ if a.acquire(){t.Fatal("legacy bypassed shared cap")}
+ now:=time.Now()
+ low:=hostcpu.Sample{Known:true,Busy:20}
+ a.sample(now,low,time.Second)
+ a.sample(now.Add(time.Second),low,time.Second)
+ if err:=<-got;err!=nil{t.Fatal(err)}
+ if a.acquire(){t.Fatal("bulk bypassed shared cap")}
+ stopped,stop:=context.WithCancel(context.Background());stop()
+ if err:=a.AcquireBulkMember(stopped);err!=context.Canceled{t.Fatal(err)}
+ a.ReleaseBulkMember(123)
+ a.release()
+ a.mu.Lock();defer a.mu.Unlock()
+ if a.busy!=0||a.waiting!=0||a.bytes!=123{t.Fatal("accounting leak",a.busy,a.waiting,a.bytes)}
 }
