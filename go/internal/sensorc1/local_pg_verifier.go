@@ -142,6 +142,30 @@ func localBEqualCell(types *pgtype.Map,oid uint32,val any,actual,scratch []byte)
         }
     case pgtype.UUIDOID:
         if u,ok:=val.(pgtype.UUID);ok&&u.Valid{return bytes.Equal(u.Bytes[:],actual),scratch,nil}
+    case pgtype.NumericOID:
+        if expected,ok:=val.(pgtype.Numeric);ok{
+            var got pgtype.Numeric
+            if err:=types.Scan(oid,pgtype.BinaryFormatCode,actual,&got);err!=nil{return false,scratch,err}
+            // PostgreSQL normalizes numeric base-10000 digits. Compare exact
+            // integer values, not an arbitrary equivalent binary encoding.
+            if !expected.Valid||!got.Valid||expected.NaN||got.NaN||expected.InfinityModifier!=0||got.InfinityModifier!=0||expected.Int==nil||got.Int==nil{return false,scratch,nil}
+            a,b:=new(big.Int).Set(expected.Int),new(big.Int).Set(got.Int)
+            delta:=int64(expected.Exp)-int64(got.Exp)
+            if delta>100||delta< -100{return false,scratch,errors.New("C1 local B: numeric exponent outside counter bounds")}
+            if delta>0{a.Mul(a,new(big.Int).Exp(big.NewInt(10),big.NewInt(delta),nil))}
+            if delta<0{b.Mul(b,new(big.Int).Exp(big.NewInt(10),big.NewInt(-delta),nil))}
+            return a.Cmp(b)==0,scratch,nil
+        }
+    case pgtype.TextArrayOID:
+        if expected,ok:=val.([]string);ok{
+            var got pgtype.Array[pgtype.Text]
+            if err:=types.Scan(oid,pgtype.BinaryFormatCode,actual,&got);err!=nil{return false,scratch,err}
+            if !got.Valid||len(got.Elements)!=len(expected){return false,scratch,nil}
+            if len(got.Elements)==0{return len(got.Dims)==0||(len(got.Dims)==1&&got.Dims[0].Length==0&&got.Dims[0].LowerBound==1),scratch,nil}
+            if len(got.Dims)!=1||got.Dims[0].LowerBound!=1||int(got.Dims[0].Length)!=len(expected){return false,scratch,nil}
+            for i,x:=range got.Elements{if !x.Valid||x.String!=expected[i]{return false,scratch,nil}}
+            return true,scratch,nil
+        }
     case pgtype.JSONBOID:
         if raw,ok:=val.(json.RawMessage);ok{
             if len(actual)<1||actual[0]!=1{return false,scratch,errors.New("C1 local B: invalid JSONB binary version")}
