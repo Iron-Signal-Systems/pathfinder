@@ -50,6 +50,11 @@ jobs:
           GOWORK=off go test -run '^$' -bench BenchmarkNativeObservationProjectionV5V6 -benchmem -benchtime=200ms ./internal/sensorsor
           GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./internal/sensoringest ./cmd/sensor-receiver ./cmd/sensor-c1-live ./cmd/pathfinder-rp2-convert
       - run: go test -v ./internal/observationv6
+      - name: Native packet decode equivalence and allocation benchmark
+        run: |
+          go test -run TestNativeFrameEquivalence ./internal/decode
+          go test -run '^$' -fuzz FuzzNativeFrameEquivalence -fuzztime=10s ./internal/decode
+          go test -run '^$' -bench BenchmarkNativeFrame -benchmem -benchtime=500ms ./internal/decode
       - run: go test -run '^$' -bench BenchmarkObservationEncoding -benchmem -benchtime=200ms ./internal/observationv6
       - name: Unprivileged unit and race tests
         run: |
