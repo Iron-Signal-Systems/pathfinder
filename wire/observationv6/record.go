@@ -3,7 +3,6 @@
 package observationv6
 
 import (
- "encoding/json"
  "fmt"
  "reflect"
  "time"
@@ -175,5 +174,5 @@ func ToV5(input Record)(v5.Observation,error){
  return o,nil
 }
 func Encode(o v5.Observation)([]byte,error){
- r,err:=FromV5(o);if err!=nil{return nil,err};return json.Marshal(r)
+ return AppendEncode(nil,o)
 }
