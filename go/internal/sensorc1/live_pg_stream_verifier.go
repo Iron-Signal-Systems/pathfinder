@@ -12,6 +12,9 @@ import(
  "github.com/jackc/pgx/v5/pgtype"
 )
 
+// A missing completion is ordinary scheduling deferral, never acceptance.
+var errLiveOriginalNotCommitted=errors.New("C1 live B: original not committed in snapshot")
+
 // The B worker opens one read-only snapshot and one ordered cursor per
 // evidence table. Each cursor advances only forward: no OFFSET paging,
 // repeated full-batch scans, or ingest-side projection dependency.
@@ -25,10 +28,10 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
  defer tx.Rollback(context.Background())
  // Establish visibility inside the same snapshot, before reading any
- // evidence. The live scheduler's precheck is not acceptance evidence.
+ // evidence. This is also the sole relational live scheduling check.
  var complete bool
  if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",initial.BatchUUID).Scan(&complete);err!=nil{return err}
- if !complete{return errors.New("C1 live B: original not committed in snapshot")}
+ if !complete{return errLiveOriginalNotCommitted}
  cursors:=make(map[string]string,len(names))
  for i,name:=range names{
   q,e:=localBQuery(name,true);if e!=nil{return e}

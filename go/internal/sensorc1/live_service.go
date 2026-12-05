@@ -55,16 +55,19 @@ func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt
 type liveB struct{v *LocalPGVerifier;o LiveOptions}
 func(b *liveB)close(){_ = b.v.Close(context.Background())}
 func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+ // Relational B checks completion inside its own read-only snapshot.
+ // Avoid a second SQL request and a separate visibility decision.
+ if b.o.Relational{
+  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  if errors.Is(err,errLiveOriginalNotCommitted){return false,nil}
+  return err==nil,err
+ }
  id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
  // No worker waits for A. Missing completion leaves the original eligible
  // on the next discovery pass; independent full proof follows visibility.
  var ready bool
  if err:=b.v.conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",id).Scan(&ready);err!=nil{return false,err}
  if !ready{return false,nil}
- if b.o.Relational{
-  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
-  return err==nil,err
- }
  p,err:=PrepareLiveReady(b.o.Directory,key,b.o.Sensor,true,b.o.Relational);if err!=nil{return false,err}
  err=b.v.VerifyCommitted(ctx,p,time.Millisecond,30*time.Second)
  return err==nil,err
