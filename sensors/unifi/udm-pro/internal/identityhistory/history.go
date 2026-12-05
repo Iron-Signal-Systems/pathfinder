@@ -60,6 +60,8 @@ type HistoricalIdentity struct {
 
 // RecorderOptions configures periodic endpoint identity snapshots.
 type RecorderOptions struct {
+	// Store transfers ownership on successful construction. Mutually exclusive with rolling storage options.
+	Store storage.RecordStore
 	Compression  string
 	Directory    string
 	HostsPath    string
@@ -93,7 +95,7 @@ type Recorder struct {
 	leasePath  string
 	onError    func(error)
 	readErrors atomic.Uint64
-	ring       *storage.Ring
+	ring storage.RecordStore
 	writes     atomic.Uint64
 	writeErrs  atomic.Uint64
 }
@@ -125,7 +127,10 @@ type historicalEntry struct {
 
 // NewRecorder creates the endpoint identity history recorder and its ring.
 func NewRecorder(options RecorderOptions) (*Recorder, error) {
-	if options.Directory == "" {
+	if options.Store != nil && (options.Directory != "" || options.Compression != "" || options.SegmentBytes != 0 || options.MaxBytes != 0 || options.MinFreeBytes != 0) {
+		return nil, fmt.Errorf("record store and rolling storage options are mutually exclusive")
+	}
+	if options.Store == nil && options.Directory == "" {
 		return nil, fmt.Errorf("identity history directory is required")
 	}
 	if options.LeasePath == "" {
@@ -134,14 +139,14 @@ func NewRecorder(options RecorderOptions) (*Recorder, error) {
 	if options.Interval < time.Second {
 		return nil, fmt.Errorf("identity snapshot interval must be at least one second")
 	}
-	if options.SegmentBytes == 0 {
+	if options.Store == nil && options.SegmentBytes == 0 {
 		return nil, fmt.Errorf("identity segment size must be greater than zero")
 	}
-	if options.MaxBytes < options.SegmentBytes {
+	if options.Store == nil && options.MaxBytes < options.SegmentBytes {
 		return nil, fmt.Errorf("identity max size must be at least one segment")
 	}
 
-	ring, err := storage.NewRing(storage.RingOptions{
+	ring, err := storage.SelectRecordStore(options.Store, storage.RingOptions{
 		Compression:  options.Compression,
 		Directory:    options.Directory,
 		MaxBytes:     options.MaxBytes,

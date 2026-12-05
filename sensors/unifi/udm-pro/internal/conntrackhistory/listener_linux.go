@@ -25,19 +25,22 @@ const (
 type Recorder struct {
 	fd      int
 	metrics *metrics
-	ring    *storage.Ring
+	ring storage.RecordStore
 }
 
 // NewRecorder opens a read-only conntrack netlink subscription and a bounded
 // immutable event store. It does not alter firewall rules or conntrack state.
 func NewRecorder(options RecorderOptions) (*Recorder, error) {
-	if options.Directory == "" {
+	if options.Store != nil && (options.Directory != "" || options.Compression != "" || options.SegmentBytes != 0 || options.MaxBytes != 0 || options.MinFreeBytes != 0) {
+		return nil, fmt.Errorf("record store and rolling storage options are mutually exclusive")
+	}
+	if options.Store == nil && options.Directory == "" {
 		return nil, fmt.Errorf("conntrack history directory is required")
 	}
-	if options.SegmentBytes == 0 {
+	if options.Store == nil && options.SegmentBytes == 0 {
 		return nil, fmt.Errorf("conntrack segment size must be greater than zero")
 	}
-	if options.MaxBytes < options.SegmentBytes {
+	if options.Store == nil && options.MaxBytes < options.SegmentBytes {
 		return nil, fmt.Errorf(
 			"conntrack max size must be at least one segment",
 		)
@@ -95,7 +98,7 @@ func NewRecorder(options RecorderOptions) (*Recorder, error) {
 		)
 	}
 
-	ring, err := storage.NewRing(storage.RingOptions{
+	ring, err := storage.SelectRecordStore(options.Store, storage.RingOptions{
 		Compression:  options.Compression,
 		Directory:    options.Directory,
 		MaxBytes:     options.MaxBytes,
@@ -237,6 +240,7 @@ func (recorder *Recorder) Run(ctx context.Context) error {
 
 			if err := recorder.write(event); err != nil {
 				recorder.metrics.addWriteFailure()
+    if errors.Is(err,storage.ErrAdmissionTimeout){continue}
 				return err
 			}
 			recorder.metrics.addWritten()

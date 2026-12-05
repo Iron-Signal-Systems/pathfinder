@@ -4,7 +4,6 @@ package capture
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/decode"
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/interfaces"
 	"github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/observation"
+ "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/storage"
+ v6 "github.com/Iron-Signal-Systems/pathfinder/sensors/unifi/udm-pro/internal/observationv6"
 )
 
 const (
@@ -24,8 +25,15 @@ const (
 	statisticsPollInterval = 5 * time.Second
 )
 
+// The managed store implements this typed boundary; stdout and other raw
+// writers retain the ordinary encoding path.
+type nativeObservationWriter interface{
+ WriteNativeObservation(*v6.Record,time.Time,[]byte)([]byte,error)
+}
 type capturedObservation struct {
-	Observation observation.Observation
+	Observation *observation.Observation
+ Native v6.Record
+ At time.Time
 }
 
 type tpacketStats struct {
@@ -36,6 +44,9 @@ type tpacketStats struct {
 // Observe captures Ethernet frames from the requested interfaces, extracts
 // metadata, writes one JSON observation per line, and discards packet contents.
 func Observe(parent context.Context, options Options) error {
+	encode, err := observationAppendEncoder(options.ObservationSchema)
+ native := options.ObservationSchema==v6.Version
+	if err != nil { return err }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
 	}
@@ -90,6 +101,8 @@ func Observe(parent context.Context, options Options) error {
 	defer cancel()
 
 	observations := make(chan capturedObservation, options.ObservationQueue)
+ options.Metrics.setQueueDepth(func()int{return len(observations)})
+ defer options.Metrics.setQueueDepth(nil)
 	errorsCh := make(chan error, len(selected))
 
 	var captureWG sync.WaitGroup
@@ -105,6 +118,7 @@ func Observe(parent context.Context, options Options) error {
 				sensorID,
 				options.Metrics,
 				options.SocketBufferBytes,
+                native,
 				observations,
 				errorsCh,
 			)
@@ -120,6 +134,8 @@ func Observe(parent context.Context, options Options) error {
 	parentDone := parent.Done()
 	writeEnabled := true
 	var resultErr error
+	var encodeBuffer []byte
+ nativeOutput,_:=options.Output.(nativeObservationWriter)
 
 	for {
 		select {
@@ -149,25 +165,30 @@ func Observe(parent context.Context, options Options) error {
 				continue
 			}
 
-			data, err := json.Marshal(captured.Observation)
-			if err != nil {
-				resultErr = fmt.Errorf("encode observation: %w", err)
-				writeEnabled = false
-				cancel()
-				options.Metrics.addDiscarded()
-				continue
-			}
-
-			data = append(data, '\n')
-			if _, err := options.Output.Write(data); err != nil {
+            writeStarted:=time.Now()
+            var writeErr error
+            if native&&nativeOutput!=nil{
+                encodeBuffer,writeErr=nativeOutput.WriteNativeObservation(&captured.Native,captured.At,encodeBuffer)
+            }else{
+                var data []byte
+                var err error
+                if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
+                if err!=nil{
+                    resultErr=fmt.Errorf("encode observation: %w",err);writeEnabled=false;cancel();options.Metrics.addDiscarded();continue
+                }
+                data=append(data,'\n');encodeBuffer=data
+                _,writeErr=options.Output.Write(data)
+            }
+            if err:=writeErr;err!=nil{
 				options.Metrics.addWriteFailure()
+    if errors.Is(err,storage.ErrAdmissionTimeout){options.Metrics.addDiscarded();continue}
 				resultErr = fmt.Errorf("write observation: %w", err)
 				writeEnabled = false
 				cancel()
 				options.Metrics.addDiscarded()
 				continue
 			}
-			options.Metrics.addWritten()
+			options.Metrics.addWritten(time.Since(writeStarted))
 
 			count++
 			if options.Count > 0 && count >= options.Count {
@@ -185,6 +206,7 @@ func captureInterface(
 	sensorID string,
 	metrics *Metrics,
 	socketBufferBytes int,
+    native bool,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
 ) {
@@ -306,46 +328,41 @@ func captureInterface(
 		)
 		metrics.addUserspaceFrame(networkInterface.Name)
 
-		observed, ok := decode.Frame(buffer[:n])
-		if !ok {
-			metrics.addRejected(networkInterface.Name)
-			pollPacketStatisticsIfDue(
-				fd,
-				networkInterface.Name,
-				metrics,
-				&statisticsAvailable,
-				&nextStatisticsPoll,
-			)
-			continue
-		}
-		metrics.addDecoded(networkInterface.Name)
-
-		record := observation.New()
-		record.ObservedAt = observedAt
-		record.SensorID = sensorID
-		record.TimestampSource = timestampSource
-		record.Observed = observed
-		record.Observed.Interface = networkInterface.Name
-		record.Observed.InterfaceIndex = networkInterface.Index
-		record.Context.Direction = packetDirection(from)
-		record.Context.VLANID = networkInterface.AssociatedVLANID
-
-		if (record.Observed.Network.Family == "ipv4" ||
-			record.Observed.Network.Family == "ipv6") &&
-			networkInterface.MTU > 0 &&
-			record.Observed.Network.Length > uint32(networkInterface.MTU) {
-			record.Context.KernelOffloadSuspected = true
-		}
-
-		if networkInterface.Kind == "bridge" {
-			record.Context.SVI = networkInterface.Name
-		} else if networkInterface.Master != interfaces.ValueNoRecord {
-			if master, ok := topology[networkInterface.Master]; ok && master.Kind == "bridge" {
-				record.Context.SVI = master.Name
-			}
-		}
-
-		observations <- capturedObservation{Observation: record}
+        var captured capturedObservation
+        var ok bool
+        if native{
+            var r v6.Record
+            r,ok=decode.FrameV6(buffer[:n])
+            if ok{
+                r.SensorID=sensorID;r.TimestampSource=timestampSource
+                r.Interface=networkInterface.Name;r.InterfaceIndex=networkInterface.Index
+                r.Context=captureContext(networkInterface,topology,from,r.Network)
+                captured=capturedObservation{Native:r,At:observedAt}
+            }
+        }else{
+            var observed observation.Observed
+            observed,ok=decode.Frame(buffer[:n])
+            if ok{
+                record:=observation.New()
+                record.ObservedAt=observedAt;record.SensorID=sensorID;record.TimestampSource=timestampSource
+                record.Observed=observed;record.Observed.Interface=networkInterface.Name;record.Observed.InterfaceIndex=networkInterface.Index
+                record.Context=captureContext(networkInterface,topology,from,&record.Observed.Network)
+                captured.Observation=&record
+            }
+        }
+        if !ok{
+            metrics.addRejected(networkInterface.Name)
+            pollPacketStatisticsIfDue(fd,networkInterface.Name,metrics,&statisticsAvailable,&nextStatisticsPoll)
+            continue
+        }
+        metrics.addDecoded(networkInterface.Name)
+        select{
+        case observations <- captured:
+        default:
+            blocked:=time.Now()
+            observations <- captured
+            metrics.addQueueBlocked(time.Since(blocked))
+        }
 		metrics.addQueued(networkInterface.Name, len(observations))
 
 		pollPacketStatisticsIfDue(
@@ -461,4 +478,13 @@ func sendError(ctx context.Context, errorsCh chan<- error, err error) {
 	case <-ctx.Done():
 	case errorsCh <- err:
 	}
+}
+
+func captureContext(networkInterface interfaces.Interface,topology map[string]interfaces.Interface,from syscall.Sockaddr,n *observation.Network)observation.Context{
+ c:=observation.Context{Direction:packetDirection(from),NetworkName:observation.ValueNotKnown,SVI:observation.ValueNotKnown,Zone:observation.ValueNotKnown,VLANID:networkInterface.AssociatedVLANID}
+ if n!=nil&&(n.Family=="ipv4"||n.Family=="ipv6")&&networkInterface.MTU>0&&n.Length>uint32(networkInterface.MTU){c.KernelOffloadSuspected=true}
+ if networkInterface.Kind=="bridge"{c.SVI=networkInterface.Name}else if networkInterface.Master!=interfaces.ValueNoRecord{
+  if master,ok:=topology[networkInterface.Master];ok&&master.Kind=="bridge"{c.SVI=master.Name}
+ }
+ return c
 }
