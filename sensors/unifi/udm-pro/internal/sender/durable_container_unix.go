@@ -47,7 +47,7 @@ func PublishDurableContainer(root string,limit int64,budget *VolumeBudget,m bulk
  if prior,e:=OpenDurableContainer(dest,limit);e==nil{
   f,e:=prior.Open();if e!=nil{return out,e}
   check,e:=bulk.ReadManifest(f,limit)
-  if e==nil{e=bulk.ReadMembers(f,check,func(bulk.Descriptor,[]byte)error{return nil})}
+  if e==nil{e=bulk.ReadMemberStreams(f,check,bulk.VerifyEncodedStream)}
   e=errors.Join(e,f.Close())
   if e!=nil{return out,e}
   if prior.Plan.ID!=p.ID||prior.Plan.WireBytes!=p.WireBytes{return out,ErrConflict}

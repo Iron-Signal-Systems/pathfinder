@@ -26,6 +26,8 @@ const (
     BatchPath = "/v1/sensor/batches"
     MaxBatchBytes = 8 << 20
     MaxBatchRecords = 25000
+    // Independent record safety bound, matching receiver and V6 archive.
+    MaxManagedRecordBytes = 4 << 20
     maxReceiptBytes = 16 << 10
 )
 var (

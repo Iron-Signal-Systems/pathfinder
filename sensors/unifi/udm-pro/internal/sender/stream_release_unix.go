@@ -54,10 +54,11 @@ func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedB
  var target io.Writer=h
  if compressed!=nil{target=io.MultiWriter(h,compressed)}
  scan:=bufio.NewScanner(io.TeeReader(raw,target))
- scan.Buffer(make([]byte,64<<10),MaxBatchBytes+1)
+ scan.Buffer(make([]byte,64<<10),MaxManagedRecordBytes+2)
  scan.Split(releaseLine)
  for scan.Scan(){
   record:=scan.Bytes()
+  if len(record)>MaxManagedRecordBytes{return 0,0,"",errors.New("sender: record safety limit exceeded")}
   line:=bytes.TrimSpace(record)
   if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,0,"",errors.New("sender: malformed release record")}
   if count>=expectedCount||len(record)+1>expectedBytes-size{return 0,0,"",ErrConflict}

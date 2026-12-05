@@ -189,9 +189,7 @@ func(p *ContainerPool) Existing(r Release)(bool,error){
  // Open returns a file, but the public reader interface is deliberately
  // generic. Seek only this exact immutable member.
  reader,ok:=f.(io.ReaderAt);if !ok{return false,ErrConflict}
- b:=make([]byte,m.d.EncodedBytes)
- if _,err=io.ReadFull(io.NewSectionReader(reader,m.offset,int64(len(b))),b);err!=nil{return false,err}
- if _,err=bulk.DecodeMember(bulk.Descriptor(m.d),b);err!=nil{return false,err}
+ if err=bulk.DecodeMemberTo(bulk.Descriptor(m.d),io.NewSectionReader(reader,m.offset,int64(m.d.EncodedBytes)),io.Discard);err!=nil{return false,err}
  return true,nil
 }
 
