@@ -1,12 +1,12 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** Current isolated V6 relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`. This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
+**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`. This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
 **Authoritative source:** `go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
 ## Data model boundaries
 
-The threat-intelligence foundation (0001–0007) is separate from sensor evidence. The active V6 sensor path stores only source-provided typed evidence and batch provenance; source bytes remain in READY until independent B verification and exact retirement proof. Retired receipts retain replay identity. Observations V6, conntrack v1, identity v1 and health v2 are bound to authenticated sensor identity. Unused connection/correlation tables are physically present but are not current evidence targets. Reporting/analysis must use a separate governed projection.
+The threat-intelligence foundation (0001–0007) is separate from sensor evidence. The active sensor path stores only source-provided typed evidence and batch provenance; source bytes remain in READY until independent B verification and exact retirement proof. Retired receipts retain replay identity. Observations (schema 6), conntrack (schema 1), identity (schema 1) and health (schema 2) are bound to authenticated sensor identity. Unused connection/correlation tables are physically present but are not current evidence targets. Reporting/analysis must use a separate governed projection.
 
 **Conventions:** Required means SQL NOT NULL or PRIMARY KEY; nullable means absence / unknown may remain SQL NULL. Numeric zero, boolean false and VLAN 0 are valid values, not missing. JSON source strings no_record/not_known must map to NULL when the target type is inet/macaddr/timestamptz, without altering custody. PostgreSQL timestamptz preserves microseconds, so the *observed_at_ns* bigint field separately preserves original nanoseconds. Batch/segment ordinals are one-based; nested array ordinals zero-based. Observation and conntrack identity keys include observed_at; only conntrack remains partitioned. All new evidence tables have runtime SELECT/INSERT but not UPDATE/DELETE privileges.
 
@@ -309,8 +309,8 @@ Immutable typed packet/ARP/DNS/TLS/network metadata; flat observation parent.
 | `tls_sni` | `text` | Nullable | observed.tls.sni |
 | `arp_operation` | `text` | Nullable | observed.arp.operation |
 | `kernel_offload_suspected` | `boolean` | Required | context.kernel_offload_suspected |
-| `wire_kind` | `text` | Required | Native V6 record kind |
-| `wire_blocks` | `integer` | Required | Presence bitmask for native V6 blocks |
+| `wire_kind` | `text` | Required | Native observation record kind |
+| `wire_blocks` | `integer` | Required | Presence bitmask for native observation blocks |
 | `wire_unknown_text` | `bigint` | Required | Bitmask of unknown source text fields |
 | `wire_no_record_text` | `bigint` | Required | Bitmask of no-record source text fields |
 | `ethernet_frame_format` | `text` | Required | Source ethernet frame format |
@@ -656,4 +656,4 @@ Original producer lifecycle entries; FK to health.
 
 ## Partitioning and index policy
 
-Observation is flat with the primary key, unique `(batch_id, record_ordinal, observed_at)` and timestamp BRIN. The incoming DNS/enrichment and existing evidence FKs and original constraints/grants are preserved. Conntrack retains daily range partitions and default partition, primary key, batch-record-time uniqueness and timestamp BRIN. Maintain future conntrack partitions and monitor default partition, capacity, vacuum and WAL. Reporting-only indexes and derived analysis are excluded from the live evidence path. See [relational contract](pathfinder-relational-sor.md). Migrations 0011–0014 are explicit development-clone-only schema steps; do not apply empty-clone steps to populated evidence.
+Observation is flat with the primary key, unique `(batch_id, record_ordinal, observed_at)` and timestamp BRIN. The incoming DNS/enrichment and existing evidence FKs and original constraints/grants are preserved. Conntrack retains daily range partitions and default partition, primary key, batch-record-time uniqueness and timestamp BRIN. Maintain future conntrack partitions and monitor default partition, capacity, vacuum and WAL. Reporting-only indexes and derived analysis are excluded from the live evidence path. See [relational contract](RELATIONAL-SOR.md). Migrations 0011–0014 are explicit development-clone-only schema steps; do not apply empty-clone steps to populated evidence.

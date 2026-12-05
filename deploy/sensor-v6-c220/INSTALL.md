@@ -1,6 +1,10 @@
-# Pathfinder V6 C220 isolated deployment
+# Pathfinder C220 isolated deployment
 
 This is the current live C220 development backend, not an authorized production release. It uses the existing pathfinder-receiver and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
+
+## Existing runtime identifiers
+
+The literal service, role, database, path and constraint identifiers below match the installed development environment. They are operational identifiers, not product release names. Renaming them requires a separately tested deployment change.
 
 ## Build and stage
 
@@ -12,7 +16,7 @@ The stage installs binaries in /usr/local/libexec/pathfinder-v6-EXACT_SHA and th
 
 ## Operator preflight (no automatic database changes)
 
-1. Confirm existing jail roots, literal receiver address and TLS port, registered Gateway identity and URI SAN, free space, PostgreSQL socket /tmp, available connections for up to 32 workers, and that no old C1 writer is active.
+1. Confirm existing jail roots, literal receiver address and TLS port, registered Gateway identity and URI SAN, free space, PostgreSQL socket /tmp, available connections for up to 32 workers, and that no other evidence writer is active.
 2. Confirm pf-c1-receiver exists in the ingest jail, with primary group pf-c1-ready; matching numeric GID and read membership for pf-c1-sor and pf-c1-verifier in SoR. Reuse only verified existing identities. Receiver must be non-root.
 3. Provision a **new** receiver-owned /var/db/pathfinder-v6-ready (0750) in ingest and a fresh /mnt/pathfinder-v6-ready target in SoR. Mount host ingest custody read-only into SoR via nullfs. Prove both roles can read the receiver's 0440 files and neither can write the mount. Establish a persistent mount arrangement before boot enablement. No root-path or archive mounts.
 4. Provision separate fresh 0700 private state directories /var/db/pathfinder-v6-a and /var/db/pathfinder-v6-b owned by their respective roles. Never reuse them for a reset or different clone.
@@ -38,7 +42,7 @@ In pathfinder-sor:
     pathfinder_v6_a_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-a -socket /tmp -role pf-c1-sor -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only"
     pathfinder_v6_b_flags="-ready-dir /mnt/pathfinder-v6-ready -state-dir /var/db/pathfinder-v6-b -socket /tmp -role pf-c1-verifier -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE -sensor-id Gateway -sensor-uuid REGISTERED_UUID -min-workers 1 -max-workers 16 -poll 5s -relational-only -verified-dir /var/db/pathfinder-v6-verified"
 
-Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. Native FreeBSD service lifecycle and logging have been exercised on C220. No boot enable until accepted. Sensor activation is separately authorized and not part of this backend installation. Confirm exact V6 receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
+Only after operator acceptance of these checks, use service pathfinder_v6_receiver onestart in ingest and service pathfinder_v6_a onestart / service pathfinder_v6_b onestart in SoR. Check onestatus, jail logs, socket listener, read-only mount and database sessions. Native FreeBSD service lifecycle and logging have been exercised on C220. No boot enable until accepted. Sensor activation is separately authorized and not part of this backend installation. Confirm exact receipt, A commit, independent B proof, replay and restart, storage headroom and final B lag. Stop receiver first to prevent new ingress during rollback, then A/B after drain (or preserve pending custody for restart); retain all data and disable services. Never remove evidence.
 
 ## Acceptance
 
@@ -68,7 +72,7 @@ The receiver owns READY; the verifier owns verification proofs. Both cross-jail 
     /fast/data/pathfinder/sor/pgwal /fast/jails/roots/pathfinder-sor/var/db/pathfinder/pgwal nullfs rw 0 0
     /fast/jails/roots/pathfinder-receiver/var/db/pathfinder-v6-ready /fast/jails/roots/pathfinder-sor/mnt/pathfinder-v6-ready nullfs ro 0 0
 
-Each jail declares its own mount.fstab and depends on net-core. Host jail_enable=YES and jail_list contains both jails. PostgreSQL enable=YES, then A/B REQUIRE NETWORKING postgresql. Keep the three V6 services disabled until mount, PKI, role and database validation pass; then set their enable flags to YES. Confirm rcorder, mount -p, service status and actual readiness. No circular jail dependency: both mounts use persistent host directories. Full reboot remains untested.
+Each jail declares its own mount.fstab and depends on net-core. Host jail_enable=YES and jail_list contains both jails. PostgreSQL enable=YES, then A/B REQUIRE NETWORKING postgresql. Keep the three services disabled until mount, PKI, role and database validation pass; then set their enable flags to YES. Confirm rcorder, mount -p, service status and actual readiness. No circular jail dependency: both mounts use persistent host directories. Full reboot remains untested.
 
 In-place replacement is permitted in development after package verification and service stop. Replace the relevant executable, compare installed SHA256 to the verified package and restart affected services; preserve database, READY, proof, state and PKI. The directory name may retain the previous source pin; record actual executable hash. Never apply empty-clone schema changes to populated evidence as part of a binary update.
 

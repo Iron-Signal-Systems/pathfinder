@@ -118,11 +118,11 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-The implemented backend in main is the V6 evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
+The implemented backend in main is the evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
 
 The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
 
-See [backend architecture](docs/PATHFINDER-C1-INGEST-SOR-DEVELOPMENT.md), [database dictionary](docs/DB-DATA-DICTIONARY.md), [acceptance gates](docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](docs/DB-DATA-DICTIONARY.md), [acceptance gates](docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 
 ## Why Sensor Data Belongs in Pathfinder
 
@@ -401,7 +401,7 @@ Phase 1.4
 
 The current roadmap separates evidence ingestion from downstream operational intelligence.
 
-The V6 evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
+The evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization
