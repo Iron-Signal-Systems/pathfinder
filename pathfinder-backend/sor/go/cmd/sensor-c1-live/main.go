@@ -42,7 +42,7 @@ func main(){
  }
  if fixed&&(adaptive||o.Workers<1){fmt.Fprintln(os.Stderr,"invalid fixed/adaptive worker configuration");os.Exit(2)}
  if flag.NArg()!=0{fmt.Fprintln(os.Stderr,"unexpected positional arguments");os.Exit(2)}
- o.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_LIVE side=%s completed=%d records=%d deferred=%d retention_blocked=%d expired_batches=%d expired_records=%d mixed_batches=%d mixed_retained_records=%d mixed_expired_records=%d\n",p.Side,p.Completed,p.Records,p.Deferred,p.RetentionBlocked,p.ExpiredBatches,p.ExpiredRecords,p.MixedBatches,p.MixedRetainedRecords,p.MixedExpiredRecords)}
+ o.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_LIVE side=%s completed=%d records=%d deferred=%d retention_blocked=%d control_pending=%d expired_batches=%d expired_records=%d mixed_batches=%d mixed_retained_records=%d mixed_expired_records=%d\n",p.Side,p.Completed,p.Records,p.Deferred,p.RetentionBlocked,p.ControlPending,p.ExpiredBatches,p.ExpiredRecords,p.MixedBatches,p.MixedRetainedRecords,p.MixedExpiredRecords)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
  if err:=sensorc1.RunLive(ctx,o);err!=nil{fmt.Fprintln(os.Stderr,"PATHFINDER_LIVE_FAILED:",err);os.Exit(1)}
 }
