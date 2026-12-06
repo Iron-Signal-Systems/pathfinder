@@ -15,7 +15,7 @@ import(
 func reading(at time.Time)hostsample.Reading{
  return hostsample.Reading{Storage:budget.Sample{At:at,ParentUsed:100,StagingUsed:10,ArtifactUsed:20,PoolFree:1000},
   Pool:hostsample.Dataset{Used:100,Available:1000},Parent:hostsample.Dataset{Used:100,Available:900,Quota:1000},
-  Staging:hostsample.Dataset{Used:10,Available:90,Quota:100},Artifacts:hostsample.Dataset{Used:20,Available:180,Quota:200},
+  Staging:hostsample.Dataset{Used:10,Available:90,Quota:100},Artifacts:hostsample.Dataset{Used:20,Available:180,Quota:200},Database:hostsample.Dataset{Used:30,Available:370,Quota:400},
   Pressure:pressure.Sample{At:at,CPUPercent:20,MemoryPercent:30,StoragePercent:10}}
 }
 func TestSignedHandoff(t *testing.T){

@@ -63,8 +63,10 @@ jobs:
           pg < tests/0008-driver-fixture.sql
           pg < 0009-typed-publication.sql
           pg < tests/0009-driver-fixture.sql
+          pg < 0010-processing-dispatch.sql
+          pg < tests/0010-dispatch-fixture.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 9
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 10
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu
@@ -74,6 +76,8 @@ jobs:
         with:
           go-version-file: pathfinder-backend/optic/go/go.mod
           cache: false
+      - name: Grant direct publication only for earlier disposable regression fixture
+        run: docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'GRANT EXECUTE ON FUNCTION optic_runtime.accept_processing_job(bigint,integer,bigint) TO pathfinder_optic'
       - name: Verify dedicated PostgreSQL socket and role using actual Go driver
         working-directory: pathfinder-backend/optic/go
         run: |
@@ -82,6 +86,16 @@ jobs:
           go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration|PublicationSocketIntegration)$'
       - name: Verify native publication and rollback as database owner
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0009-publication-proof.sql
+      - name: Remove disposable direct-publication grant
+        run: docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'REVOKE EXECUTE ON FUNCTION optic_runtime.accept_processing_job(bigint,integer,bigint) FROM pathfinder_optic'
+      - name: Verify restricted dispatcher
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDispatchSocketIntegration$'
+      - name: Verify dispatch receipts as database owner
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0010-dispatch-proof.sql
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true

@@ -18,6 +18,8 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/config"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/custody"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/engine"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/dispatch"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/processing"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/hostsample"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/pgjournal"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/resourcewire"
@@ -48,12 +50,22 @@ func run()error{
  reader:=resourcewire.Reader{Dir:rc.SampleDir,Scope:rc.Scope,Key:key,MaxAge:time.Duration(rc.SampleMaxAgeSeconds)*time.Second}
  read:=func(ctx context.Context)(hostsample.Reading,error){
   v,e:=reader.Read(ctx);if e!=nil{return hostsample.Reading{},e}
-  if v.Parent.Quota!=fc.Storage.QuotaGiB<<30||v.Staging.Quota!=fc.Storage.StagingGiB<<30||v.Artifacts.Quota!=fc.Storage.ArtifactsGiB<<30{return hostsample.Reading{},errors.New("signed resource quotas differ from foundation")}
+  if v.Parent.Quota!=fc.Storage.QuotaGiB<<30||v.Staging.Quota!=fc.Storage.StagingGiB<<30||v.Artifacts.Quota!=fc.Storage.ArtifactsGiB<<30||v.Database.Quota!=fc.Storage.DatabaseGiB<<30{return hostsample.Reading{},errors.New("signed resource quotas differ from foundation")}
   return v,nil
  }
  runner:=acquisition.Runner{Budget:b,Store:custody.Store{StagingDir:rc.StagingDir,ArtifactDir:rc.ArtifactDir,ZstdPath:rc.ZstdPath,Level:rc.ZstdLevel},Journal:j,Receipts:acquisition.ReceiptStore{Dir:rc.ReceiptDir},Approve:j.Approve,OperationTimeout:time.Duration(rc.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,StoredLimit:rc.StoredLimitBytes,OverheadBytes:rc.OverheadBytes}
  log:=json.NewEncoder(os.Stdout)
- report,e:=engine.Run(ctx,rc.Engine(fc),runner,rc.Collections,adapters,read,func(v engine.Event){_ = log.Encode(v)})
+ // Compiled provider parser profiles will populate this registry in the next slice.
+ parsers:=map[string]processing.Parser{}
+ d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},Parsers:parsers}
+ var steps []engine.ProcessStep
+ if len(parsers)>0{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
+  reserve:=int64(rc.ProcessingReserveMiB)<<20
+  poolReserve:=fc.Storage.RecoveryGiB<<30
+  if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}
+  result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
+ })}
+ report,e:=engine.Run(ctx,rc.Engine(fc),runner,rc.Collections,adapters,read,func(v engine.Event){_ = log.Encode(v)},steps...)
  _ = log.Encode(report)
  return e
 }

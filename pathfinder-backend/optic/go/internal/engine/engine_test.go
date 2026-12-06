@@ -54,3 +54,22 @@ func TestLoopPressureAndShutdown(t *testing.T){
  report,e:=loop(ctx,c,r,s,jobs,read,run,schedule,func(v Event){if v.Workers>0&&!ran{ran=true;go func(){time.Sleep(20*time.Millisecond);cancel()}()}},Report{})
  if e!=nil||!ran||reads<3||report.Failed<1||report.Failed>2{t.Fatal(report,e,reads,ran)}
 }
+
+func TestSharedProcessingSlot(t *testing.T){
+ c,r,s,jobs:=testLoop(t)
+ ctx,cancel:=context.WithTimeout(context.Background(),2*time.Second);defer cancel()
+ var mu sync.Mutex;active:=0;processed:=0;acquired:=0
+ read:=func(context.Context)(hostsample.Reading,error){return sample(10),nil}
+ run:=func(_ context.Context,_ source.Collection,_ source.Adapter)(acquisition.Result,error){
+  mu.Lock();active++;mu.Unlock();time.Sleep(12*time.Millisecond)
+  mu.Lock();active--;acquired++;mu.Unlock()
+  return acquisition.Result{State:acquisition.Registered},nil
+ }
+ schedule:=func(context.Context,source.Collection)(acquisition.ScheduleState,error){return acquisition.ScheduleState{NextDue:time.Now().Add(time.Hour)},nil}
+ process:=func(context.Context,hostsample.Reading)(bool,error){
+  mu.Lock();defer mu.Unlock();if active!=0{t.Error("acquisition overlapped processing")}
+  processed++;if processed>=2&&acquired>=1{cancel()};return true,nil
+ }
+ report,e:=loop(ctx,c,r,s,jobs,read,run,schedule,nil,Report{},process)
+ if e!=nil||processed<2||report.Registered<1{t.Fatal(report,processed,e)}
+}

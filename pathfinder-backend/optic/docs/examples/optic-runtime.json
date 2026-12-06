@@ -25,5 +25,10 @@
   "memory_critical_percent": 90,
   "recovery_samples": 2,
   "max_receipt_entries": 4096,
-  "collections": []
+  "collections": [],
+  "processing_max_job_records": 100000,
+  "processing_max_job_mib": 256,
+  "processing_reserve_mib": 2048,
+  "processing_retry_seconds": 300,
+  "processing_max_attempts": 3
 }

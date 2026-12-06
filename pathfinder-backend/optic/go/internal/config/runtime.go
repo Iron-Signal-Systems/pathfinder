@@ -47,6 +47,11 @@ type Runtime struct {
  MemoryCriticalPercent int `json:"memory_critical_percent"`
  RecoverySamples int `json:"recovery_samples"`
  MaxReceiptEntries int `json:"max_receipt_entries"`
+ ProcessingMaxJobRecords int `json:"processing_max_job_records"`
+ ProcessingMaxJobMiB int `json:"processing_max_job_mib"`
+ ProcessingReserveMiB int `json:"processing_reserve_mib"`
+ ProcessingRetrySeconds int `json:"processing_retry_seconds"`
+ ProcessingMaxAttempts int `json:"processing_max_attempts"`
  Collections []source.Collection `json:"collections"`
 }
 var scopeRE=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -69,6 +74,7 @@ func(c Runtime)Validate(f Config,adapters []source.Adapter)error{
  if !validPath(c.ZstdPath){return errors.New("invalid zstd executable")}
  if _,e:=c.PublicKey();e!=nil{return e}
  if c.SampleIntervalSeconds<1||c.SampleIntervalSeconds>60||c.SampleTimeoutSeconds<1||c.SampleTimeoutSeconds>c.SampleIntervalSeconds||c.SampleMaxAgeSeconds<c.SampleIntervalSeconds||c.SampleMaxAgeSeconds>300||c.RecoveryTimeoutSeconds<1||c.RecoveryTimeoutSeconds>3600||c.JournalTimeoutSeconds<1||c.JournalTimeoutSeconds>60||c.OperationTimeoutSeconds<1||c.OperationTimeoutSeconds>86400||c.MaxReceiptEntries<1||c.MaxReceiptEntries>65536{return errors.New("invalid runtime time or recovery bounds")}
+ if c.ProcessingMaxJobRecords<1||c.ProcessingMaxJobRecords>1000000||c.ProcessingMaxJobMiB<f.Processing.MaxBatchMiB||c.ProcessingMaxJobMiB>1024||c.ProcessingReserveMiB<4*c.ProcessingMaxJobMiB||int64(c.ProcessingReserveMiB)>f.Storage.DatabaseGiB*1024||c.ProcessingRetrySeconds<60||c.ProcessingRetrySeconds>86400||c.ProcessingMaxAttempts<1||c.ProcessingMaxAttempts>16||f.Processing.OperationTimeoutSeconds>3600{return errors.New("invalid processing job bounds")}
  if _,e:=pressure.New(c.Engine(f).Pressure);e!=nil{return e}
  for _,v:=range c.Collections{if v.Enabled&&(v.CredentialRef!=""||v.MaxBytes>f.Storage.StagingGiB<<30){return errors.New("unsupported credential or acquisition capacity")}}
  return source.Validate(c.Collections,adapters)

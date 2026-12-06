@@ -20,6 +20,8 @@ type Config struct{
  SampleInterval, SampleTimeout, RecoveryTimeout, ScheduleTimeout time.Duration
  MaxReceiptEntries int
 }
+// ProcessStep runs at most one bounded processing job while acquisition is quiescent.
+type ProcessStep func(context.Context,hostsample.Reading)(bool,error)
 type ReadSample func(context.Context)(hostsample.Reading,error)
 type Report struct{
  Recovery acquisition.RecoveryReport
@@ -42,7 +44,7 @@ func validConfig(c Config)bool{
 // Run requires a trusted sample reader (the signed host handoff is one such
 // reader). It holds local ownership across recovery, execution and shutdown.
 // The installer must exclude other writers and provision hard host limits.
-func Run(ctx context.Context,c Config,runner acquisition.Runner,collections []source.Collection,adapters []source.Adapter,read ReadSample,observe Observe)(Report,error){
+func Run(ctx context.Context,c Config,runner acquisition.Runner,collections []source.Collection,adapters []source.Adapter,read ReadSample,observe Observe,processing ...ProcessStep)(Report,error){
  var report Report
  if !validConfig(c)||runner.Budget==nil||read==nil||runner.Receipts.Dir==c.LockDir{return report,errors.New("invalid acquisition runtime configuration")}
  j,ok:=runner.Journal.(acquisition.RecoveryJournal);if !ok{return report,errors.New("durable recovery journal required")}
@@ -56,10 +58,13 @@ func Run(ctx context.Context,c Config,runner acquisition.Runner,collections []so
  jobs:=map[string]job{};byAdapter:=map[string]source.Adapter{}
  for _,a:=range adapters{byAdapter[a.Key]=a}
  for _,v:=range collections{if v.Enabled{jobs[v.Provider+"/"+v.Key]=job{v,byAdapter[v.Adapter]}}}
- return loop(ctx,c,runner,s,jobs,read,runner.Run,j.Schedule,observe,report)
+ return loop(ctx,c,runner,s,jobs,read,runner.Run,j.Schedule,observe,report,processing...)
 }
 
-func loop(ctx context.Context,c Config,runner acquisition.Runner,s *scheduler.Scheduler,jobs map[string]job,read ReadSample,run execute,schedule scheduleRead,observe Observe,report Report)(Report,error){
+func loop(ctx context.Context,c Config,runner acquisition.Runner,s *scheduler.Scheduler,jobs map[string]job,read ReadSample,run execute,schedule scheduleRead,observe Observe,report Report,processing ...ProcessStep)(Report,error){
+ if len(processing)>1{return report,errors.New("only one shared processing coordinator permitted")}
+ var process ProcessStep;if len(processing)==1{process=processing[0]}
+ lastProcessed:=false
  controller,err:=pressure.New(c.Pressure);if err!=nil{return report,err}
  workCtx,cancelWork:=context.WithCancel(ctx);defer cancelWork()
  completions:=make(chan completion,c.Pressure.MaxWorkers)
@@ -84,12 +89,22 @@ func loop(ctx context.Context,c Config,runner acquisition.Runner,s *scheduler.Sc
   }
   if at.Equal(lastSample){return}
   lastSample=at
-  reading.Pressure.Pending=running>0||s.Pending(now)
+  reading.Pressure.Pending=running>0||s.Pending(now)||process!=nil
   decision:=controller.Evaluate(now,reading.Pressure);workers=decision.Workers
   if running==0&&at.After(drainedAt){
    if e=reading.RefreshBudget(runner.Budget);e!=nil{pause();emit(Event{State:"STORAGE_SAMPLE_REJECTED"});return}
    budgetAt=at
   }
+  // Processing and acquisition use the same pressure observations and never
+  // overlap in the initial integration. Alternate when both have work.
+  if process!=nil&&running>0{pause();return}
+  if process!=nil&&running==0&&at.After(drainedAt)&&decision.Workers>0&&decision.Reason=="HEALTHY"&&(!lastProcessed||!s.Pending(now)){
+   runner.Budget.Pause(true);_ = s.SetLimit(0)
+   did,err:=process(ctx,reading)
+   if err!=nil{emit(Event{State:"PROCESSING_STEP_UNRESOLVED"})}
+   if did||err!=nil{lastProcessed=true;drainedAt=time.Now();pause();return}
+  }
+  lastProcessed=false
   healthy=workers>0&&!budgetAt.IsZero()&&now.Sub(budgetAt)<=c.Pressure.MaxAge
   if !healthy{runner.Budget.Pause(true);_ = s.SetLimit(0)}else{runner.Budget.Pause(false);_ = s.SetLimit(workers)}
   emit(Event{State:decision.Reason,Workers:workers})

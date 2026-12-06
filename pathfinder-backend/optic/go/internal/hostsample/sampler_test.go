@@ -1,13 +1,13 @@
 package hostsample
 
 import("context";"errors";"strings";"testing";"time")
-func fixtureConfig()Config{return Config{Pool:"work",Parent:"work/pathfinder/optic",Jail:"pathfinder-optic",ParentQuota:1000,StagingQuota:200,ArtifactQuota:300,MemoryBytes:1000,PoolReserve:100,HostCPUPercent:25,Timeout:time.Second,MaxCPUInterval:time.Minute}}
+func fixtureConfig()Config{return Config{Pool:"work",Parent:"work/pathfinder/optic",Jail:"pathfinder-optic",ParentQuota:1000,StagingQuota:200,ArtifactQuota:300,DatabaseQuota:400,MemoryBytes:1000,PoolReserve:100,HostCPUPercent:25,Timeout:time.Second,MaxCPUInterval:time.Minute}}
 func TestHostSample(t *testing.T){
  c:=fixtureConfig();ticks:=0;run:=func(_ context.Context,path string,args ...string)(string,error){
  switch path{
  case "/sbin/sysctl":if args[1]=="kern.cp_time"{ticks++;if ticks==1{return "10 0 10 0 80",nil};return "30 0 30 0 140",nil};return "0\n1\n32\n200\n100\n300\n",nil
  case "/usr/bin/rctl":if strings.Join(args," ")!="-u jail:pathfinder-optic"{t.Fatal(args)};return "pcpu=400\nmemoryuse=600\ncputime=12\n",nil
- case "/sbin/zfs":return "work\t3000\t2000\tnone\nwork/pathfinder/optic\t400\t600\t1000\nwork/pathfinder/optic/staging\t20\t180\t200\nwork/pathfinder/optic/artifacts\t100\t200\t300\n",nil
+ case "/sbin/zfs":return "work\t3000\t2000\tnone\nwork/pathfinder/optic\t400\t600\t1000\nwork/pathfinder/optic/staging\t20\t180\t200\nwork/pathfinder/optic/artifacts\t100\t200\t300\nwork/pathfinder/optic/database\t100\t300\t400\n",nil
  };return "",errors.New("unexpected command")
  }
  s,e:=newSampler(c,run);if e!=nil{t.Fatal(e)}

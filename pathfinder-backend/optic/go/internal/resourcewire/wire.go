@@ -28,15 +28,15 @@ type envelope struct{Message json.RawMessage;Signature []byte}
 
 func validate(m Message)error{
  r:=m.Reading
- if m.Version!=1||!scopePattern.MatchString(m.Scope)||r.Storage.At.IsZero()||!r.Storage.At.Equal(r.Pressure.At){return errors.New("invalid resource identity or time")}
+ if m.Version!=2||!scopePattern.MatchString(m.Scope)||r.Storage.At.IsZero()||!r.Storage.At.Equal(r.Pressure.At){return errors.New("invalid resource identity or time")}
  for _,n:=range []int{r.Pressure.CPUPercent,r.Pressure.MemoryPercent,r.Pressure.StoragePercent,r.JailCPU,r.HostCPU,r.JailMemory,r.HostMemoryPressure}{if n<0||n>100{return errors.New("invalid resource pressure")}}
- for _,d:=range []hostsample.Dataset{r.Pool,r.Parent,r.Staging,r.Artifacts}{if d.Used<0||d.Available<0||d.Quota<0||d.Used>1<<60||d.Available>1<<60||d.Quota>1<<60{return errors.New("invalid dataset measurement")}}
- if r.Parent.Quota<=0||r.Staging.Quota<=0||r.Artifacts.Quota<=0||r.Staging.Used>r.Parent.Used||r.Artifacts.Used>r.Parent.Used-r.Staging.Used||r.Storage.ParentUsed!=r.Parent.Used||r.Storage.StagingUsed!=r.Staging.Used||r.Storage.ArtifactUsed!=r.Artifacts.Used||r.Storage.PoolFree!=r.Pool.Available{return errors.New("inconsistent dataset measurement")}
+ for _,d:=range []hostsample.Dataset{r.Pool,r.Parent,r.Staging,r.Artifacts,r.Database}{if d.Used<0||d.Available<0||d.Quota<0||d.Used>1<<60||d.Available>1<<60||d.Quota>1<<60{return errors.New("invalid dataset measurement")}}
+ if r.Parent.Quota<=0||r.Staging.Quota<=0||r.Artifacts.Quota<=0||r.Database.Quota<=0||r.Staging.Used>r.Parent.Used||r.Artifacts.Used>r.Parent.Used-r.Staging.Used||r.Database.Used>r.Parent.Used-r.Staging.Used-r.Artifacts.Used||r.Storage.ParentUsed!=r.Parent.Used||r.Storage.StagingUsed!=r.Staging.Used||r.Storage.ArtifactUsed!=r.Artifacts.Used||r.Storage.PoolFree!=r.Pool.Available{return errors.New("inconsistent dataset measurement")}
  return nil
 }
 func Sign(scope string,r hostsample.Reading,key ed25519.PrivateKey)([]byte,error){
  if len(key)!=ed25519.PrivateKeySize{return nil,errors.New("invalid resource signing key")}
- m:=Message{1,scope,r};if e:=validate(m);e!=nil{return nil,e}
+ m:=Message{2,scope,r};if e:=validate(m);e!=nil{return nil,e}
  payload,e:=json.Marshal(m);if e!=nil{return nil,e}
  return json.Marshal(envelope{payload,ed25519.Sign(key,payload)})
 }

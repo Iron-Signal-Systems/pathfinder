@@ -21,14 +21,14 @@ import (
 
 type Config struct {
  Pool, Parent, Jail string
- ParentQuota, StagingQuota, ArtifactQuota, MemoryBytes, PoolReserve int64
+ ParentQuota, StagingQuota, ArtifactQuota, DatabaseQuota, MemoryBytes, PoolReserve int64
  HostCPUPercent int
  Timeout, MaxCPUInterval time.Duration
 }
 type Dataset struct { Used, Available, Quota int64 }
 type Reading struct {
  Storage budget.Sample
- Pool, Parent, Staging, Artifacts Dataset
+ Pool, Parent, Staging, Artifacts, Database Dataset
  Pressure pressure.Sample
  JailCPU, HostCPU, JailMemory, HostMemoryPressure int
 }
@@ -51,8 +51,8 @@ func New(c Config)(*Sampler,error){
 }
 func newSampler(c Config,run command)(*Sampler,error){
  if run==nil||!identifier.MatchString(c.Pool)||!identifier.MatchString(c.Jail)||!datasetName.MatchString(c.Parent)||!strings.HasPrefix(c.Parent,c.Pool+"/")||len(c.Parent)>200||c.HostCPUPercent<1||c.HostCPUPercent>100||c.Timeout<=0||c.Timeout>30*time.Second||c.MaxCPUInterval<c.Timeout||c.MaxCPUInterval>10*time.Minute{return nil,errors.New("invalid host sampling configuration")}
- for _,v:=range []int64{c.ParentQuota,c.StagingQuota,c.ArtifactQuota,c.MemoryBytes,c.PoolReserve}{if v<1||v>maxValue{return nil,errors.New("invalid host resource limit")}}
- if c.StagingQuota>c.ParentQuota||c.ArtifactQuota>c.ParentQuota-c.StagingQuota{return nil,errors.New("child quotas exceed parent")}
+ for _,v:=range []int64{c.ParentQuota,c.StagingQuota,c.ArtifactQuota,c.DatabaseQuota,c.MemoryBytes,c.PoolReserve}{if v<1||v>maxValue{return nil,errors.New("invalid host resource limit")}}
+ if c.StagingQuota>c.ParentQuota||c.ArtifactQuota>c.ParentQuota-c.StagingQuota||c.DatabaseQuota>c.ParentQuota-c.StagingQuota-c.ArtifactQuota{return nil,errors.New("child quotas exceed parent")}
  return &Sampler{cfg:c,run:run},nil
 }
 type limitedBuffer struct{bytes.Buffer}
@@ -118,15 +118,15 @@ func(s *Sampler)Read(ctx context.Context,pending bool)(Reading,error){
  out.JailCPU=pct(cpu,n*int64(c.HostCPUPercent));out.HostCPU=hostCPU
  out.JailMemory=pct(mem,c.MemoryBytes)
  if free<=floor{out.HostMemoryPressure=100}else if free<target{out.HostMemoryPressure=pct(target-free,target-floor)}
- names:=[]string{c.Pool,c.Parent,c.Parent+"/staging",c.Parent+"/artifacts"}
+ names:=[]string{c.Pool,c.Parent,c.Parent+"/staging",c.Parent+"/artifacts",c.Parent+"/database"}
  args:=append([]string{"list","-Hp","-t","filesystem","-o","name,used,available,quota"},names...)
  v,e=s.run(ctx,"/sbin/zfs",args...);if e!=nil{return Reading{},e};d,e:=parseZFS(v,names);if e!=nil{return Reading{},e}
- out.Pool,out.Parent,out.Staging,out.Artifacts=d[names[0]],d[names[1]],d[names[2]],d[names[3]]
- if out.Parent.Quota!=c.ParentQuota||out.Staging.Quota!=c.StagingQuota||out.Artifacts.Quota!=c.ArtifactQuota{return Reading{},errors.New("configured ZFS quota mismatch")}
- if out.Staging.Used>out.Parent.Used||out.Artifacts.Used>out.Parent.Used-out.Staging.Used{return Reading{},errors.New("inconsistent ZFS used accounting")}
+ out.Pool,out.Parent,out.Staging,out.Artifacts,out.Database=d[names[0]],d[names[1]],d[names[2]],d[names[3]],d[names[4]]
+ if out.Parent.Quota!=c.ParentQuota||out.Staging.Quota!=c.StagingQuota||out.Artifacts.Quota!=c.ArtifactQuota||out.Database.Quota!=c.DatabaseQuota{return Reading{},errors.New("configured ZFS quota mismatch")}
+ if out.Staging.Used>out.Parent.Used||out.Artifacts.Used>out.Parent.Used-out.Staging.Used||out.Database.Used>out.Parent.Used-out.Staging.Used-out.Artifacts.Used{return Reading{},errors.New("inconsistent ZFS used accounting")}
  out.Storage=budget.Sample{At:at,ParentUsed:out.Parent.Used,StagingUsed:out.Staging.Used,ArtifactUsed:out.Artifacts.Used,PoolFree:out.Pool.Available}
  storage:=0
- for _,x:=range []Dataset{out.Parent,out.Staging,out.Artifacts}{
+ for _,x:=range []Dataset{out.Parent,out.Staging,out.Artifacts,out.Database}{
   storage=max(storage,pct(x.Used,x.Quota));storage=max(storage,pct(x.Quota-min64(x.Available,x.Quota),x.Quota))
  }
  if out.Pool.Available<=c.PoolReserve{storage=100}else{storage=max(storage,pct(c.PoolReserve,out.Pool.Available))}
