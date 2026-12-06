@@ -1,0 +1,30 @@
+name: Pathfinder observation retention gates
+on:
+  push:
+    branches:
+      - dev/tiered-storage-20261205
+    paths:
+      - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/sor/sql/retention-*.sql'
+      - '.github/workflows/pathfinder-retention.yml'
+  pull_request:
+    paths:
+      - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/sor/sql/retention-*.sql'
+      - '.github/workflows/pathfinder-retention.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pathfinder-backend/sor/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - run: go test -count=1 -race ./retention
+      - run: go vet ./retention
