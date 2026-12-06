@@ -34,7 +34,7 @@ func TestMixedAdmissionPostgres(t *testing.T){
  if e=store.EnableSoRRetirement(proof);e!=nil{t.Fatal(e)}
  var raw []byte
  for _,offset:=range []time.Duration{-time.Second,time.Second,-2*time.Second,2*time.Second}{
-  raw=append(raw,[]byte(fmt.Sprintf(`{"observed_at":%q,"schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]}`+"\n",floor.Add(offset).Format(time.RFC3339Nano)))...)
+  raw=append(raw,[]byte(fmt.Sprintf(`{"observed_at":%q,"schema_version":"1","record_type":"endpoint_identity_snapshot","expected_interval_seconds":300,"endpoints":[]}`+"\n",floor.Add(offset).Format(time.RFC3339Nano)))...)
  }
  h:=sha256.Sum256(raw);digest:=hex.EncodeToString(h[:])
  desc:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"identity",SchemaVersion:"1",BatchID:"retention-mixed-fixture",PayloadSHA256:digest,PayloadBytes:len(raw),RecordCount:4,Encoding:"identity",EncodedSHA256:digest,EncodedBytes:len(raw)}
