@@ -5,6 +5,9 @@ on:
       - dev/tiered-storage-20261205
     paths:
       - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/dev/deploy/c220/*retention*'
+      - 'pathfinder-backend/dev/deploy/c220/RETENTION-UPGRADE.md'
+      - 'pathfinder-backend/sor/deploy/rc.d/pathfinder_retention'
       - 'pathfinder-backend/receiver/go/sensoringest/**'
       - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
@@ -13,6 +16,9 @@ on:
   pull_request:
     paths:
       - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/dev/deploy/c220/*retention*'
+      - 'pathfinder-backend/dev/deploy/c220/RETENTION-UPGRADE.md'
+      - 'pathfinder-backend/sor/deploy/rc.d/pathfinder_retention'
       - 'pathfinder-backend/receiver/go/sensoringest/**'
       - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
@@ -141,3 +147,26 @@ jobs:
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestConntrackPostgres$' -v ./retention)
           pg -1 -f - < pathfinder-backend/sor/sql/retention-snapshot-test.sql
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestSnapshotsPostgres$' -v ./retention)
+
+  c220-upgrade-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Build and verify source-pinned upgrade
+        run: |
+          set -eu
+          sh -n pathfinder-backend/dev/deploy/c220/build-retention-package.sh
+          sh -n pathfinder-backend/sor/deploy/rc.d/pathfinder_retention
+          sh pathfinder-backend/dev/deploy/c220/build-retention-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/pathfinder-retention"
+          cd "$RUNNER_TEMP/pathfinder-retention"
+          sha256sum -c SHA256SUMS
+          sha256sum SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-c220-retention-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-retention
+          if-no-files-found: error
