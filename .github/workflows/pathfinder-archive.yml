@@ -64,6 +64,28 @@ jobs:
         env:
           PATHFINDER_ARCHIVE_TEST_DSN: postgres://postgres:ci-only@127.0.0.1:55432/archive_catalog_test?sslmode=disable
         run: GOWORK=off go test -count=1 -v ./catalog
+      - name: Provision separate fixture database and restricted ingester
+        run: |
+          set -eu
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
+          CREATE ROLE pathfinder_archive_ingester LOGIN PASSWORD 'fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE DATABASE pathfinder_archive_test_ci;
+          REVOKE CONNECT ON DATABASE pathfinder_archive_test_ci FROM PUBLIC;
+          GRANT CONNECT ON DATABASE pathfinder_archive_test_ci TO pathfinder_archive_ingester;
+          SQL
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci --single-transaction < pathfinder-backend/archive/sql/0001-catalog.sql
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci < pathfinder-backend/archive/sql/0002-ingester-role.sql
+      - name: Build and execute separate archive identities
+        run: |
+          set -eu
+          sudo groupadd pfarchtestread
+          for u in pfarchtestrecv pfarchtestwrite pfarchtestverify pfarchtestcat pfarchtestb; do sudo useradd -M -g pfarchtestread "$u"; done
+          mkdir -p /tmp/pf-archive-ci-bin
+          (cd pathfinder-backend/archive/go; GOWORK=off go build -o /tmp/pf-archive-ci-bin/pathfinder-archive ./cmd/pathfinder-archive; GOWORK=off go build -o /tmp/pf-archive-ci-bin/pathfinder-archive-fixture ./cmd/pathfinder-archive-fixture)
+          sudo env PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=pathfinder_archive_test_ci PGUSER=pathfinder_archive_ingester PGPASSWORD=fixture-only PGSSLMODE=disable /bin/sh pathfinder-backend/archive/deploy/c220/acceptance.sh /tmp/pf-archive-ci-bin /tmp/pathfinder-archive-test-fast /tmp/pathfinder-archive-test-cold pathfinder_archive_test_ci
+          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci -Atqc "SELECT count(*)||':'||sum(record_count) FROM archive_catalog.archive_original" | grep -qx '4:6'
+          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci -Atqc "SELECT sum(indexed_source_records)||':'||count(*) FROM archive_catalog.hourly_archive_inventory" | grep -qx '6:2'
+          if docker exec -e PGPASSWORD=fixture-only pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_ingester -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'DELETE FROM archive_catalog.archive_original'; then exit 1; fi
       - name: Destroy disposable catalog
         if: always()
         run: docker rm -fv pathfinder-archive-catalog || true
