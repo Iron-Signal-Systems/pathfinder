@@ -75,9 +75,10 @@ func main(){
   fmt.Println("PATHFINDER_CORRELATION_PREFLIGHT PASS")
   return
  }
+ started:=time.Now()
  cfg.Report=func(ev scheduler.Event){
   // No source record text, DSN or arbitrary error text in service logs.
-  log.Printf("PATHFINDER_CORRELATION original=%d outcome=%s changed=%t error=%t",ev.ID,ev.Outcome,ev.Changed,ev.Err!=nil)
+  log.Printf("PATHFINDER_CORRELATION original=%d outcome=%s changed=%t error=%t elapsed_ns=%d",ev.ID,ev.Outcome,ev.Changed,ev.Err!=nil,time.Since(started).Nanoseconds())
  }
  log.Printf("PATHFINDER_CORRELATION_START workers=%d max_keys=%d",cfg.Workers,cfg.MaxKeys)
  if e=runtime.Run(ctx,cfg);e!=nil{log.Fatal("PATHFINDER_CORRELATION_STOP runtime failed; inspect database and custody status")}
