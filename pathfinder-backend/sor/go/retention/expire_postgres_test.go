@@ -54,7 +54,13 @@ func TestExpirePostgres(t *testing.T){
  p.ColdExpirationEnabled=false;fail("expiration disabled");p.ColdExpirationEnabled=true
  now=day.AddDate(0,0,90);fail("not reached expiration")
  now=day.AddDate(0,0,91)
+ // Coverage removal is a fixture-only simulation of pending projection.
+ if _,e=conn.Exec(ctx,"CREATE TEMP TABLE saved_coverage AS SELECT * FROM pathfinder_correlation.batch_coverage; DELETE FROM pathfinder_correlation.batch_coverage");e!=nil{t.Fatal(e)}
+ fail("correlation coverage incomplete")
+ if _,e=conn.Exec(ctx,"INSERT INTO pathfinder_correlation.batch_coverage SELECT * FROM saved_coverage");e!=nil{t.Fatal(e)}
  if e=expireAt(ctx,conn,ready,p,spaces,req,100,now);e!=nil{t.Fatal(e)}
+ var aggregateExists bool
+ if e=conn.QueryRow(ctx,"SELECT to_regclass('pathfinder_correlation.hourly_relationship_20261206') IS NOT NULL").Scan(&aggregateExists);e!=nil||aggregateExists{t.Fatalf("aggregate partition retained: %v %v",aggregateExists,e)}
  var n,q,a int
  var floor time.Time
  if e=conn.QueryRow(ctx,`SELECT (SELECT count(*) FROM pathfinder.sensor_observation),
