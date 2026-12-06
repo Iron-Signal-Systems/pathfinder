@@ -65,8 +65,12 @@ jobs:
           pg < tests/0009-driver-fixture.sql
           pg < 0010-processing-dispatch.sql
           pg < tests/0010-dispatch-fixture.sql
+          pg < 0011-provider-binding.sql
+          pg < 0012-provider-freshness.sql
+          pg < tests/0012-provider-proof.sql
+          pg < tests/0011-dispatch-rebind.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 10
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 12
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu

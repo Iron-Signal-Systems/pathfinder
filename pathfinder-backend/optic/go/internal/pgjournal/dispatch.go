@@ -22,7 +22,7 @@ func(j DispatchJournal)Claim(ctx context.Context,profiles []string,lease,retry t
  if len(hash)!=32||w.Job.JobID<1||w.StoredBytes<1{return dispatch.Work{},false,errors.New("invalid durable dispatch identity")};copy(w.Job.ArtifactSHA256[:],hash)
  return w,true,nil
 }
-func(j DispatchJournal)Sink(w dispatch.Work)processing.Sink{return StageSink{DB:j.DB,Job:w.Job}}
+func(j DispatchJournal)Sink(w dispatch.Work)processing.Sink{return ProviderStageSink{StageSink:StageSink{DB:j.DB,Job:w.Job},Token:w.Token}}
 func(j DispatchJournal)Accept(ctx context.Context,w dispatch.Work,records int,bytes int64)error{
  var ok bool
  e:=j.DB.QueryRowContext(ctx,"SELECT optic_runtime.accept_dispatched_job($1,$2,$3,$4)",w.Job.JobID,w.Token[:],records,bytes).Scan(&ok)
@@ -32,4 +32,15 @@ func(j DispatchJournal)Finish(ctx context.Context,w dispatch.Work,state string)(
  var actual string
  e:=j.DB.QueryRowContext(ctx,"SELECT optic_runtime.finish_processing_dispatch($1,$2,$3)",w.Job.JobID,w.Token[:],state).Scan(&actual)
  if e!=nil{return "",e};if actual!="PROCESSING_ACCEPTED"&&actual!="PROCESSING_RETRY"{return "",errors.New("dispatch terminal not proven")};return actual,nil
+}
+
+type ProviderStageSink struct{StageSink;Token [16]byte}
+var _ dispatch.MetadataSink=ProviderStageSink{}
+func(s ProviderStageSink)SealProvider(ctx context.Context,p processing.Proof,m processing.ProviderMetadata)error{
+ if s.DB==nil||s.Job!=p.Job||s.Token==[16]byte{}||p.Bytes!=s.Job.OriginalBytes||p.StreamSHA256!=s.Job.ArtifactSHA256||m.Count!=p.Claims{return errors.New("invalid provider proof")}
+ var coverage any
+ if m.CoverageDate!=""{t,e:=time.Parse("2006-01-02",m.CoverageDate);if e!=nil||t.Format("2006-01-02")!=m.CoverageDate{return errors.New("invalid provider coverage date")};coverage=m.CoverageDate}
+ var ok bool
+ e:=s.DB.QueryRowContext(ctx,"SELECT optic_runtime.seal_provider_stage($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,($11::text)::date)",p.Job.JobID,s.Token[:],p.Batches,p.Records,p.Claims,p.MetadataRecords,p.Bytes,p.StreamSHA256[:],m.Count,m.ReleasedAt,coverage).Scan(&ok)
+ if e!=nil{return e};if !ok{return errors.New("provider seal not proven")};return nil
 }

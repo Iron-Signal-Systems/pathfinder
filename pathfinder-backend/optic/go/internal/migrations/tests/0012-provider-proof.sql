@@ -1,0 +1,60 @@
+-- Rollback-only owner-side tests; no provider network requests.
+BEGIN;
+DO $test$
+DECLARE
+ c bigint;pol bigint;j bigint;r bigint;aid bytea:=decode(repeat('ab',16),'hex');tok bytea:=decode(repeat('cd',16),'hex');
+ cfg jsonb;rawcfg bytea;d bytea;raw bytea:=convert_to(E'{"type":"metadata","records":0}\n','UTF8');
+ started timestamptz:=clock_timestamp();released timestamptz:=clock_timestamp()-interval '90 days';
+ jd jsonb;rec jsonb;payload bytea;
+BEGIN
+ SELECT cc.collection_id INTO STRICT c FROM optic_source.collection cc JOIN optic_source.provider p USING(provider_id) WHERE p.provider_key='spamhaus' AND cc.collection_key='drop-v4';
+ IF (SELECT count(*) FROM optic_runtime.provider_status WHERE provider_key IN ('spamhaus','cisa') AND NOT ready AND NOT approved AND retrieval_freshness='UNVERIFIED' AND release_freshness='UNVERIFIED')<>3 THEN RAISE EXCEPTION 'default provider state unsafe'; END IF;
+ INSERT INTO optic_source.collection_policy(collection_id,revision,license_ref,commercial_use,redistribution,handling)
+ VALUES(c,1,'https://www.spamhaus.org/blocklists/drop-fair-use-policy/','ALLOWED','UNKNOWN','LOCAL_ONLY') RETURNING policy_id INTO pol;
+ cfg:='{"provider":"spamhaus","key":"drop-v4","adapter":"spamhaus-drop-v4","enabled":true,"endpoint":"https://www.spamhaus.org/drop/drop_v4.json","credential_ref":"","policy_ref":"fixture-review","commercial_use":"ALLOWED","redistribution":"UNKNOWN","schedule_seconds":86400,"timeout_seconds":30,"retry_seconds":86400,"max_bytes":1048576,"max_expanded_bytes":1048576}'::jsonb;
+ rawcfg:=convert_to(cfg::text,'UTF8');d:=sha256(rawcfg);
+ BEGIN
+  PERFORM optic_runtime.register_provider_binding(rawcfg,pol,'spamhaus-drop-v4-jsonl-v1','fixture review',172800,172800);
+  RAISE EXCEPTION 'unready provider approved' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ UPDATE optic_source.provider_contract SET ready=true,readiness_ref='rollback fixture only' WHERE collection_id=c;
+ BEGIN
+  PERFORM optic_runtime.register_provider_binding(rawcfg,pol,'wrong-profile','fixture review',172800,172800);
+  RAISE EXCEPTION 'wrong parser approved' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ BEGIN
+  PERFORM optic_runtime.register_provider_binding(convert_to((cfg||'{"retry_seconds":60}'::jsonb)::text,'UTF8'),pol,'spamhaus-drop-v4-jsonl-v1','fixture review',172800,172800);
+  RAISE EXCEPTION 'short cadence approved' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ IF optic_runtime.register_provider_binding(rawcfg,pol,'spamhaus-drop-v4-jsonl-v1','fixture review',172800,172800)<>c THEN RAISE EXCEPTION 'binding failed'; END IF;
+ IF NOT optic_runtime.approve_acquisition('spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d) OR optic_runtime.approve_acquisition('spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',sha256(rawcfg||convert_to(' ','UTF8'))) THEN RAISE EXCEPTION 'exact digest binding failed'; END IF;
+ BEGIN
+  PERFORM optic_runtime.begin_acquisition(aid,'spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d,started,86400,60);
+  RAISE EXCEPTION 'cadence bypass accepted' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ IF NOT optic_runtime.begin_acquisition(aid,'spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d,started,86400,86400) THEN RAISE EXCEPTION 'approved attempt denied'; END IF;
+ IF NOT optic_runtime.finish_acquisition(aid,d,started,clock_timestamp(),sha256(raw),octet_length(raw),32,NULL) THEN RAISE EXCEPTION 'retrieval failed'; END IF;
+ SELECT job_id,retrieval_id INTO STRICT j,r FROM optic_runtime.acquisition_terminal WHERE attempt_id=aid;
+ IF NOT EXISTS(SELECT 1 FROM optic_runtime.claim_processing(tok,ARRAY['spamhaus-drop-v4-jsonl-v1'],120,60,3) q WHERE q.job_id=j) THEN RAISE EXCEPTION 'bound processing denied'; END IF;
+ jd:=optic_runtime.stage_job_identity(j);
+ rec:=jsonb_build_object('Line',1,'Offset',0,'RawBytes',octet_length(raw),'RawSHA256',(SELECT jsonb_agg(get_byte(sha256(raw),i) ORDER BY i) FROM generate_series(0,31)i),'Disposition','METADATA','Assertion',NULL);
+ payload:=convert_to(jsonb_build_object('Job',jd,'Ordinal',0,'Records',jsonb_build_array(rec))::text,'UTF8');
+ IF NOT optic_runtime.stage_processing_batch(j,0,payload,sha256(payload)) THEN RAISE EXCEPTION 'stage failed'; END IF;
+ IF NOT optic_runtime.seal_processing_stage(j,1,1,0,1,octet_length(raw),sha256(raw)) THEN RAISE EXCEPTION 'legacy seal failed'; END IF;
+ BEGIN
+  PERFORM optic_runtime.accept_dispatched_job(j,tok,100,1048576);
+  RAISE EXCEPTION 'metadata-free provider acceptance' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ IF NOT optic_runtime.seal_provider_stage(j,tok,1,1,0,1,octet_length(raw),sha256(raw),0,released,NULL) THEN RAISE EXCEPTION 'metadata seal failed'; END IF;
+ BEGIN
+  PERFORM optic_runtime.seal_provider_stage(j,tok,1,1,0,1,octet_length(raw),sha256(raw),0,released+interval '1 day',NULL);
+  RAISE EXCEPTION 'conflicting metadata accepted' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN NULL;END;
+ IF NOT optic_runtime.accept_dispatched_job(j,tok,100,1048576) OR optic_runtime.finish_processing_dispatch(j,tok,'PROCESSING_ACCEPTED')<>'PROCESSING_ACCEPTED' THEN RAISE EXCEPTION 'provider acceptance failed'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM optic_runtime.provider_status WHERE provider_key='spamhaus' AND collection_key='drop-v4' AND approved AND retrieval_freshness='FRESH' AND release_freshness='STALE' AND last_accepted_job_id=j AND released_at=released AND source_record_count=0) THEN RAISE EXCEPTION 'freshness attribution failed'; END IF;
+ UPDATE optic_source.provider_contract SET ready=false WHERE collection_id=c;
+ IF optic_runtime.approve_acquisition('spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d) OR EXISTS(SELECT 1 FROM optic_runtime.provider_status WHERE provider_key='spamhaus' AND collection_key='drop-v4' AND approved) THEN RAISE EXCEPTION 'readiness revoke bypass'; END IF;
+ RAISE NOTICE 'OPTIC provider authority and independent freshness: PASS';
+END
+$test$;
+ROLLBACK;
