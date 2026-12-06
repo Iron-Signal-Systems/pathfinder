@@ -49,11 +49,10 @@ CREATE TABLE optic_lifecycle.snapshot_transition(
  FOREIGN KEY(prior_version_id,collection_id) REFERENCES optic_intelligence.assertion_version(assertion_version_id,collection_id),
  FOREIGN KEY(current_version_id,collection_id) REFERENCES optic_intelligence.assertion_version(assertion_version_id,collection_id)
 );
--- Owner-only foundation. Runtime scheduling and correlation consumption are
--- deliberately not enabled by this migration. Never infer revocation/expiry.
+-- Internal owner reconciliation. Never infer revocation/expiry.
 CREATE FUNCTION optic_lifecycle.reconcile_snapshot(p_job bigint,p_max_members integer)
 RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
-DECLARE j record; prev optic_lifecycle.snapshot_receipt%ROWTYPE; n bigint; changes bigint; missing bigint;
+DECLARE j record; prev optic_lifecycle.snapshot_receipt%ROWTYPE; n bigint; deliveries bigint; changes bigint; missing bigint;
 BEGIN
  IF current_database()<>'pathfinder_optic' OR p_job IS NULL OR p_max_members IS NULL OR p_max_members NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'invalid snapshot bounds'; END IF;
  SELECT pj.collection_id,pj.retrieval_id,r.completed_at,r.outcome,pa.claim_count,m.source_record_count,m.released_at,m.latest_coverage_date,k.metadata_kind
@@ -66,16 +65,21 @@ BEGIN
  PERFORM 1 FROM optic_source.collection WHERE collection_id=j.collection_id FOR UPDATE;
  SELECT member_count INTO n FROM optic_lifecycle.snapshot_receipt WHERE job_id=p_job;
  IF FOUND THEN RETURN n; END IF;
- IF j.outcome NOT IN ('ACQUIRED','UNCHANGED') OR j.claim_count<>j.source_record_count OR j.claim_count>p_max_members OR (j.metadata_kind='RELEASE_TIME' AND (j.released_at IS NULL OR j.released_at>j.completed_at)) OR (j.metadata_kind='COVERAGE_DATE' AND (j.latest_coverage_date IS NULL OR j.latest_coverage_date>(j.completed_at AT TIME ZONE 'UTC')::date)) THEN RAISE EXCEPTION 'snapshot completeness or metadata proof unavailable'; END IF;
+ IF j.outcome NOT IN ('ACQUIRED','UNCHANGED') OR j.claim_count<>j.source_record_count OR j.claim_count>p_max_members OR (j.metadata_kind='RELEASE_TIME' AND (j.released_at IS NULL OR j.released_at>j.completed_at)) OR (j.metadata_kind='COVERAGE_DATE' AND (j.latest_coverage_date IS NULL OR j.latest_coverage_date>(j.completed_at AT TIME ZONE 'UTC')::date)) THEN RAISE EXCEPTION 'snapshot completeness or metadata proof unavailable' USING ERRCODE='P1301'; END IF;
  SELECT * INTO prev FROM optic_lifecycle.snapshot_receipt WHERE collection_id=j.collection_id ORDER BY retrieved_at DESC,retrieval_id DESC LIMIT 1;
- IF FOUND AND (ROW(j.completed_at,j.retrieval_id)<=ROW(prev.retrieved_at,prev.retrieval_id) OR j.released_at<prev.released_at OR j.latest_coverage_date<prev.coverage_date) THEN RAISE EXCEPTION 'snapshot source chronology regressed'; END IF;
+ IF FOUND AND (ROW(j.completed_at,j.retrieval_id)<=ROW(prev.retrieved_at,prev.retrieval_id) OR j.released_at<prev.released_at OR j.latest_coverage_date<prev.coverage_date) THEN RAISE EXCEPTION 'snapshot source chronology regressed' USING ERRCODE='P1301'; END IF;
  -- One accepted claim must resolve to exactly one source-scoped assertion.
- SELECT count(DISTINCT av.assertion_id) INTO n FROM optic_source.source_record sr
+ SELECT count(DISTINCT av.assertion_id),count(*) INTO n,deliveries FROM optic_source.source_record sr
  JOIN optic_intelligence.assertion_delivery d USING(source_record_id,collection_id)
  JOIN optic_intelligence.assertion_version av USING(assertion_version_id,collection_id)
  WHERE sr.retrieval_id=j.retrieval_id AND sr.collection_id=j.collection_id;
- IF n<>j.claim_count THEN RAISE EXCEPTION 'ambiguous snapshot membership'; END IF;
- IF (SELECT count(*) FROM optic_lifecycle.snapshot_member WHERE collection_id=j.collection_id)>p_max_members THEN RAISE EXCEPTION 'existing membership budget exceeded'; END IF;
+ IF n<>j.claim_count OR deliveries<>j.claim_count THEN RAISE EXCEPTION 'ambiguous snapshot membership' USING ERRCODE='P1301'; END IF;
+ IF (SELECT count(*) FROM optic_lifecycle.snapshot_member WHERE collection_id=j.collection_id)
+ + (SELECT count(DISTINCT av.assertion_id) FROM optic_source.source_record sr
+ JOIN optic_intelligence.assertion_delivery d USING(source_record_id,collection_id)
+ JOIN optic_intelligence.assertion_version av USING(assertion_version_id,collection_id)
+ WHERE sr.retrieval_id=j.retrieval_id AND sr.collection_id=j.collection_id
+ AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_member m WHERE m.assertion_id=av.assertion_id))>p_max_members THEN RAISE EXCEPTION 'membership budget exceeded' USING ERRCODE='P1301'; END IF;
  INSERT INTO optic_lifecycle.snapshot_receipt(job_id,collection_id,retrieval_id,retrieved_at,released_at,coverage_date,member_count,changed_count,absent_count)
  VALUES(p_job,j.collection_id,j.retrieval_id,j.completed_at,j.released_at,j.latest_coverage_date,n,0,0);
  WITH incoming AS(
@@ -109,5 +113,46 @@ END
 $fn$;
 REVOKE ALL ON TABLE optic_lifecycle.snapshot_receipt,optic_lifecycle.snapshot_member,optic_lifecycle.snapshot_transition FROM PUBLIC;
 REVOKE ALL ON FUNCTION optic_lifecycle.reconcile_snapshot(bigint,integer) FROM PUBLIC;
+-- A known data/proof rejection quarantines only its collection. Transient
+-- SQL errors still roll back and retry. Owner review is required to clear.
+CREATE TABLE optic_lifecycle.snapshot_block(
+ collection_id bigint PRIMARY KEY REFERENCES optic_source.collection,
+ job_id bigint NOT NULL UNIQUE REFERENCES optic_runtime.processing_acceptance(job_id),
+ reason text NOT NULL CHECK(octet_length(reason) BETWEEN 1 AND 256),
+ blocked_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON TABLE optic_lifecycle.snapshot_block FROM PUBLIC;
+CREATE FUNCTION optic_runtime.reconcile_next_snapshot(p_profiles text[],p_max_members integer)
+RETURNS TABLE(job_id bigint,member_count bigint,state text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE v_job bigint;v_collection bigint;v_count bigint;v_reason text;
+BEGIN
+ IF current_database()<>'pathfinder_optic' OR p_profiles IS NULL OR cardinality(p_profiles) NOT BETWEEN 1 AND 128 OR p_max_members IS NULL OR p_max_members NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'invalid snapshot scheduler bounds'; END IF;
+ SELECT pj.job_id,pj.collection_id INTO v_job,v_collection
+ FROM optic_runtime.processing_job pj
+ JOIN optic_runtime.processing_acceptance pa USING(job_id)
+ JOIN optic_source.retrieval r ON r.retrieval_id=pj.retrieval_id
+ JOIN optic_source.collection c ON c.collection_id=pj.collection_id
+ JOIN optic_source.provider_contract k ON k.collection_id=pj.collection_id AND k.process_profile=pj.process_profile
+ JOIN optic_runtime.provider_release_metadata md USING(job_id)
+ JOIN optic_runtime.acquisition_approval a ON a.collection_id=pj.collection_id AND a.policy_id=r.policy_id AND a.process_profile=pj.process_profile
+ WHERE pj.process_profile=ANY(p_profiles) AND k.ready AND a.enabled
+ AND optic_runtime.bound_provider(a.collection_id,a.policy_id,a.config_sha256,a.policy_ref,a.process_profile)
+ AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_receipt s WHERE s.job_id=pj.job_id)
+ AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_block b WHERE b.collection_id=pj.collection_id)
+ ORDER BY r.completed_at,r.retrieval_id,pj.job_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED;
+ IF NOT FOUND THEN RETURN; END IF;
+ BEGIN
+  v_count:=optic_lifecycle.reconcile_snapshot(v_job,p_max_members);
+ EXCEPTION WHEN SQLSTATE 'P1301' THEN
+  GET STACKED DIAGNOSTICS v_reason=MESSAGE_TEXT;
+  INSERT INTO optic_lifecycle.snapshot_block(collection_id,job_id,reason) VALUES(v_collection,v_job,v_reason);
+  RETURN QUERY SELECT v_job,0::bigint,'SNAPSHOT_BLOCKED'::text;
+  RETURN;
+ END;
+ RETURN QUERY SELECT v_job,v_count,'SNAPSHOT_RECONCILED'::text;
+END
+$fn$;
+REVOKE ALL ON FUNCTION optic_runtime.reconcile_next_snapshot(text[],integer) FROM PUBLIC;
 INSERT INTO optic_runtime.schema_revision(revision) VALUES(13);
 COMMIT;

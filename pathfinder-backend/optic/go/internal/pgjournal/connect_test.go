@@ -19,6 +19,9 @@ func TestDedicatedSocketIntegration(t *testing.T){
  var ownerAuthority bool
  if e=db.QueryRowContext(ctx,"SELECT has_function_privilege(current_user,'optic_runtime.register_provider_binding(bytea,bigint,text,text,integer,integer)','EXECUTE')").Scan(&ownerAuthority);e!=nil||ownerAuthority{t.Fatal("runtime can register provider approval",ownerAuthority,e)}
  if e=db.QueryRowContext(ctx,"SELECT count(*) FROM optic_runtime.provider_status").Scan(&n);e==nil{t.Fatal("runtime has unrestricted provider status access")}
+ if e=db.QueryRowContext(ctx,"SELECT count(*) FROM optic_lifecycle.snapshot_member").Scan(&n);e==nil{t.Fatal("runtime can directly read snapshot membership")}
+ if e=db.QueryRowContext(ctx,"SELECT has_function_privilege(current_user,'optic_runtime.reconcile_next_snapshot(text[],integer)','EXECUTE')").Scan(&ownerAuthority);e!=nil||!ownerAuthority{t.Fatal("missing narrow lifecycle capability",ownerAuthority,e)}
+ if result,did,e:=(LifecycleJournal{DB:db}).Step(ctx,[]string{"absent-profile"},100);e!=nil||did{t.Fatal(result,did,e)}
  j:=Journal{DB:db}
  if e=j.Approve(ctx,source.Collection{Provider:"fixture",Key:"absent",Adapter:"fixture",Enabled:true,CommercialUse:source.Allowed,PolicyRef:"fixture"});e==nil{t.Fatal("unapproved collection accepted")}
  var id [16]byte;id[0]=99

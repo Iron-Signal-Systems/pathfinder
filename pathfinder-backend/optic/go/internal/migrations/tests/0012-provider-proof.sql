@@ -52,7 +52,10 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN NULL;END;
  IF NOT optic_runtime.accept_dispatched_job(j,tok,100,1048576) OR optic_runtime.finish_processing_dispatch(j,tok,'PROCESSING_ACCEPTED')<>'PROCESSING_ACCEPTED' THEN RAISE EXCEPTION 'provider acceptance failed'; END IF;
  IF NOT EXISTS(SELECT 1 FROM optic_runtime.provider_status WHERE provider_key='spamhaus' AND collection_key='drop-v4' AND approved AND retrieval_freshness='FRESH' AND release_freshness='STALE' AND last_accepted_job_id=j AND released_at=released AND source_record_count=0) THEN RAISE EXCEPTION 'freshness attribution failed'; END IF;
- IF optic_lifecycle.reconcile_snapshot(j,100)<>0 OR optic_lifecycle.reconcile_snapshot(j,100)<>0 OR (SELECT count(*) FROM optic_lifecycle.snapshot_receipt WHERE job_id=j)<>1 OR EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j) THEN RAISE EXCEPTION 'empty snapshot or replay proof failed'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM optic_runtime.reconcile_next_snapshot(ARRAY['spamhaus-drop-v4-jsonl-v1'],100) x WHERE x.job_id=j AND x.member_count=0 AND x.state='SNAPSHOT_RECONCILED') THEN RAISE EXCEPTION 'empty snapshot scheduling failed'; END IF;
+ IF optic_lifecycle.reconcile_snapshot(j,100)<>0 THEN RAISE EXCEPTION 'empty snapshot replay failed'; END IF;
+ IF (SELECT count(*) FROM optic_lifecycle.snapshot_receipt WHERE job_id=j)<>1 OR EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j) THEN RAISE EXCEPTION 'empty snapshot receipt proof failed'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.reconcile_next_snapshot(ARRAY['spamhaus-drop-v4-jsonl-v1'],100)) THEN RAISE EXCEPTION 'reconciled snapshot requeued'; END IF;
  UPDATE optic_source.provider_contract SET ready=false WHERE collection_id=c;
  IF optic_runtime.approve_acquisition('spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d) OR EXISTS(SELECT 1 FROM optic_runtime.provider_status WHERE provider_key='spamhaus' AND collection_key='drop-v4' AND approved) THEN RAISE EXCEPTION 'readiness revoke bypass'; END IF;
  RAISE NOTICE 'OPTIC provider authority and independent freshness: PASS';

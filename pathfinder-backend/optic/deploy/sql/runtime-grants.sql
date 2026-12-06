@@ -37,6 +37,7 @@ GRANT EXECUTE ON FUNCTION
  optic_runtime.claim_processing(bytea,text[],integer,integer,integer),
  optic_runtime.accept_dispatched_job(bigint,bytea,integer,bigint),
  optic_runtime.finish_processing_dispatch(bigint,bytea,text),
- optic_runtime.seal_provider_stage(bigint,bytea,bigint,bigint,bigint,bigint,bigint,bytea,bigint,timestamptz,date)
+ optic_runtime.seal_provider_stage(bigint,bytea,bigint,bigint,bigint,bigint,bigint,bytea,bigint,timestamptz,date),
+ optic_runtime.reconcile_next_snapshot(text[],integer)
  TO pathfinder_optic;
 COMMIT;

@@ -59,11 +59,19 @@ func run()error{
  framers:=map[string]processing.Framer{}
  for _,profile:=range profiles{factories[profile]=providers.MetadataSession(profile);if profile==providers.KEVProfile{framers[profile]=processing.CSVFrame}}
  d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},MetadataFactories:factories,Framers:framers}
+ lifecycle:=pgjournal.LifecycleJournal{DB:db}
  var steps []engine.ProcessStep
  if len(factories)>0{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
   if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}
+  // Reconcile previously accepted snapshots before another publication.
+  // One shared scheduler slot, using the same resource and journal budgets.
+  q,cancel:=context.WithTimeout(ctx,timeout)
+  life,did,err:=lifecycle.Step(q,profiles,rc.ProcessingMaxJobRecords)
+  cancel()
+  if did{_ = log.Encode(life)}
+  if did||err!=nil{return did,err}
   result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
  })}
  report,e:=engine.Run(ctx,rc.Engine(fc),runner,rc.Collections,adapters,read,func(v engine.Event){_ = log.Encode(v)},steps...)
