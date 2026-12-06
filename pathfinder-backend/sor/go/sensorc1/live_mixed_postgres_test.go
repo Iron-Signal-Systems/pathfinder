@@ -14,6 +14,7 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/jackc/pgx/v5"
 )
@@ -64,4 +65,9 @@ func TestMixedAdmissionPostgres(t *testing.T){
  if n,e:=store.ReapVerified(proof);e!=nil||n!=1{t.Fatal("receiver reclamation",n,e)}
  if d,ok,e:=sensoringest.ReadMixedDisposition(ready,key,meta);e!=nil||!ok||d.RetainedRecords!=2||d.ExpiredRecords!=2{t.Fatal("mixed retirement",d,ok,e)}
  if _,e=os.Stat(filepath.Join(ready,key+".ndjson"));!os.IsNotExist(e){t.Fatal("original not reclaimed",e)}
+ originalCount:=int64(pin.Original)
+ canonical:=retention.BatchPin{SensorKey:sensor.SensorID,Stream:sensoringest.Identity,WireBatchID:desc.BatchID,SchemaVersion:desc.SchemaVersion,PayloadSHA256:digest,PayloadBytes:int64(len(raw)),RecordCount:2,IndexedRecords:2,MixedFloor:&pin.Floor,OriginalRecords:&originalCount,OrdinalDigest:&pin.Digest}
+ if ok,e:=retention.VerifyRetiredBatch(ready,canonical);e!=nil||!ok{t.Fatal("maintenance mixed coverage",ok,e)}
+ canonical.OrdinalDigest=nil
+ if ok,e:=retention.VerifyRetiredBatch(ready,canonical);e==nil||ok{t.Fatal("incomplete mixed metadata accepted",ok,e)}
 }
