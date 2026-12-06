@@ -33,15 +33,23 @@ func decodeResolved(raw []byte,expectedSensorID string,independent bool)(Resolve
  decode:=decodeNativeWire
  if independent{decode=decodeWire}
  r,err:=decode(raw,expectedSensorID);if err!=nil{return ResolvedRecord{},0,0,err}
+ return ResolveOwnedBase(r)
+}
+
+// ResolveOwnedBase validates and restores an already decoded, exclusively
+// owned base record. The version must have been checked at the wire
+// boundary; this helper neither decodes JSON nor admits another schema.
+// Nested pointers are mutated to restore original text states.
+func ResolveOwnedBase(r Record)(ResolvedRecord,uint64,uint64,error){
  unknown,noRecord:=r.UnknownText,r.NoRecordText
  // The decoded record owns its fields. Restore text in place, but first
  // reject literal sentinel spellings where the encoder requires masks.
  for _,p:=range r.textFields(){
   if p!=nil&&(*p==v5.ValueNotKnown||*p==v5.ValueNoRecord){return ResolvedRecord{},0,0,fmt.Errorf("v6 unpacked sentinel on wire")}
  }
- if err=r.unpackText();err!=nil{return ResolvedRecord{},0,0,err}
+ if err:=r.unpackText();err!=nil{return ResolvedRecord{},0,0,err}
  r.UnknownText=0;r.NoRecordText=0
- if err=validateResolved(r);err!=nil{return ResolvedRecord{},0,0,err}
+ if err:=validateResolved(r);err!=nil{return ResolvedRecord{},0,0,err}
  return ResolvedRecord(r),unknown,noRecord,nil
 }
 func validateResolved(r Record)error{

@@ -28,3 +28,14 @@ func TestManagedPipelineRequiresAdmissionRetry(t *testing.T){
  l.AdmissionWaitMS=100;l.AdmissionRetryMS=10
  if !validAdmissionPolicy(l){t.Fatal("valid pipeline policy rejected")}
 }
+
+func TestPassiveLifecycleDoesNotInventCoverage(t *testing.T){
+ l:=newManagedLifecycle(time.Now().UTC(),"observations","health")
+ l.set("observations",healthhistory.ProducerRunning)
+ l.set("conntrack",healthhistory.ProducerRunning)
+ states:=l.snapshot(func(name string)sender.PressureStats{
+  if name!="observations"&&name!="health"{t.Fatalf("disabled lane queried: %s",name)}
+  return sender.PressureStats{}
+ })
+ if len(states)!=2||states[0].Stream!="observations"||states[1].Stream!="health"{t.Fatal(states)}
+}

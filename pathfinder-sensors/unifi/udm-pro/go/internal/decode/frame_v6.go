@@ -222,7 +222,7 @@ func decodeUDPV6(frame []byte, offset int, observed *v6.Record) {
 	observed.UDP.Source = binary.BigEndian.Uint16(frame[offset : offset+2])
 	observed.UDP.Destination = binary.BigEndian.Uint16(frame[offset+2 : offset+4])
 
-	if observed.UDP.Source == 53 || observed.UDP.Destination == 53 {
+	if dnsUDPPorts(observed.UDP.Source, observed.UDP.Destination) {
 		udpLength := int(binary.BigEndian.Uint16(frame[offset+4 : offset+6]))
 		if udpLength >= 8 && len(frame) >= offset+udpLength {
 			decodeDNSV6(frame[offset+8:offset+udpLength], observed)

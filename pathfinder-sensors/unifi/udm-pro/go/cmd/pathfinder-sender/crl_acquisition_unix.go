@@ -27,7 +27,8 @@ func fetchCRL(ctx context.Context,c Config)([]byte,error){
  raw,err:=readCredential(c.CRLSourceCA,false);if err!=nil{return nil,err}
  certs,err:=sender.ParseCABundle(raw);if err!=nil{return nil,err}
  roots:=x509.NewCertPool();for _,cert:=range certs{roots.AddCert(cert)}
- tr:=&http.Transport{TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,RootCAs:roots,ServerName:u.Hostname()},DisableCompression:true,DisableKeepAlives:true}
+ dialer,err:=sender.NewEgressDialer(c.egress());if err!=nil{return nil,err}
+ tr:=&http.Transport{DialContext:dialer.DialContext,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,RootCAs:roots,ServerName:u.Hostname()},DisableCompression:true,DisableKeepAlives:true}
  defer tr.CloseIdleConnections()
  client:=&http.Client{Transport:tr,Timeout:secs(c.TimeoutSeconds),CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
  req,err:=http.NewRequestWithContext(ctx,http.MethodGet,u.String(),nil);if err!=nil{return nil,err}

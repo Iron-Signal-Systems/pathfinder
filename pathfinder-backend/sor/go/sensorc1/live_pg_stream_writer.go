@@ -137,10 +137,16 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
 // window. COPY is further bounded by 4096 rows and 16 MiB estimates.
 // All caches and projected row ownership end with this window.
 func(w *LocalPGWriter) copyLiveProjection(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult)error{
+ return copyProjectionTables(ctx,tx,evidence,result,localOrder(true),w.types)
+}
+
+// Reuse the same bounded binary COPY implementation for the candidate
+// protocol roster; callers select and validate the roster before COPY.
+func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32)error{
  cache:=make(localValueCache)
- for _,name:=range localOrder(true){
+ for _,name:=range order{
   table:=evidence.Tables[name];if table==nil{continue}
-  oids:=w.types[name];vals:=make([]any,len(oids))
+  oids:=types[name];vals:=make([]any,len(oids))
   for start:=0;start<table.RowCount();{
    end,size,err:=localCopyChunkEnd(table,start);if err!=nil{return err}
    if end<=start{return errors.New("C1 live: empty COPY unit")}

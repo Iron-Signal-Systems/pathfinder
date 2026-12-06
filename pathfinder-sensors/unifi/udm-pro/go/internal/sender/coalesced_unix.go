@@ -6,6 +6,8 @@ import (
  "errors"
  "io"
  "time"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
+ protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/storage"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
@@ -20,8 +22,18 @@ const MaxNativeWriteBytes = 256 << 10
 // a userspace buffer. Records are consumed (native encoding mutates them).
 // Return exact written and admission-expired counts, even on later failure.
 func(s *ProducerStore) WriteNativeObservations(records []v6.Record,at []time.Time,scratch []byte,target int)([]byte,int,int,error){
+ return s.writeNativeGroup(records,at,scratch,target,v6.Version,func(dst []byte,i int)([]byte,error){return v6.AppendNative(dst,&records[i],at[i])})
+}
+
+// The shared coalescing path preserves count/time rollover, byte ceilings,
+// admission retries and partial-write accounting for the V7 candidate.
+func(s *ProducerStore) WriteNativeV7Observations(records []v6.Record,controls []*protocol.ControlEvidence,at []time.Time,scratch []byte,target int)([]byte,int,int,error){
+ if len(controls)!=len(records){return scratch[:0],0,0,errors.New("sender: invalid V7 control group")}
+ return s.writeNativeGroup(records,at,scratch,target,v7.Version,func(dst []byte,i int)([]byte,error){return v7.AppendNativeControl(dst,&records[i],controls[i],at[i])})
+}
+func(s *ProducerStore) writeNativeGroup(records []v6.Record,at []time.Time,scratch []byte,target int,version string,encode func([]byte,int)([]byte,error))([]byte,int,int,error){
  w:=s.writer
- if w.spool.stream!="observations"||w.spool.version!=v6.Version||!w.cfg.RecordTimeOnly||w.cfg.PipelineReleases||
+ if w.spool.stream!="observations"||w.spool.version!=version||!w.cfg.RecordTimeOnly||w.cfg.PipelineReleases||
  target<MinNativeWriteBytes||target>MaxNativeWriteBytes||len(records)==0||len(records)>NativeWriteGroupRecords||len(at)!=len(records){
   return scratch[:0],0,0,errors.New("sender: invalid native observation coalescing")
  }
@@ -33,7 +45,7 @@ func(s *ProducerStore) WriteNativeObservations(records []v6.Record,at []time.Tim
  }
  for i:=range records{
   prior:=len(scratch)
-  data,err:=v6.AppendNative(scratch,&records[i],at[i]);if err!=nil{return scratch[:0],accepted,expired,err}
+  data,err:=encode(scratch,i);if err!=nil{return scratch[:0],accepted,expired,err}
   data=append(data,'\n')
   if len(data)-prior<2||len(data)-prior>MaxManagedRecordBytes+1||len(data)-prior>w.cfg.MaxBytes{
    return data[:0],accepted,expired,errors.New("sender: invalid native record boundary")

@@ -11,6 +11,7 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 
 type ContainerStatus struct {
@@ -79,12 +80,12 @@ func(p *ContainerPool) containerSnapshot(c *containerCounters,lanes []*ReleaseSp
  return st
 }
 
-// RunContainerService owns one sequential delivery loop, four independent
+// RunContainerService owns one sequential delivery loop, configured independent
 // rollover loops, and bounded aggregate ACK compaction. No lane waits for
 // another lane to finish collection or compression. Publication alone is
 // serialized inside the shared capacity authority.
 func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t BulkContainerTransport,lanes ...*ReleaseSpool)error{
- if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)!=4||
+ if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)<2||len(lanes)>4||
  c.Delivery.BulkBytes!=p.wireLimit||c.Delivery.Workers!=1||c.Delivery.PollInterval<=0||c.Delivery.RetryBackoff<=0||c.Delivery.TransferTimeout<=0||
  c.Rollover.Interval<=0||c.Rollover.MaxReleasesPerIteration<1||c.Rollover.MaxReceiptsPerIteration<1||
  c.Delivery.Report!=nil||c.Rollover.Report!=nil{return errors.New("sender: invalid container service configuration")}
@@ -94,13 +95,17 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
  for _,s:=range lanes{
   if s==nil||s.sensor!=p.sensor||counters.lanes[s.stream]!=nil||roots[s.root]||overlaps(p.root,s.root)||!sameBudget(s.budget,p.budget){return ErrConflict}
   for r:=range roots{if overlaps(r,s.root){return ErrConflict}}
+  expected:="1";if s.stream=="observations"{expected=p.observationVersion}else if s.stream=="health"{expected="2"}
+  if s.version!=expected{return ErrConflict}
   roots[s.root]=true
   counters.lanes[s.stream]=&LaneStatus{Stream:s.stream}
  }
- for _,s:=range deliveryStreams{if counters.lanes[s]==nil{return ErrConflict}}
+ if err:=managedprofile.Validate(counters.lanes);err!=nil{return err}
  p.mu.Lock()
  if err:=p.valid();err!=nil{p.mu.Unlock();return err}
  if p.running{p.mu.Unlock();return ErrConflict}
+ for _,v:=range p.pending{for _,d:=range v.Plan.Manifest.Members{if counters.lanes[d.Stream]==nil{p.mu.Unlock();return ErrConflict}}}
+ for _,v:=range p.acks{for _,d:=range v.Manifest.Members{if counters.lanes[d.Stream]==nil{p.mu.Unlock();return ErrConflict}}}
  p.running=true;p.mu.Unlock()
  defer func(){p.mu.Lock();p.running=false;p.mu.Unlock()}()
  child,cancel:=context.WithCancel(ctx);defer cancel()

@@ -13,9 +13,10 @@ type managedLifecycle struct{
  mu sync.Mutex
  states map[string]healthhistory.ProducerLifecycle
 }
-func newManagedLifecycle(now time.Time)*managedLifecycle{
+func newManagedLifecycle(now time.Time, enabled ...string)*managedLifecycle{
+ if len(enabled)==0{enabled=managedStreams}
  l:=&managedLifecycle{states:make(map[string]healthhistory.ProducerLifecycle,4)}
- for _,name:=range managedStreams{l.states[name]=healthhistory.ProducerLifecycle{Stream:name,State:healthhistory.ProducerStarting,Since:now}}
+ for _,name:=range enabled{l.states[name]=healthhistory.ProducerLifecycle{Stream:name,State:healthhistory.ProducerStarting,Since:now}}
  return l
 }
 func(l *managedLifecycle)set(name,state string){
@@ -28,7 +29,7 @@ func(l *managedLifecycle)snapshot(pressure func(string)sender.PressureStats)[]he
  l.mu.Lock();defer l.mu.Unlock()
  out:=make([]healthhistory.ProducerLifecycle,0,4)
  for _,name:=range managedStreams{
-  v:=l.states[name];p:=pressure(name);v.PressureRetries=p.Retries;v.PressureExpired=p.Expired;out=append(out,v)
+  v,ok:=l.states[name];if !ok{continue};p:=pressure(name);v.PressureRetries=p.Retries;v.PressureExpired=p.Expired;out=append(out,v)
  }
  return out
 }

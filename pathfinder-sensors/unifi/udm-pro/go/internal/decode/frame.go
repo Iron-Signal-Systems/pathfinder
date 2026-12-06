@@ -83,6 +83,17 @@ func decodeLLCFields(frame []byte, offset int, eth *observation.Ethernet) {
 	switch {
 	case dsap == 0x42 && ssap == 0x42 && control == 0x03:
 		eth.LLCProtocol = "stp"
+	case dsap == 0xaa && ssap == 0xaa && control == 0x03 && len(frame) >= offset+8 && eth.IEEE8023Length >= 8:
+		oui := uint32(frame[offset+3])<<16 | uint32(frame[offset+4])<<8 | uint32(frame[offset+5])
+		pid := binary.BigEndian.Uint16(frame[offset+6:offset+8])
+		switch {
+		case oui == 0x00000c && pid == 0x010b:
+			eth.LLCProtocol = "pvst"
+		case oui == 0x00000c && pid == 0x2000:
+			eth.LLCProtocol = "cdp"
+		default:
+			eth.LLCProtocol = fmt.Sprintf("snap_oui_0x%06x_pid_0x%04x", oui, pid)
+		}
 	default:
 		eth.LLCProtocol = fmt.Sprintf(
 			"llc_dsap_0x%02x_ssap_0x%02x_control_0x%02x",
@@ -439,6 +450,12 @@ func validObservedSNI(value []byte) bool {
 	return true
 }
 
+// DNS and multicast DNS share message framing. The observed UDP ports
+// preserve the application distinction; no new wire fields are required.
+func dnsUDPPorts(source, destination uint16) bool {
+	return source == 53 || destination == 53 || source == 5353 || destination == 5353
+}
+
 func decodeUDP(frame []byte, offset int, observed *observation.Observed) {
 	if len(frame) < offset+8 {
 		return
@@ -447,7 +464,7 @@ func decodeUDP(frame []byte, offset int, observed *observation.Observed) {
 	observed.Transport.SourcePort = binary.BigEndian.Uint16(frame[offset : offset+2])
 	observed.Transport.DestinationPort = binary.BigEndian.Uint16(frame[offset+2 : offset+4])
 
-	if observed.Transport.SourcePort == 53 || observed.Transport.DestinationPort == 53 {
+	if dnsUDPPorts(observed.Transport.SourcePort, observed.Transport.DestinationPort) {
 		udpLength := int(binary.BigEndian.Uint16(frame[offset+4 : offset+6]))
 		if udpLength >= 8 && len(frame) >= offset+udpLength {
 			decodeDNSMessage(frame[offset+8:offset+udpLength], observed)
@@ -846,6 +863,12 @@ func etherTypeName(value uint16) string {
 		return "arp"
 	case etherTypeIPv6:
 		return "ipv6"
+	case 0x88cc:
+		return "lldp"
+	case 0x888e:
+		return "eapol"
+	case 0x8809:
+		return "slow_protocols"
 	default:
 		return fmt.Sprintf("0x%04x", value)
 	}
@@ -863,6 +886,10 @@ func protocolName(value uint8, ipv6 bool) string {
 		return "udp"
 	case 58:
 		return "icmpv6"
+	case 88:
+		return "eigrp"
+	case 89:
+		return "ospf"
 	default:
 		if ipv6 {
 			return fmt.Sprintf("next_header_%d", value)
