@@ -44,5 +44,6 @@ type SpanningTree struct {
 	Header *BPDUHeader `json:"header,omitempty"`
 	Configuration *BPDUConfiguration `json:"configuration,omitempty"`
 	Version1Length *uint8 `json:"version1_length,omitempty"`
+	MSTP *MSTP `json:"mstp,omitempty"`
 	OriginatingVLAN *uint16 `json:"originating_vlan,omitempty"`
 }

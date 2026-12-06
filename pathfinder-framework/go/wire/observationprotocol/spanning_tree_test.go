@@ -50,7 +50,7 @@ func TestPVSTOriginatingVLAN(t *testing.T){
 }
 func TestUnsupportedAndMalformed(t *testing.T){
 	if _,ok:=DecodeSpanningTree([]byte{0xaa,0xaa,3,0,0,0x0c,0x20,0});ok{t.Fatal("CDP mistaken for PVST")}
-	if r,ok:=DecodeSpanningTree(ieee([]byte{0,0,3,2}));!ok||r.State!=Unsupported||r.Header.Version!=3{t.Fatal(r)}
+	if r,ok:=DecodeSpanningTree(ieee([]byte{0,0,3,2}));!ok||r.State!=Truncated||r.Header.Version!=3{t.Fatal(r)}
 	if r,ok:=DecodeSpanningTree(ieee([]byte{0,0,0}));!ok||r.State!=Truncated||r.Header!=nil{t.Fatal(r)}
 }
 func FuzzSpanningTree(f *testing.F){

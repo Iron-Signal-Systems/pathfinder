@@ -32,7 +32,8 @@ func DecodeSpanningTree(llc []byte) (r SpanningTree, matched bool) {
 		if len(llc)>4 {r.State=Unsupported}
 		return r,true
 	}
-	rapid:=h.Version==2 && h.Type==2
+	mst:=h.Version==3 && h.Type==2 && r.Encapsulation=="ieee_llc"
+	rapid:=(h.Version==2 && h.Type==2)||mst
 	if !(h.Version==0 && h.Type==0) && !rapid {
 		r.State=Unsupported
 		return r,true
@@ -50,6 +51,7 @@ func DecodeSpanningTree(llc []byte) (r SpanningTree, matched bool) {
 		v:=llc[35];r.Version1Length=&v
 		if v!=0 {r.State=Unsupported;return r,true}
 	}
+	if mst {r.MSTP,r.State=decodeMSTP(llc[36:]);return r,true}
 	if r.Encapsulation=="ieee_llc" {
 		expected:=35;if rapid{expected=36}
 		r.State=Complete

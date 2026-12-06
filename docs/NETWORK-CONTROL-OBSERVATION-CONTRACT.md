@@ -47,7 +47,7 @@ asserting their interpretation. BPDU timers are exact 1/256-second integers.
 PVST originating VLAN is distinct from the outer captured Ethernet tag; the
 values may disagree and neither overwrites the other. Unsupported versions,
 unknown extensions, malformed and truncated inputs are distinguished.
-MSTP/SPB and unknown TLV values require additional typed support. The initial
+SPB and unknown TLV values require additional typed support. The initial
 model does not expose partially read individual fields inside an incomplete
 fixed configuration block. The caller must bound the LLC input to its declared
 IEEE 802.3 length rather than pass padding. Frame integration and versioned
@@ -131,6 +131,19 @@ codes, not arbitrary auxiliary payloads. LACP v1 actor/partner and collector
 TLVs retain system and port identity, key and state flags. Other slow protocol
 subtypes/versions remain unsupported. Checksums are observations, not verified
 integrity. All are standalone parsers awaiting frame and wire/SoR admission.
+
+## Local name resolution and MSTP implementation
+
+LLMNR and NBNS preserve ordered questions, resource record headers, transaction
+flags and selected answers. LLMNR supports IPv4/IPv6 and CNAME/PTR targets;
+NBNS supports encoded NetBIOS names including all 16 original name octets,
+suffix and padding, and NB address/flag records. Unsupported record bodies
+(e.g. node status) are not retained. Compression pointers are bounded and
+backward-only. The caller must supply complete datagram/message boundaries.
+MSTP version 3 preserves configuration selector/name/revision/digest, CIST
+bridge/internal cost/hops and ordered MST instance fields. Unknown versions
+and extensions remain explicit. These are standalone implementations;
+dispatch, complete wire admission and exact SoR verification remain open.
 
 ## Acceptance
 
