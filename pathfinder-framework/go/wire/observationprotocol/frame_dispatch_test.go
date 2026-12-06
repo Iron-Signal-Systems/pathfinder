@@ -39,7 +39,7 @@ func TestFrameDispatchIPAndTransportBounds(t *testing.T){
  nd:=make([]byte,16);nd[0]=134
  chain:=append([]byte{60,0,0,0,0,0,0,0,58,0,0,0,0,0,0,0},nd...)
  r=DecodeFrameProtocols(extEther(0x86dd,extIPv6(0,chain)))
- if r.State!=Complete||r.ND==nil||r.ND.Router==nil||*r.IPProtocol!=58{t.Fatal(r)}
+ if r.State!=Complete||r.ND==nil||r.ND.Router==nil||!r.HasIPProtocol||r.IPProtocol!=58{t.Fatal(r)}
  frag:=append([]byte{58,0,0,1,0,0,0,1},nd...)
  r=DecodeFrameProtocols(extEther(0x86dd,extIPv6(44,frag)));if r.State!=Unsupported||r.ND!=nil||r.Fragment==nil{t.Fatal(r)}
  frag[3]=0
@@ -61,3 +61,38 @@ func TestFrameDispatchAllFamilies(t *testing.T){
  for _,tc:=range tests{t.Run(tc.name,func(t *testing.T){r:=DecodeFrameProtocols(tc.f);if r.State!=Complete||!tc.present(r){t.Fatal(r)}})}
 }
 func FuzzFrameProtocols(f *testing.F){f.Add([]byte{});f.Add(extEther(0x0800,extIPv4(17,extUDP(67,68,dhcp4Fixture()))));f.Fuzz(func(t *testing.T,p []byte){DecodeFrameProtocols(p)})}
+
+var dispatchResult FrameProtocols
+
+func TestOrdinaryDispatchNoHeapAllocation(t *testing.T){
+ // The returned value deliberately escapes to a package global, as it can
+ // in a queue. Ordinary traffic must not allocate optional protocol blocks
+ // or heap-backed scalar header fields.
+ tcp:=make([]byte,20);tcp[12]=0x50;binary.BigEndian.PutUint16(tcp[2:4],443)
+ for _,tc:=range []struct{name string;f []byte}{
+  {"ipv4_tcp",extEther(0x0800,extIPv4(6,tcp))},
+  {"ipv4_udp",extEther(0x0800,extIPv4(17,extUDP(50000,12345,[]byte{1,2,3})))},
+  {"ipv6_udp",extEther(0x86dd,extIPv6(17,extUDP(50000,12345,[]byte{1,2,3})))},
+  {"other_l2",extEther(0x9999,nil)},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   if allocs:=testing.AllocsPerRun(1000,func(){dispatchResult=DecodeFrameProtocols(tc.f)});allocs!=0{t.Fatalf("ordinary path allocated %.2f objects/frame",allocs)}
+   if dispatchResult.State!=Complete||!dispatchResult.HasEtherTypeOrLength{t.Fatal(dispatchResult)}
+  })
+ }
+}
+func TestHeaderPresenceAndZero(t *testing.T){
+ r:=DecodeFrameProtocols(nil);if r.HasEtherTypeOrLength||r.HasIPProtocol{t.Fatal(r)}
+ r=DecodeFrameProtocols(extEther(0,nil));if !r.HasEtherTypeOrLength||r.EtherTypeOrLength!=0||r.HasIPProtocol{t.Fatal(r)}
+ r=DecodeFrameProtocols(extEther(0x0800,extIPv4(0,nil)));if !r.HasIPProtocol||r.IPProtocol!=0{t.Fatal(r)}
+}
+func BenchmarkFrameProtocolDispatch(b *testing.B){
+ tcp:=make([]byte,20);tcp[12]=0x50;binary.BigEndian.PutUint16(tcp[2:4],443)
+ for _,tc:=range []struct{name string;f []byte}{
+  {"ordinary_tcp",extEther(0x0800,extIPv4(6,tcp))},
+  {"ordinary_udp",extEther(0x0800,extIPv4(17,extUDP(50000,12345,nil)))},
+  {"tagged_tcp",extEther(0x8100,append([]byte{0,20,8,0},extIPv4(6,tcp)...))},
+  {"dhcp",extEther(0x0800,extIPv4(17,extUDP(67,68,dhcp4Fixture())))},
+  {"lldp",extEther(0x88cc,append(lldpMandatory(),0,0))},
+ }{b.Run(tc.name,func(b *testing.B){b.ReportAllocs();b.SetBytes(int64(len(tc.f)));b.ResetTimer();for i:=0;i<b.N;i++{dispatchResult=DecodeFrameProtocols(tc.f)}})}
+}

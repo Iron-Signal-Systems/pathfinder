@@ -8,8 +8,12 @@ import "encoding/binary"
 type FrameProtocols struct {
  State DecodeState `json:"state"`
  VLANs []VLANTag `json:"vlans,omitempty"`
- EtherTypeOrLength *uint16 `json:"ethertype_or_length,omitempty"`
- IPProtocol *uint8 `json:"ip_protocol,omitempty"`
+ // Scalar header fields stay inline: pointer-to-local values would escape
+ // to the heap on every ordinary packet. Presence is independent of zero.
+ EtherTypeOrLength uint16 `json:"ethertype_or_length"`
+ HasEtherTypeOrLength bool `json:"has_ethertype_or_length"`
+ IPProtocol uint8 `json:"ip_protocol"`
+ HasIPProtocol bool `json:"has_ip_protocol"`
  Fragment *IPFragment `json:"fragment,omitempty"`
  SpanningTree *SpanningTree `json:"spanning_tree,omitempty"`
  CDP *CDP `json:"cdp,omitempty"`
@@ -52,7 +56,7 @@ func DecodeFrameProtocols(frame []byte) FrameProtocols {
   r.VLANs=append(r.VLANs,VLANTag{TPID:typ,TCI:binary.BigEndian.Uint16(p[:2])})
   typ=binary.BigEndian.Uint16(p[2:4]);p=p[4:]
  }
- r.EtherTypeOrLength=&typ;r.State=Complete
+ r.EtherTypeOrLength=typ;r.HasEtherTypeOrLength=true;r.State=Complete
  if typ<=1500{
   if len(p)<int(typ){r.State=Truncated;return r}
   p=p[:int(typ)]
@@ -74,7 +78,7 @@ func dispatchIPv4(r *FrameProtocols,p []byte){
  n:=int(p[0]&15)*4;total:=int(binary.BigEndian.Uint16(p[2:4]))
  if p[0]>>4!=4||n<20||total<n{r.State=Malformed;return}
  if len(p)<total{r.State=Truncated;return}
- proto:=p[9];r.IPProtocol=&proto
+ proto:=p[9];r.IPProtocol=proto;r.HasIPProtocol=true
  f:=binary.BigEndian.Uint16(p[6:8])
  if f&0x3fff!=0{
   r.Fragment=&IPFragment{OffsetUnits:f&0x1fff,More:f&0x2000!=0,Identification:uint32(binary.BigEndian.Uint16(p[4:6]))}
@@ -89,7 +93,7 @@ func dispatchIPv6(r *FrameProtocols,p []byte){
  if n==0{
   // Empty payload is valid for No Next Header. Jumbo options require a
   // distinct contract; never read trailing padding as payload.
-  r.IPProtocol=&next;if next!=59{r.State=Unsupported};return
+  r.IPProtocol=next;r.HasIPProtocol=true;if next!=59{r.State=Unsupported};return
  }
  if len(p)<40+n{r.State=Truncated;return};p=p[40:40+n]
  for i:=0;;i++{
@@ -97,7 +101,7 @@ func dispatchIPv6(r *FrameProtocols,p []byte){
   case 0,43,60,51,44:
    if i>=maxIPv6Extensions{r.State=Unsupported;return}
   default:
-   r.IPProtocol=&next;dispatchIP(r,next,p,true);return
+   r.IPProtocol=next;r.HasIPProtocol=true;dispatchIP(r,next,p,true);return
   }
   if len(p)<2{r.State=Truncated;return}
   size:=0

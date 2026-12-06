@@ -162,6 +162,43 @@ FrameV6 only: enabling unadmitted data would silently lose it at serialization.
 No production packet-processing overhead is introduced by this step.
 Canonical wire encoding and backend admission are the next gates.
 
+## Low-power efficiency gate
+
+The same protocol coverage applies to all sensor models. Device capacity
+changes queue/storage/scheduling limits, not the evidence roster. The Pi
+Zero 2 W target is four Cortex-A53 cores and approximately 415 MiB of
+OS-visible RAM; measure on the actual device rather than infer throughput.
+
+The candidate dispatch keeps scalar header values inline with presence
+bits, instead of allocating pointers for ordinary Ethernet and IP traffic.
+A zero-allocation regression gate covers untagged normal TCP/UDP and unknown
+EtherTypes, and dispatch benchmarks cover ordinary, VLAN-tagged, DHCP and
+LLDP paths. Tagged and selected protocol records may allocate only as needed
+for their observed evidence.
+
+Before live integration:
+- Share one bounded frame-header traversal with generic evidence decoding;
+  the current candidate FrameWithProtocols wrapper traverses the frame twice
+  and is not approved for the live hot path.
+- Encode directly to a reusable bounded buffer, omit absent blocks and
+  redundant header facts, avoid marshal/unmarshal roundtrips, per-record
+  compression, per-record sync or unbounded packet retention.
+- Use a single capture pass and bounded queues, keep sender independent,
+  preserve drop/backpressure counters, and never silently suppress protocol
+  types as a response to load.
+- Keep protocol parsing synchronous with ownership of the reusable capture
+  buffer; queued evidence must not reference packet bytes.
+- Compare allocations/frame, bytes/frame, CPU, peak RSS, capture drops and
+  sustained records/second against the existing native path using ordinary
+  and control-heavy traffic, on both ARM64 Pi and Gateway. Record the actual
+  baseline and regression results. No unmeasured performance claims.
+- Prefer straightforward measured optimizations over additional workers,
+  copies or caches. No new goroutine or dedicated queue per protocol.
+
+The inline candidate presence flags are not a final wire representation.
+The canonical schema must preserve absence versus observed zero without
+serializing redundant booleans or duplicate protocol identifiers per record.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
