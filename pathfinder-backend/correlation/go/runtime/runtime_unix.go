@@ -9,6 +9,8 @@ import (
  "errors"
  "fmt"
  "os"
+ "path/filepath"
+ "syscall"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/archive/go/custody"
@@ -43,8 +45,33 @@ func classify(e error)string{
 // either loop cancels the other; persisted pending rows survive restart.
 // DSNs must refer to separately provisioned least-privilege connections.
 // Deployment validation of role grants and read-only mounts is separate.
-func Run(ctx context.Context,cfg Config)error{
+func validate(ctx context.Context,cfg Config)error{
  if ctx==nil||cfg.CatalogDSN==""||cfg.TargetDSN==""||cfg.CatalogDSN==cfg.TargetDSN||cfg.Workers<1||cfg.Workers>scheduler.MaxWorkers||cfg.MaxKeys<1||cfg.MaxKeys>1000000||cfg.DiscoveryIdle<250*time.Millisecond||cfg.DiscoveryIdle>time.Minute||cfg.ProjectionIdle<250*time.Millisecond||cfg.ProjectionIdle>time.Minute||cfg.JobTimeout<time.Second||cfg.JobTimeout>time.Hour{return errors.New("invalid correlation runtime configuration")}
+ if !filepath.IsAbs(cfg.Zstd)||filepath.Clean(cfg.Zstd)!=cfg.Zstd{return errors.New("canonical zstd executable required")}
+ for _,root:=range []string{cfg.ArchiveRoot,cfg.ReadyRoot,filepath.Join(cfg.ReadyRoot,sensoringest.RetiredDirectory)}{
+  var fs syscall.Statfs_t
+  if e:=syscall.Statfs(root,&fs);e!=nil{return e}
+  // ST_RDONLY on Linux and MNT_RDONLY on FreeBSD are bit 0.
+  if fs.Flags&1==0{return errors.New("custody mount is not read-only")}
+ }
+ return nil
+}
+
+// Preflight opens no write transaction and does not advance discovery.
+func Preflight(ctx context.Context,cfg Config)error{
+ if e:=validate(ctx,cfg);e!=nil{return e}
+ if _,e:=source.Open(cfg.ArchiveRoot,cfg.ReadyRoot,cfg.Zstd);e!=nil{return e}
+ for _,item:=range []struct{dsn string;catalog bool}{{cfg.CatalogDSN,true},{cfg.TargetDSN,false}}{
+  db,e:=pgx.Connect(ctx,item.dsn);if e!=nil{return errors.New("database connection failed")}
+  e=CheckDB(ctx,db,item.catalog)
+  closeCtx,cancel:=context.WithTimeout(context.Background(),5*time.Second);_ = db.Close(closeCtx);cancel()
+  if e!=nil{return e}
+ }
+ return nil
+}
+
+func Run(ctx context.Context,cfg Config)error{
+ if e:=validate(ctx,cfg);e!=nil{return e}
  reader,e:=source.Open(cfg.ArchiveRoot,cfg.ReadyRoot,cfg.Zstd);if e!=nil{return e}
  conns:=make([]*pgx.Conn,0,cfg.Workers+3)
  defer func(){for _,db:=range conns{c,cancel:=context.WithTimeout(context.Background(),5*time.Second);_ = db.Close(c);cancel()}}()
@@ -58,6 +85,8 @@ func Run(ctx context.Context,cfg Config)error{
  dispatcher,e:=connect(cfg.TargetDSN);if e!=nil{return fmt.Errorf("dispatcher connection: %w",e)}
  workers:=make([]*pgx.Conn,0,cfg.Workers)
  for i:=0;i<cfg.Workers;i++{w,e:=connect(cfg.TargetDSN);if e!=nil{return fmt.Errorf("projection connection: %w",e)};workers=append(workers,w)}
+ if e=CheckDB(ctx,src,true);e!=nil{return e}
+ for _,db:=range conns[1:]{if e=CheckDB(ctx,db,false);e!=nil{return e}}
  if _,e=discovery.Poll(ctx,src,target);e!=nil{return fmt.Errorf("initial discovery: %w",e)}
  run,cancel:=context.WithCancel(ctx);defer cancel()
  wake:=make(chan struct{},1)
