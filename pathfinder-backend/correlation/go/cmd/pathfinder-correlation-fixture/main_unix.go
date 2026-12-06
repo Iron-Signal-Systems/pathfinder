@@ -30,7 +30,10 @@ func run()error{
  originals:=flag.Int("originals",16,"number of observation originals")
  records:=flag.Int("records",5000,"even observations per original")
  flag.Parse()
- if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*originals>256||*records<2||*records>sensoringest.MaxBatchRecords||*records%2!=0||int64(*originals)*int64(*records)>2000000{return errors.New("invalid fixture bounds")}
+ // Keep the original small-fixture limit; the sole expanded workload is
+ // explicitly pinned to 3200 x 5000 mixed observations in an isolated root.
+ large:=*profile=="rp2"&&*originals==3200&&*records==5000
+ if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*records<2||*records>sensoringest.MaxBatchRecords||*records%2!=0||(!large&&(*originals>256||int64(*originals)*int64(*records)>2000000)){return errors.New("invalid fixture bounds")}
  if *profile!="rp1"&&*profile!="rp2"||*profile=="rp2"&&*records%200!=0{return errors.New("invalid fixture profile or mixed-hour alignment")}
  if filepath.Base(*ready)!="archive-test-ready"{return errors.New("fixture-only READY root required")}
  if _,e:=os.Stat(filepath.Join(*ready,".archive-acceptance"));e!=nil{return e}
