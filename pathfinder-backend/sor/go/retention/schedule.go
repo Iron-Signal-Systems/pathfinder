@@ -163,7 +163,7 @@ func expirationRequests(ctx context.Context,conn *pgx.Conn,c Cutoffs,inv Invento
   var first *time.Time
   if e:=conn.QueryRow(ctx,"SELECT min(observed_at) FROM "+pgx.Identifier{"pathfinder",v.table}.Sanitize()+" WHERE observed_at < $1",c.ColdBefore).Scan(&first);e!=nil{return nil,e}
   if first==nil{continue}
-  start:=midnight(*first);end:=start.AddDate(0,0,1)
+  utc:=first.UTC();start:=time.Date(utc.Year(),utc.Month(),utc.Day(),0,0,0,0,time.UTC);end:=start.AddDate(0,0,1)
   if !end.After(c.ColdBefore){out=append(out,ExpireRequest{Family:v.family,Start:start,End:end})}
  }
  sortExpirationRequests(out)
