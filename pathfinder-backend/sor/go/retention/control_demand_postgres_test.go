@@ -21,7 +21,27 @@ func TestControlDemandPostgres(t *testing.T){
  var pending int
  if e=conn.QueryRow(ctx,"SELECT cardinality(members) FROM pathfinder.sensor_control_demand WHERE cohort_day='2026-12-07'").Scan(&pending);e!=nil||pending!=2{t.Fatal("demand merge",pending,e)}
  spaces:=map[string]Tier{"pg_default":Fast,"pf_retention_fixture_warm":Warm,"pf_retention_fixture_cold":Cold}
- if ok,e:=processControlDemand(ctx,conn,spaces);e!=nil||!ok{t.Fatal("control provision",ok,e)}
+ // Model a running observation transaction holding the shared
+ // maintenance gate and canonical floor fence. The no-op preflight
+ // must not wait for that fence, and maintenance must drain it rather
+ // than timing out at the previous two-second lock limit.
+ active,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer active.Close(context.Background())
+ held,e:=active.Begin(ctx);if e!=nil{t.Fatal(e)};defer held.Rollback(context.Background())
+ if _,e=held.Exec(ctx,"SELECT pg_advisory_xact_lock_shared($1)",sensorsor.ObservationMaintenanceLock);e!=nil{t.Fatal(e)}
+ if _,e=held.Exec(ctx,"SELECT admitted_from FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR SHARE");e!=nil{t.Fatal(e)}
+ if ok,e:=provisionedHorizon(ctx,conn,spaces,"pg_default","observations",time.Date(2026,12,7,12,0,0,0,time.UTC),0);e!=nil||!ok{t.Fatal("no-op provisioning while writer active",ok,e)}
+ type outcome struct{ok bool;err error}
+ finished:=make(chan outcome,1)
+ go func(){ok,e:=processControlDemand(ctx,conn,spaces);finished<-outcome{ok,e}}()
+ select{
+ case r:=<-finished:t.Fatal("maintenance did not wait for active observation",r)
+ case <-time.After(2500*time.Millisecond):
+ }
+ if e=held.Commit(ctx);e!=nil{t.Fatal(e)}
+ select{
+ case r:=<-finished:if r.err!=nil||!r.ok{t.Fatal("control provision after drain",r)}
+ case <-ctx.Done():t.Fatal(ctx.Err())
+ }
  if ok,e:=processControlDemand(ctx,conn,spaces);e!=nil||ok{t.Fatal("empty demand replay",ok,e)}
  day:=time.Date(2026,12,7,0,0,0,0,time.UTC)
  tx,e:=conn.BeginTx(ctx,pgx.TxOptions{});if e!=nil{t.Fatal(e)};defer tx.Rollback(context.Background())

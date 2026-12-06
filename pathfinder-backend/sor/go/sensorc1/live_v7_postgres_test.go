@@ -5,12 +5,14 @@ import (
  "context"
  "crypto/sha256"
  "encoding/hex"
+ "errors"
  "os"
  "path/filepath"
  "testing"
  "time"
 
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
@@ -60,11 +62,33 @@ func TestLiveV7Postgres(t *testing.T){
  key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,d.BatchID);if e!=nil{t.Fatal(e)}
  meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{t.Fatal(e)}
+ // Both production worker roles must defer without touching the
+ // original while a request is pending or exclusive DDL is active.
+ for _,c:=range []*pgx.Conn{a,b}{
+  release,e:=enterLiveObservationGate(ctx,c);if e!=nil{t.Fatal("empty gate",e)}
+  if e=release();e!=nil{t.Fatal(e)}
+ }
+ if _,e=admin.Exec(ctx,"SELECT pathfinder.request_sensor_control_cohort('2026-12-07',ARRAY['sensor_observation_stp'])");e!=nil{t.Fatal(e)}
+ for _,c:=range []*pgx.Conn{a,b}{
+  if release,e:=enterLiveObservationGate(ctx,c);release!=nil||!errors.Is(e,errLiveControlPending){t.Fatal("pending request not gated",e)}
+ }
+ la:=liveA{w:writer,o:LiveOptions{Directory:ready,Sensor:sensor,Relational:true,V7Admission:true}}
+ lb:=liveB{v:verifier,o:LiveOptions{Directory:ready,Sensor:sensor,Relational:true,V7Admission:true}}
+ for _,w:=range []liveWorker{&la,&lb}{
+  if ok,e:=w.process(ctx,key,meta);ok||e!=errLiveControlPending{t.Fatal("live worker not deferred",ok,e)}
+ }
+ if _,e=admin.Exec(ctx,"DELETE FROM pathfinder.sensor_control_demand WHERE cohort_day='2026-12-07'");e!=nil{t.Fatal(e)}
+ tx,e:=admin.Begin(ctx);if e!=nil{t.Fatal(e)}
+ if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock($1)",sensorsor.ObservationMaintenanceLock);e!=nil{t.Fatal(e)}
+ for _,c:=range []*pgx.Conn{a,b}{
+  if release,e:=enterLiveObservationGate(ctx,c);release!=nil||!errors.Is(e,errLiveControlPending){t.Fatal("exclusive DDL not gated",e)}
+ }
+ if e=tx.Rollback(ctx);e!=nil{t.Fatal(e)}
  // The fixture has LLDP membership, so the first write must commit.
  for i:=0;i<2;i++{r,e:=writer.commitLiveRelational(ctx,ready,key,sensor,2,4096);if e!=nil{t.Fatal("write",i,e)};if i==0&&r.NewRecords!=3||i==1&&r.ReplayedRecords!=3{t.Fatal(r)}}
  // Real B checks all projected fields and empty child tables. The socket
  // guard is not bypassed in production; test only the SQL/readback core.
- if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096);e!=nil{t.Fatal("verify",e)}
+ if ok,e:=lb.process(ctx,key,meta);e!=nil||!ok{t.Fatal("verify through live gate",ok,e)}
  var n int
  if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_observation_lldp d JOIN pathfinder.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
  if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_observation_lldp SET state='malformed' WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id=$1::uuid)",plan.BatchUUID);e!=nil{t.Fatal(e)}
