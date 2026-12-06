@@ -19,7 +19,7 @@ TABLE = re.compile(
 COLUMN = re.compile(
     r"^\s+([a-z_][a-z_0-9]*) "
     r"(character\(64\)|timestamptz|timestamp with time zone|bigint|integer|"
-    r"boolean|macaddr|jsonb|uuid|inet\[\]|inet|numeric\(20,0\)|bytea\[\]|bytea|integer\[\]|text\[\]|text)(?=\s|,|$)"
+    r"boolean|macaddr|jsonb|uuid|date|inet\[\]|inet|numeric\(20,0\)|bytea\[\]|bytea|integer\[\]|text\[\]|text)(?=\s|,|$)"
 )
 HEADING = re.compile(r"^### `pathfinder\.([a-z_][a-z_0-9]*)` — migration (\d{4})$", re.M)
 DOCUMENTED_COLUMN = re.compile(r"^\| `([a-z_][a-z_0-9]*)` \| `([^`]+)` \| (Required|Nullable) \|", re.M)

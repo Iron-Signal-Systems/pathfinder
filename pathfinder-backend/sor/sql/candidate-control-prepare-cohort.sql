@@ -191,7 +191,8 @@ BEGIN
   THEN RAISE EXCEPTION 'control cohort index/TOAST placement mismatch %',leaf; END IF;
  END LOOP;
  INSERT INTO pathfinder.sensor_control_cohort(cohort_day,members) VALUES (d,desired)
- ON CONFLICT (cohort_day) DO UPDATE SET members=excluded.members;
+ ON CONFLICT (cohort_day) DO UPDATE SET members=excluded.members
+ WHERE pathfinder.sensor_control_cohort.members IS DISTINCT FROM excluded.members;
 END
 $cohort$;
 SELECT 'CONTROL_COHORT_PREPARED_CANDIDATE_ONLY' AS result;
