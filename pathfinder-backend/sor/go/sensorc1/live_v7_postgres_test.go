@@ -5,15 +5,13 @@ import (
  "context"
  "crypto/sha256"
  "encoding/hex"
- "errors"
- "fmt"
  "os"
+ "path/filepath"
  "testing"
  "time"
 
  "github.com/jackc/pgx/v5"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
  v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
@@ -39,6 +37,7 @@ func TestLiveV7Postgres(t *testing.T){
  }
  a:=connect("pf_v7_fixture_a");defer a.Close(context.Background())
  b:=connect("pf_v7_fixture_b");defer b.Close(context.Background())
+ if _,e=b.Exec(ctx,"SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  at,e:=localCatalogTypes(ctx,a,true);if e!=nil{t.Fatal(e)}
  bt,e:=localCatalogTypes(ctx,b,true);if e!=nil{t.Fatal(e)}
  writer:=&LocalPGWriter{conn:a,types:at,relational:true}
@@ -51,7 +50,9 @@ func TestLiveV7Postgres(t *testing.T){
   raw=append(raw,data...);raw=append(raw,'\n')
  }
  ready:=t.TempDir();if e=os.Chmod(ready,0750);e!=nil{t.Fatal(e)}
+ proof:=filepath.Join(t.TempDir(),"proof");if e=os.Mkdir(proof,0750);e!=nil{t.Fatal(e)}
  store,e:=sensoringest.OpenReadyCustodyV7(ready);if e!=nil{t.Fatal(e)}
+ if e=store.EnableSoRRetirement(proof);e!=nil{t.Fatal(e)}
  hash:=sha256.Sum256(raw);sum:=hex.EncodeToString(hash[:])
  d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"observations",SchemaVersion:"7",BatchID:"v7-live-fixture",PayloadSHA256:sum,PayloadBytes:len(raw),RecordCount:3,Encoding:"identity",EncodedSHA256:sum,EncodedBytes:len(raw)}
  bp,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
@@ -66,6 +67,11 @@ func TestLiveV7Postgres(t *testing.T){
  if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096);e!=nil{t.Fatal("verify",e)}
  var n int
  if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_observation_lldp d JOIN pathfinder.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
- _=fmt.Sprint(sensorsor.CandidateControlCopyOrder)
- _=errors.Is
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_observation_lldp SET state='malformed' WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id=$1::uuid)",plan.BatchUUID);e!=nil{t.Fatal(e)}
+ if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096);e==nil{t.Fatal("tampered V7 row accepted")}
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_observation_lldp SET state='truncated' WHERE observation_id IN (SELECT observation_id FROM pathfinder.sensor_observation WHERE batch_id=$1::uuid)",plan.BatchUUID);e!=nil{t.Fatal(e)}
+ if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096);e!=nil{t.Fatal(e)}
+ if e=sensoringest.PublishVerificationProof(proof,key,meta);e!=nil{t.Fatal(e)}
+ if n,e:=store.ReapVerified(proof);e!=nil||n!=1{t.Fatal("reclamation",n,e)}
+ if _,e=os.Stat(filepath.Join(ready,key+".ndjson"));!os.IsNotExist(e){t.Fatal("original retained",e)}
 }
