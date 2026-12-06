@@ -140,6 +140,8 @@ func(w *LocalPGWriter)commitMixedOriginal(ctx context.Context,directory,key stri
  meta,e:=sensoringest.ReadReadyReceipt(directory,key);if e!=nil{return 0,false,e}
  if !meta.HasObservedRange(){return 0,false,nil}
  original,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return 0,false,e}
+ var v7writer *candidateV7Writer
+ if original.SchemaVersion=="7"{v7writer,e=prepareCandidateV7Writer(ctx,w);if e!=nil{return 0,false,e}}
  tx,e:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return 0,false,e}
  defer tx.Rollback(context.Background())
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{original});e!=nil{return 0,false,e}
@@ -171,6 +173,10 @@ func(w *LocalPGWriter)commitMixedOriginal(ctx context.Context,directory,key stri
  result:=localBulkCommitResult{CopyTables:map[string]localBulkTableMetrics{}}
  actual,e:=projectMixed(ctx,directory,key,sensor,meta,floor,false,liveProjectionRecords,liveProjectionSourceBytes,func(chunk liveProjectionChunk)error{
   part:=plan;part.Evidence=chunk.Evidence
+  if v7writer!=nil{
+   if e:=v7writer.validateWindow(chunk.Evidence);e!=nil{return e}
+   return copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types)
+  }
   if e:=w.validateBulkOriginal(part);e!=nil{return e}
   return w.copyLiveProjection(ctx,tx,chunk.Evidence,&result)
  })
