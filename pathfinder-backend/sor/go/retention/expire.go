@@ -4,7 +4,6 @@ import (
  "context"
  "errors"
  "fmt"
- "strings"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -49,8 +48,8 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  if previous{return errors.New("retire migration rollback and staging copies before enabling expiration")}
  // Do not advance past any still retained earlier cohort. Hold A's stream
  // fence first, then the same canonical relation locks through commit.
- var floor pgxTime
- if e=tx.QueryRow(ctx,"SELECT admitted_from::text FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&floor.text);e!=nil{return e}
+ var lockedStream string
+ if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&lockedStream);e!=nil{return e}
  parents:=[]string{"sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
  for _,parent:=range parents{
   if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",parent}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
@@ -102,7 +101,9 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  // detach the parent using PostgreSQL's FK-aware partition machinery.
  var observation string
  for _,name:=range g.Members{
-  if strings.HasPrefix(name,"sensor_observation_"){
+  var parent string
+  if e=tx.QueryRow(ctx,`SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE i.inhrelid=$1::text::regclass`,pgx.Identifier{"pathfinder",name}.Sanitize()).Scan(&parent);e!=nil{return e}
+  if parent=="sensor_observation"{
    if observation!=""{return errors.New("ambiguous observation leaf")}
    observation=name
   }
@@ -124,5 +125,3 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  return tx.Commit(ctx)
 }
 
-// Keep the infinity sentinel as text; time.Time cannot represent it.
-type pgxTime struct{text string}
