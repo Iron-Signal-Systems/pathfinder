@@ -16,6 +16,7 @@ case "$profile" in
  rp2) originals=200; records=5000; trials="1 2 4 6 8"; mixed=true;;
  rp4) fixture_profile=rp2; originals=200; records=5000; trials="4_on 4_off 6_off 6_on 8_on 8_off"; mixed=true; instrument=auto;;
  rp5) fixture_profile=rp2; originals=200; records=5000; trials="1_off 2_off 4_off 6_off 8_off"; mixed=true;;
+ rp6) fixture_profile=rp2; originals=200; records=5000; trials="4_full 6_full 8_full 6_off 8_off 4_off"; mixed=true;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
@@ -162,6 +163,11 @@ for trial in $trials; do
  for sql in correlation-0001-discovery.sql correlation-0002-relationships.sql correlation-0003-runtime-boundaries.sql correlation-0004-runtime-roles.sql; do
   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -f "/opt/archive-test-package/sql/$sql"
  done
+ case "$trial" in
+  *_full)
+   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner; DROP INDEX correlation.relationship_name_lookup, correlation.relationship_ip_lookup'
+   ;;
+ esac
  if [ "$instrument" = logs ]; then
   psql_test -d postgres -c "ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_min_duration_statement=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_temp_files=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_parameter_max_length=0;"
  fi
@@ -200,7 +206,7 @@ for trial in $trials; do
  workers=${trial%%_*}
  target="pathfinder_correlation_test_${id}_w$trial"
  disable=false
- case "$trial" in *_off) disable=true;; esac
+ case "$trial" in *_off|*_full) disable=true;; esac
  cat > "$jr$config" <<JSON
 {"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers,"disable_stage_analysis":$disable}
 JSON
@@ -270,6 +276,10 @@ JSON
   ' "$warm/correlation-w$trial.statements" | sort -nr | head -n 20
   echo "===== TEMPORARY FILE COUNT (logged) ====="
   awk '/temporary file:/{n++} END{print n+0}' "$warm/correlation-w$trial.statements"
+ fi
+ if [ "$profile" = rp6 ]; then
+  echo "===== PRE-ORACLE RELATION AND INDEX COUNTERS $trial ====="
+  psql_test -d "$target" -P pager=off -c "SELECT relname,heap_blks_hit,heap_blks_read,idx_blks_hit,idx_blks_read FROM pg_statio_user_tables WHERE schemaname='correlation' ORDER BY heap_blks_hit DESC; SELECT relname,indexrelname,idx_scan,idx_tup_read,idx_tup_fetch FROM pg_stat_user_indexes WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC; SELECT relname,seq_scan,seq_tup_read,idx_scan,idx_tup_fetch,n_tup_upd,n_tup_hot_upd FROM pg_stat_user_tables WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC;"
  fi
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
