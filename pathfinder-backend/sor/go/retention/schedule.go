@@ -98,7 +98,7 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  var now time.Time
  if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return out,e}
  c,e:=s.Policy.At(now);if e!=nil{return out,e}
- inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return out,e}
+ inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return out,e}
  if e=tx.Commit(ctx);e!=nil{return out,e}
  if s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid correlation work limit")}
  out.Correlation,out.CorrelatedBatches,e=ProcessCorrelation(ctx,conn,ready,spaces,s.BatchLimit,s.CorrelationBatchesPerPass);if e!=nil{return out,e}
