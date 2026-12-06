@@ -111,3 +111,11 @@ jobs:
           name: pathfinder-archive-test-${{ github.sha }}
           path: /tmp/pathfinder-archive-test-package/
           if-no-files-found: error
+
+      - name: Build source-pinned live development archive package
+        run: sh pathfinder-backend/archive/deploy/c220/build-live-package.sh "$GITHUB_SHA" /tmp/pathfinder-archive-live-package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-archive-live-${{ github.sha }}
+          path: /tmp/pathfinder-archive-live-package/
+          if-no-files-found: error
