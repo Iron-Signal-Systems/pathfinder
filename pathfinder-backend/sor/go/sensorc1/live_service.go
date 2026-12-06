@@ -32,6 +32,7 @@ type LiveOptions struct {
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
  ExpirationDisposition bool // explicit B-only expired-original disposition
+ V7Admission bool // explicitly enabled only after schema and retention acceptance
  MixedAdmission bool // explicit A/B mixed-age admission support
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
@@ -172,6 +173,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  (o.Side!="a"&&o.Side!="b")||!o.validRoster(){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.V7Admission&&!o.Relational{return errors.New("C1 live: V7 requires relational mode")}
  if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
  if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
  if o.VerificationRoot!=""{
@@ -242,6 +244,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
     pool.cancel(e);return
    }
+   if r.Stream==sensoringest.Observations&&r.SchemaVersion=="7"&&!o.V7Admission{pool.cancel(errors.New("C1 live: V7 admission not enabled"));return}
    if _,ok:=o.sensorFor(r.SensorID);!ok{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
    path:=filepath.Join(o.StateDir,key+".done")
