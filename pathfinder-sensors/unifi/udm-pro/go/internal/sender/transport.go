@@ -15,6 +15,7 @@ import (
     "errors"
     "fmt"
     "io"
+    "net"
     "net/http"
     "net/url"
     "regexp"
@@ -76,10 +77,12 @@ func validDigest(s string) bool {
 // ManagedObservationVersion is the first managed deployment profile.
 // Historical V5 remains supported by the transport for offline replay.
 const ManagedObservationVersion = "6"
+// V7 requires explicit versioned bulk transport; legacy single-batch delivery remains disabled.
+const CandidateObservationVersion = "7"
 
 func supported(stream,version string) bool {
     switch stream {
-    case "observations": return version=="5"||version==ManagedObservationVersion
+    case "observations": return version=="5"||version==ManagedObservationVersion||version==CandidateObservationVersion
     case "conntrack","identity": return version=="1"
     case "health": return version=="2"
     default:return false
@@ -104,6 +107,8 @@ func (d Descriptor) validate() error {
 // The receiver validates the actual source schema and identity of every record.
 func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
     var d Descriptor
+    // Local candidate release metadata is not transport admission.
+    if stream=="observations"&&version==CandidateObservationVersion{return d,nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
         return d,nil,errors.New("sender: invalid NDJSON batch length")
     }
@@ -124,6 +129,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
+    if d.Stream=="observations"&&d.SchemaVersion==CandidateObservationVersion{return Descriptor{},nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
     gz,e:=gzip.NewWriterLevel(&buf,gzip.BestSpeed)
@@ -160,6 +166,7 @@ type Client struct{
     endpoint string
     http *http.Client
     expires time.Time
+    bulkObservationVersion string
 }
 // NewClient has no system trust fallback, no proxy and no redirect. The
 // receiver's certificate must match the explicitly configured server name.
@@ -174,13 +181,33 @@ func NewClientWithRevocation(endpoint,serverName string,roots *x509.CertPool,cer
     return newClient(endpoint,serverName,roots,certificate,timeout,policy)
 }
 func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy)(*Client,error){
+    return newClientWithDialer(endpoint,serverName,roots,certificate,timeout,policy,&net.Dialer{})
+}
+
+// NewClientWithRevocationAndEgress keeps all receiver authentication and
+// lifetime rules, while explicitly selecting the underlying network dialer.
+func NewClientWithRevocationAndEgress(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig)(*Client,error){
+    if policy==nil{return nil,ErrRevocation}
+    dialer,err:=NewEgressDialer(egress);if err!=nil{return nil,err}
+    return newClientWithDialer(endpoint,serverName,roots,certificate,timeout,policy,dialer)
+}
+// NewVersionedBulkClient requires revocation validation and a selected managed
+// observation version. V7 is never enabled on the legacy single-batch path.
+func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string)(*Client,error){
+    if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,errors.New("sender: unsupported managed bulk observation version")}
+    c,err:=NewClientWithRevocationAndEgress(endpoint,serverName,roots,certificate,timeout,policy,egress)
+    if err!=nil{return nil,err}
+    c.bulkObservationVersion=version
+    return c,nil
+}
+func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dialer *net.Dialer)(*Client,error){
     u,e:=url.Parse(endpoint)
     if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=BatchPath||u.RawPath!=""||
         u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil||serverName==""||
         roots==nil||len(certificate.Certificate)==0||certificate.PrivateKey==nil||timeout<=0{
         return nil,errors.New("sender: explicit HTTPS endpoint, trust, identity and timeout required")
     }
-    tr:=&http.Transport{TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
+    tr:=&http.Transport{DialContext:dialer.DialContext,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
         ServerName:serverName,RootCAs:roots.Clone(),Certificates:[]tls.Certificate{certificate}},
         MaxIdleConns:8,MaxIdleConnsPerHost:8,IdleConnTimeout:60*time.Second}
     var expires time.Time
@@ -188,7 +215,7 @@ func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.C
         leaf,e:=x509.ParseCertificate(certificate.Certificate[0]);if e!=nil{return nil,e}
         expires=policy.ExpiresAt();if leaf.NotAfter.Before(expires){expires=leaf.NotAfter}
         if !time.Now().Before(expires){return nil,ErrRevocation}
-        tr.DialTLSContext=verifiedTLSDial(tr.TLSClientConfig,policy,expires,timeout)
+        tr.DialTLSContext=verifiedTLSDialWith(tr.TLSClientConfig,policy,expires,timeout,dialer.DialContext)
         // The custom dialer negotiates HTTP/1.1 only. Reuse remains within
         // the lifetime of a verified certificate/CRL generation.
         tr.MaxIdleConns=16;tr.MaxIdleConnsPerHost=16
@@ -209,6 +236,7 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
         var cancel context.CancelFunc
         ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
     }
+    if d.SchemaVersion==CandidateObservationVersion&&d.Stream=="observations"{return zero,errors.New("sender: V7 network delivery not enabled")}
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}
     req,e:=http.NewRequestWithContext(ctx,http.MethodPost,c.endpoint,bytes.NewReader(encoded))

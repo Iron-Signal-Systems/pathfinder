@@ -21,6 +21,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/identityhistory"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/sender"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/storage"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 
 type managedLane struct{
@@ -38,13 +39,14 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
   switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return nil,errors.New("unsafe managed root entry")}
   default:return nil,fmt.Errorf("unexpected managed root entry %q; use a dedicated root",e.Name())}
  }
+ if err:=managedprofile.CheckCustody(c.Root,c.Lanes);err!=nil{return nil,err}
  budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return nil,err}
  lanes:=map[string]managedLane{}
  fail:=func(err error)(map[string]managedLane,error){
   for _,l:=range lanes{err=errors.Join(err,l.writer.Close())};return nil,err
  }
- for _,stream:=range managedStreams{
-  version:="1";if stream=="observations"{version=sender.ManagedObservationVersion}else if stream=="health"{version="2"}
+ for _,stream:=range c.enabledStreams(){
+  version:="1";if stream=="observations"{version=c.observationVersion()}else if stream=="health"{version="2"}
   l:=c.Lanes[stream]
   spool,err:=sender.OpenReleaseSpoolWithBudget(filepath.Join(c.Root,"release",stream),c.SensorID,stream,version,l.ReleaseBytes,budget)
   if err!=nil{return fail(err)}
@@ -59,10 +61,12 @@ func managedObserve(args []string)error{
  flags:=flag.NewFlagSet("observe-managed",flag.ContinueOnError)
  path:=flags.String("config","","managed producer JSON configuration")
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
+ candidateOnly:=flags.Bool("candidate-local-only",false,"explicit isolated V7 local custody; no network sender")
  check:=flags.Bool("check-config",false,"validate configuration and hostname without opening custody or capture sockets")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
  c,err:=loadManagedConfig(*path);if err!=nil{return err}
+ if (c.observationVersion()=="7")!=*candidateOnly{return errors.New("V7 requires explicit --candidate-local-only; V6 must not use it")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_PRODUCER_CONFIG_PASS capture=false custody=false");return nil}
@@ -76,7 +80,7 @@ func managedObserve(args []string)error{
 // producer's failure stops only that producer; peers and health remain
 // active until operator shutdown. No sender or network delivery here.
 func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]managedLane,diagnostics io.Writer)error{
- lifecycle:=newManagedLifecycle(time.Now().UTC())
+ lifecycle:=newManagedLifecycle(time.Now().UTC(),c.enabledStreams()...)
  var allErr error
  var errMu sync.Mutex
  report:=func(stream string,err error){
@@ -93,7 +97,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  contexts:=map[string]context.Context{}
  stops:=map[string]context.CancelFunc{}
  defer func(){for _,cancel:=range stops{cancel()}}()
- for _,name:=range managedStreams{
+ for _,name:=range c.enabledStreams(){
   laneCtx,cancel:=context.WithCancel(ctx)
   contexts[name]=laneCtx;stops[name]=cancel
   l:=c.Lanes[name]
@@ -104,15 +108,22 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
    lane.store=store;lanes[name]=lane
   }
  }
- conn,err:=conntrackhistory.NewRecorder(conntrackhistory.RecorderOptions{Store:lanes["conntrack"].store,SocketBufferBytes:c.ConntrackSocketBytes})
- if err!=nil{return errors.Join(err,cleanup())}
- ident,err:=identityhistory.NewRecorder(identityhistory.RecorderOptions{Store:lanes["identity"].store,LeasePath:c.LeasePath,HostsPath:c.HostsPath,Interval:seconds(c.IdentityIntervalSeconds),OnError:func(err error){warning("identity",err)}})
- if err!=nil{return errors.Join(err,conn.Close(),cleanup())}
+ var conn *conntrackhistory.Recorder
+ var ident *identityhistory.Recorder
+ var err error
+ if lane,ok:=lanes["conntrack"];ok{
+  conn,err=conntrackhistory.NewRecorder(conntrackhistory.RecorderOptions{Store:lane.store,SocketBufferBytes:c.ConntrackSocketBytes})
+  if err!=nil{return errors.Join(err,cleanup())}
+ }
+ if lane,ok:=lanes["identity"];ok{
+  ident,err=identityhistory.NewRecorder(identityhistory.RecorderOptions{Store:lane.store,LeasePath:c.LeasePath,HostsPath:c.HostsPath,Interval:seconds(c.IdentityIntervalSeconds),OnError:func(err error){warning("identity",err)}})
+  if err!=nil{return errors.Join(err,conn.Close(),cleanup())}
+ }
  health,err:=healthhistory.NewRecorder(healthhistory.RecorderOptions{Store:lanes["health"].store,Interval:seconds(c.HealthIntervalSeconds)})
  if err!=nil{return errors.Join(err,conn.Close(),ident.Close(),cleanup())}
  metrics:=capture.NewMetrics(c.Interfaces)
  var maintenance sync.WaitGroup
- for _,stream:=range managedStreams{
+ for _,stream:=range c.enabledStreams(){
   name:=stream
   laneCtx,cancel:=contexts[name],stops[name]
   maintenance.Add(1)
@@ -137,17 +148,21 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }()
  }
  launch("observations",func(cctx context.Context)error{
-  return capture.Observe(cctx,capture.Options{ObservationSchema:sender.ManagedObservationVersion,Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+  return capture.Observe(cctx,capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,SelfExclusions:c.SelfExclusions,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
  })
- launch("conntrack",conn.Run)
- launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})
+ if conn!=nil{launch("conntrack",conn.Run)}
+ if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}
  // Health owns its own writer. It never substitutes rolling-store
  // statistics for the sender pool, and it records the final snapshot
  // after the other producers have stopped.
  writeHealth:=func(final bool)error{
-  captureStats,connStats,identityStats:=metrics.Snapshot(),conn.Stats(),ident.Stats()
+  captureStats:=metrics.Snapshot()
+  connStats,identityStats:=conntrackhistory.DisabledStats(),identityhistory.DisabledStats()
+  if conn!=nil{connStats=conn.Stats()}
+  if ident!=nil{identityStats=ident.Stats()}
   q:=metrics.QueueDiagnostics()
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_QUEUE depth=%d capacity=%d high_water=%d blocked_sends=%d blocked_total_us=%d blocked_max_us=%d writer_max_us=%d\n",q.Depth,q.Capacity,q.HighWater,q.Blocked,q.BlockedTime.Microseconds(),q.BlockedMax.Microseconds(),q.WriterMax.Microseconds())
+  fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_SELF_EXCLUSION frames=%d rules=%d\n",metrics.SelfExcluded(),len(c.SelfExclusions))
   active:=lanes["observations"].writer.Stats()
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_WRITES records=%d payload_write_calls=%d coalesce_bytes=%d\n",active.Written,active.PayloadWrites,c.ObservationWriteBytes)
   states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
@@ -157,6 +172,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
    if state.State==healthhistory.ProducerRunning{continue}
    if state.Stream=="observations"{for i:=range captureStats.Interfaces{captureStats.Interfaces[i].KernelStatisticsStatus=capture.KernelStatsUnavailable}}
    if state.Stream=="conntrack"{connStats.Enabled=false}
+   if state.Stream=="identity"{identityStats.Enabled=false}
   }
   return health.Write(healthhistory.Report{Capture:captureStats,Conntrack:connStats,Identity:identityStats,ProducerLifecycle:states,
    ExpectedIntervalSeconds:c.HealthIntervalSeconds,Final:final,ObservedAt:time.Now().UTC(),RecordType:healthhistory.RecordType,SchemaVersion:healthhistory.SchemaVersion,
@@ -185,7 +201,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
  for _,cancel:=range stops{cancel()}
  producers.Wait();<-healthDone;maintenance.Wait()
  report("health final",writeHealth(true))
- for _,name:=range managedStreams{
+ for _,name:=range c.enabledStreams(){
   st:=lanes[name].store.PressureStats()
   fmt.Fprintf(diagnostics,"PATHFINDER_PRODUCER_PRESSURE stream=%s retries=%d expired=%d\n",name,st.Retries,st.Expired)
  }

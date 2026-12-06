@@ -53,6 +53,7 @@ type Metrics struct {
 	startedAt                 time.Time
 	writeFailures             uint64
  queueDepth func()int
+ selfExcluded uint64
  queueBlocked uint64
  queueBlockedTime,queueBlockedMax,writerMax time.Duration
 }
@@ -269,4 +270,14 @@ func (metrics *Metrics) setSocketReceiveBuffer(
 	current.SocketReceiveBufferBytes = actual
 	current.SocketReceiveBufferMode = mode
 	current.SocketReceiveBufferRequested = requested
+}
+
+// SelfExcluded reports intentional exclusions without changing the health wire schema.
+func (metrics *Metrics) SelfExcluded() uint64 {
+ metrics.mu.Lock(); defer metrics.mu.Unlock()
+ return metrics.selfExcluded
+}
+func (metrics *Metrics) addSelfExcluded() {
+ metrics.mu.Lock(); defer metrics.mu.Unlock()
+ metrics.selfExcluded++
 }

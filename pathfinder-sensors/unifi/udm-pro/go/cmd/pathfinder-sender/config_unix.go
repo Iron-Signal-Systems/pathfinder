@@ -14,9 +14,11 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/sender"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 type Config struct{
  SensorID string `json:"sensor_id"`
+ ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
@@ -35,6 +37,8 @@ type Config struct{
  MaxReleases int `json:"max_releases_per_iteration"`
  MaxReceipts int `json:"max_receipts_per_iteration"`
  Endpoint string `json:"endpoint"`
+ EgressInterface string `json:"egress_interface,omitempty"`
+ EgressDNSServer string `json:"egress_dns_server,omitempty"`
  ServerName string `json:"server_name"`
  ClientURI string `json:"client_uri"`
  Certificate string `json:"certificate"`
@@ -47,17 +51,23 @@ type Config struct{
  CRLSourceCA string `json:"crl_source_ca,omitempty"`
  CRLRefreshSeconds int64 `json:"crl_refresh_seconds,omitempty"`
 }
-var streams=[]string{"observations","conntrack","identity","health"}
+var streams=managedprofile.Streams()
+func(c Config) enabledStreams()[]string{return managedprofile.Enabled(c.ReleaseBytes)}
 var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!="/"}
 func validInterval(n int64)bool{return n>=1&&n<=86400}
 func secs(n int64)time.Duration{return time.Duration(n)*time.Second}
+func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer}}
+func(c Config) observationVersion()string{if c.ObservationSchema==""{return sender.ManagedObservationVersion};return c.ObservationSchema}
 func(c Config) validate()error{
+ if c.observationVersion()!=sender.ManagedObservationVersion&&c.observationVersion()!=sender.CandidateObservationVersion{return errors.New("invalid managed sender observation schema")}
+ if c.observationVersion()==sender.CandidateObservationVersion&&c.BulkBytes==0{return errors.New("V7 sender requires durable bulk mode")}
+ if err:=c.egress().Validate();err!=nil{return err}
  if !sensorIDPattern.MatchString(c.SensorID)||c.SensorID=="no_record"||c.SensorID=="not_known"||!validPath(c.Root)||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
  c.PoolBytes<=16<<10||c.Workers<1||c.Workers>16||
  !validInterval(c.RolloverSeconds)||!validInterval(c.PollSeconds)||!validInterval(c.RetrySeconds)||!validInterval(c.TimeoutSeconds)||!validInterval(c.HealthSeconds)||
- c.MaxReleases<1||c.MaxReleases>65536||c.MaxReceipts<1||c.MaxReceipts>65536||len(c.ReleaseBytes)!=4||
+ c.MaxReleases<1||c.MaxReleases>65536||c.MaxReceipts<1||c.MaxReceipts>65536||
  !validPath(c.Certificate)||!validPath(c.PrivateKey)||!validPath(c.TrustCA)||!validPath(c.ReceiverCRL)||!validPath(c.CRLCheckpoint)||c.CRLCheckpoint==c.ReceiverCRL||c.CRLCheckpoint==c.Certificate||c.CRLCheckpoint==c.PrivateKey||c.CRLCheckpoint==c.TrustCA||c.PrivateKey==c.Certificate||c.PrivateKey==c.TrustCA||c.ServerName==""{
   return errors.New("invalid sender configuration")
  }
@@ -69,7 +79,8 @@ func(c Config) validate()error{
   u,err:=url.Parse(c.CRLSourceURL)
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path==""||u.User!=nil||u.Fragment!=""||u.RawQuery!=""||u.ForceQuery||!validPath(c.CRLSourceCA)||!validInterval(c.CRLRefreshSeconds){return errors.New("invalid CRL acquisition policy")}
  }else if c.CRLSourceCA!=""||c.CRLRefreshSeconds!=0{return errors.New("CRL source configuration is incomplete")}
- for _,s:=range streams{if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
+ if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
+ for _,s:=range c.enabledStreams(){if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
  u,err:=url.Parse(c.Endpoint)
  if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=sender.BatchPath||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender receiver endpoint")}
  u,err=url.Parse(c.ClientURI)

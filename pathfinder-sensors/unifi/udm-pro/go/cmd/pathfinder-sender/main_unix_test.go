@@ -31,6 +31,18 @@ func TestPrivateKeyPermissionGate(t *testing.T){
 func TestSenderConfigGates(t *testing.T){
  c:=Config{SensorID:"Gateway",Root:"/var/lib/pathfinder-managed",MinFreeBytes:1<<30,SettlementReserveBytes:1<<20,ReleaseBytes:map[string]int64{"observations":1<<20,"conntrack":1<<20,"identity":1<<20,"health":1<<20},PoolBytes:32<<20,Workers:4,RolloverSeconds:300,PollSeconds:1,RetrySeconds:5,TimeoutSeconds:60,HealthSeconds:60,MaxReleases:32,MaxReceipts:128,Endpoint:"https://receiver.iss.local:8443/v1/sensor/batches",ServerName:"receiver.iss.local",ClientURI:"spiffe://iss.local/sensors/Gateway",Certificate:"/etc/pathfinder/client.pem",PrivateKey:"/etc/pathfinder/client.key",TrustCA:"/etc/pathfinder/ca.pem",ReceiverCRL:"/etc/pathfinder/receiver.crl.pem",CRLCheckpoint:"/var/lib/pathfinder-pki/crl.checkpoint.pem"}
  if err:=c.validate();err!=nil{t.Fatal(err)}
+ delete(c.ReleaseBytes,"identity");delete(c.ReleaseBytes,"conntrack")
+ if err:=c.validate();err!=nil{t.Fatal(err)}
+ c.ReleaseBytes["unexpected"]=1<<20
+ if err:=c.validate();err==nil{t.Fatal("unknown lane accepted")}
+ delete(c.ReleaseBytes,"unexpected")
+ delete(c.ReleaseBytes,"health")
+ if err:=c.validate();err==nil{t.Fatal("missing health accepted")}
+ c.ReleaseBytes["health"]=1<<20
+ c.ObservationSchema="7";if err:=c.validate();err==nil{t.Fatal("V7 without bulk accepted")}
+ c.BulkBytes=8<<20;c.Workers=1;if err:=c.validate();err!=nil{t.Fatal(err)}
+ c.ObservationSchema="8";if err:=c.validate();err==nil{t.Fatal("unknown observation version accepted")}
+ c.ObservationSchema="";c.BulkBytes=0
  c.Workers=17;if err:=c.validate();err==nil{t.Fatal("worker bound ignored")}
  c.Workers=4;c.Endpoint="http://receiver.iss.local/v1/sensor/batches";if err:=c.validate();err==nil{t.Fatal("HTTP allowed")}
 }

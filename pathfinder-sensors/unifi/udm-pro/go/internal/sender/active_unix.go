@@ -295,6 +295,9 @@ func(w *ActiveWriter) validateRecord(record []byte)error{
  bytes.Count(record,[]byte{'\n'})!=1{return errors.New("sender: invalid record boundary")}
  line:=bytes.TrimSpace(record)
  if len(line)==0||line[0]!='{'||!json.Valid(line){return errors.New("sender: invalid record JSON")}
+ // V7 candidate custody only accepts its typed native write boundary.
+ // Arbitrary JSON must not be mislabeled as the new wire version.
+ if w.spool.stream=="observations"&&w.spool.version==CandidateObservationVersion{return errors.New("sender: V7 candidate requires native observation writer")}
  return nil
 }
 func(w *ActiveWriter) writeRecord(record []byte,wait *<-chan struct{})(n int,err error){

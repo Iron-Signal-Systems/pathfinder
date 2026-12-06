@@ -73,3 +73,37 @@ func BenchmarkFrameToJSON(b *testing.B){
   }
  })
 }
+
+func TestTrunkProtocolRecognition(t *testing.T) {
+ for _,tc:=range []struct{name string;oui [3]byte;pid uint16;want string}{
+  {"pvst",[3]byte{0,0,12},0x010b,"pvst"},
+  {"cdp",[3]byte{0,0,12},0x2000,"cdp"},
+  {"unknown SNAP",[3]byte{0,0,13},0x010b,"snap_oui_0x00000d_pid_0x010b"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   f:=make([]byte,14+8);binary.BigEndian.PutUint16(f[12:14],8)
+   copy(f[14:],[]byte{0xaa,0xaa,3});copy(f[17:20],tc.oui[:]);binary.BigEndian.PutUint16(f[20:22],tc.pid)
+   compareNative(t,f)
+   r,ok:=FrameV6(f);if !ok||r.Ethernet.LLCProtocol!=tc.want{t.Fatalf("%+v",r.Ethernet)}
+   compareNative(t,f[:21])
+  })
+ }
+ for _,tc:=range []struct{typ uint16;want string}{{0x88cc,"lldp"},{0x888e,"eapol"},{0x8809,"slow_protocols"},{0x9999,"0x9999"}}{
+  f:=make([]byte,14);binary.BigEndian.PutUint16(f[12:14],tc.typ)
+  compareNative(t,f);r,ok:=FrameV6(f);if !ok||r.Ethernet.EtherType!=tc.want{t.Fatal(r.Ethernet)}
+ }
+ for _,tc:=range []struct{num byte;want string}{{88,"eigrp"},{89,"ospf"},{99,"ip_protocol_99"}}{
+  f:=make([]byte,34);binary.BigEndian.PutUint16(f[12:14],etherTypeIPv4);f[14]=0x45;f[23]=tc.num;binary.BigEndian.PutUint16(f[16:18],20)
+  compareNative(t,f);r,ok:=FrameV6(f);if !ok||r.Network==nil||r.Network.Protocol!=tc.want||r.Kind!="other_ip"{t.Fatal(r)}
+ }
+}
+func TestMulticastDNSMetadata(t *testing.T){
+ dns:=make([]byte,12);binary.BigEndian.PutUint16(dns[4:6],1)
+ dns=append(dns,encodeDNSNameForTest("printer.local")...);dns=appendUint16ForTest(dns,1);dns=appendUint16ForTest(dns,1)
+ f:=make([]byte,42+len(dns));binary.BigEndian.PutUint16(f[12:14],etherTypeIPv4);f[14]=0x45;f[23]=17
+ binary.BigEndian.PutUint16(f[16:18],uint16(len(f)-14));copy(f[30:34],[]byte{224,0,0,251})
+ binary.BigEndian.PutUint16(f[34:36],5353);binary.BigEndian.PutUint16(f[36:38],5353);binary.BigEndian.PutUint16(f[38:40],uint16(8+len(dns)));copy(f[42:],dns)
+ compareNative(t,f)
+ r,ok:=FrameV6(f);if !ok||r.UDP==nil||r.UDP.Destination!=5353||r.DNS==nil||r.DNS.QueryName!="printer.local"{t.Fatalf("%+v",r)}
+ for i:=0;i<len(f);i++{compareNative(t,f[:i])}
+}

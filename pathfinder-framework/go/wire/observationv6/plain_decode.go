@@ -71,6 +71,21 @@ func decodePlainWire(raw []byte)(Record,bool){
 }
 
 func(p *plainDecoder) readRecord() Record{
+ v:=p.readRecordPrefix()
+ p.need("}")
+ return v
+}
+
+// DecodePlainBasePrefix recognizes canonical ASCII base fields without
+// consuming the outer closing brace. Version, identity, semantic checks
+// and any trailing extensions remain the caller's responsibility.
+// The returned record owns its decoded strings and collections.
+func DecodePlainBasePrefix(raw []byte)(Record,int,bool){
+ if len(raw)==0||len(raw)>MaxArchiveRecordBytes{return Record{},0,false}
+ p:=plainDecoder{raw:raw};r:=p.readRecordPrefix()
+ return r,p.pos,!p.bad
+}
+func(p *plainDecoder) readRecordPrefix() Record{
  var v Record
  p.need("{")
  p.need("\"schema_version\":");v.SchemaVersion=p.str()
@@ -94,7 +109,7 @@ func(p *plainDecoder) readRecord() Record{
  if p.take(",\"enrichment\":"){p.bad=true}
  if p.take(",\"unknown_text\":"){v.UnknownText=uint64(p.unsigned(64));if v.UnknownText==0{p.bad=true}}
  if p.take(",\"no_record_text\":"){v.NoRecordText=uint64(p.unsigned(64));if v.NoRecordText==0{p.bad=true}}
- p.need("}");return v
+ return v
 }
 
 func(p *plainDecoder) readTCP() TCP{

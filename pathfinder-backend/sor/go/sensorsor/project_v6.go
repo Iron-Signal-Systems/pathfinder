@@ -33,6 +33,12 @@ func(e *Evidence) appendV6Native(ctx Context,segmentOrdinal int64,raw []byte,exp
  decode:=v6.DecodeResolvedWithTextState
  if oracle{decode=v6.DecodeVerifiedResolvedWithTextState}
  r,unknown,noRecord,err:=decode(raw,expectedSensor);if err!=nil{return err}
+ return e.appendResolvedObservation(ctx,segmentOrdinal,raw,r,unknown,noRecord)
+}
+
+func(e *Evidence) appendResolvedObservation(ctx Context,segmentOrdinal int64,raw []byte,r v6.ResolvedRecord,unknown,noRecord uint64)error{
+ order:=ctx.StartOrdinal+e.Count
+ if order<1||segmentOrdinal<1{return fmt.Errorf("invalid source ordinals")}
  at:=time.Unix(0,r.TimestampNS).UTC()
  id:=sourceRecordID(ctx.BatchUUID,order)
  var n v5.Network

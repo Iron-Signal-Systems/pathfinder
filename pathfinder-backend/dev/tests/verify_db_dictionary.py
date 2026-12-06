@@ -12,16 +12,16 @@ SQL = ROOT / "pathfinder-backend/platform" / "go" / "cmd" / "pathfinder" / "migr
 DOC = ROOT / "pathfinder-backend/sor" / "docs" / "DB-DATA-DICTIONARY.md"
 
 TABLE = re.compile(
-    r"CREATE TABLE pathfinder\.([a-z_]+) \((.*?)\n\)"
-    r"(?: PARTITION BY RANGE \(observed_at\))?;",
+    r"CREATE TABLE pathfinder\.([a-z_][a-z_0-9]*) \((.*?)\n\)"
+    r"(?: PARTITION BY RANGE \((?:observed_at|observation_at)\))?;",
     re.S,
 )
 COLUMN = re.compile(
     r"^\s+([a-z_][a-z_0-9]*) "
     r"(character\(64\)|timestamptz|timestamp with time zone|bigint|integer|"
-    r"boolean|macaddr|jsonb|uuid|inet|numeric\(20,0\)|text\[\]|text)(?=\s|,|$)"
+    r"boolean|macaddr|jsonb|uuid|date|inet\[\]|inet|numeric\(20,0\)|bytea\[\]|bytea|integer\[\]|text\[\]|text)(?=\s|,|$)"
 )
-HEADING = re.compile(r"^### `pathfinder\.([a-z_]+)` — migration (\d{4})$", re.M)
+HEADING = re.compile(r"^### `pathfinder\.([a-z_][a-z_0-9]*)` — migration (\d{4})$", re.M)
 DOCUMENTED_COLUMN = re.compile(r"^\| `([a-z_][a-z_0-9]*)` \| `([^`]+)` \| (Required|Nullable) \|", re.M)
 
 def main():
@@ -46,7 +46,7 @@ def main():
     # The live relational profile includes explicit migration 0011 ALTERs.
     # 0010, 0012–0014 change constraints/indexes/physical layout, not columns.
     relational = SQL / "0011-sensor-relational-only.sql"
-    for alter in re.finditer(r"ALTER TABLE pathfinder\.([a-z_]+)\s+(.*?);",
+    for alter in re.finditer(r"ALTER TABLE pathfinder\.([a-z_][a-z_0-9]*)\s+(.*?);",
                              relational.read_text(), re.S):
         name = alter.group(1)
         _, cols = expected[name]

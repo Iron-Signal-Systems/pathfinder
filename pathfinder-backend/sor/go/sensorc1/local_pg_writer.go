@@ -111,7 +111,7 @@ func localSupportedType(oid uint32)bool{
     switch oid{
     case pgtype.TextOID,pgtype.VarcharOID,pgtype.BPCharOID,
         pgtype.Int4OID,pgtype.Int8OID,pgtype.BoolOID,pgtype.UUIDOID,
-        pgtype.TimestamptzOID,pgtype.InetOID,pgtype.MacaddrOID,pgtype.JSONBOID,pgtype.TextArrayOID,pgtype.NumericOID:
+        pgtype.TimestamptzOID,pgtype.InetOID,pgtype.MacaddrOID,pgtype.JSONBOID,pgtype.TextArrayOID,pgtype.NumericOID,pgtype.ByteaOID,pgtype.ByteaArrayOID,pgtype.InetArrayOID,pgtype.Int4ArrayOID:
         return true
     }
     return false
@@ -196,6 +196,14 @@ func localNativeCopyValue(cache localValueCache,oid uint32,v any,relational ...b
     case uint64:
         if oid==pgtype.NumericOID{return pgtype.Numeric{Int:new(big.Int).SetUint64(x),Valid:true},nil}
         if x<=math.MaxInt64{return localNativeCopyValue(cache,oid,int64(x))}
+    case []byte:
+        if oid==pgtype.ByteaOID{if x==nil{return nil,nil};return x,nil}
+    case [][]byte:
+        if oid==pgtype.ByteaArrayOID{if x==nil{return nil,nil};return x,nil}
+    case []netip.Addr:
+        if oid==pgtype.InetArrayOID{if x==nil{return nil,nil};return x,nil}
+    case []int32:
+        if oid==pgtype.Int4ArrayOID{if x==nil{return nil,nil};return x,nil}
     case []string:
         if oid==pgtype.TextArrayOID{if x==nil{return nil,nil};return x,nil}
     case time.Time:
@@ -223,6 +231,10 @@ func localCopyRowBytes(table *sensorsor.Columns,i int)int{
             case string:n+=len(x)+32
             case json.RawMessage:n+=len(x)+1
             case []string: n+=32;for _,s:=range x{n+=len(s)+4}
+            case []byte:n+=len(x)+32
+            case [][]byte:n+=32;for _,b:=range x{n+=len(b)+4}
+            case []netip.Addr:n+=32+32*len(x)
+            case []int32:n+=32+8*len(x)
             default:n+=32
             }
         }

@@ -181,10 +181,18 @@ func Encode(o v5.Observation)([]byte,error){
 // Optional blocks and Kind have already been selected by the frame decoder.
 // The text masks are derived once; no V5 observation is constructed.
 func AppendNative(dst []byte,r *Record,at time.Time)([]byte,error){
- if r==nil||r.SchemaVersion!=Version||at.IsZero()||r.UnknownText!=0||r.NoRecordText!=0{return dst,fmt.Errorf("invalid native V6 capture record")}
+ if err:=PrepareNative(r,at);err!=nil{return dst,err}
+ return AppendCanonical(dst,*r)
+}
+
+// PrepareNative packs the existing base fields exactly once. The caller
+// must exclusively own all pointer fields. This does not admit a new wire
+// version or write any bytes.
+func PrepareNative(r *Record,at time.Time)error{
+ if r==nil||r.SchemaVersion!=Version||at.IsZero()||r.UnknownText!=0||r.NoRecordText!=0{return fmt.Errorf("invalid native V6 capture record")}
  ns:=at.UnixNano()
- if !time.Unix(0,ns).Equal(at){return dst,fmt.Errorf("v6 timestamp outside int64 nanosecond range")}
+ if !time.Unix(0,ns).Equal(at){return fmt.Errorf("v6 timestamp outside int64 nanosecond range")}
  r.TimestampNS=ns
  r.packText()
- return AppendCanonical(dst,*r)
+ return nil
 }
