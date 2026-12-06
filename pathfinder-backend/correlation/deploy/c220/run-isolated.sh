@@ -167,6 +167,8 @@ JSON
  chmod 0440 "$jr$config"
  jexec -U pfcorrelation "$jname" "$app" --config "$config" --preflight
  before=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
+ wal_before=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
+ echo "===== TRIAL $workers WORKERS ====="
  rm -f "$runpid"
  start=$(date +%s)
  /usr/bin/time -l jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-w$workers.log" 2>&1 &
@@ -177,6 +179,11 @@ JSON
   [ "$count" -lt "$expected" ] || break
   now=$(date +%s)
   [ "$((now-start))" -lt 300 ] || fail "correlation trial timed out"
+  if [ -f "$runpid" ]; then
+   pid=$(cat "$runpid")
+   case "$pid" in ''|*[!0-9]*) fail "invalid running identity";; esac
+   ps -p "$pid" -o pid,pcpu,rss,time,comm >> "$warm/correlation-w$workers.samples" 2>/dev/null || true
+  fi
   sleep 1
  done
  elapsed=$(($(date +%s)-start))
@@ -187,6 +194,9 @@ JSON
  supervisor=''
  psql_test -d "$target" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
  after=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
+ wal_after=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
+ echo "CORRELATION_WAL cluster_wal_bytes_delta=$((wal_after-wal_before))"
+ psql_test -d "$target" -c 'SELECT blks_read,blks_hit,temp_files,temp_bytes,deadlocks FROM pg_stat_database WHERE datname=current_database()'
  echo "CORRELATION_TRIAL workers=$workers records=$total elapsed_seconds=$elapsed database_growth_bytes=$((after-before))"
  awk -v n="$total" -v s="$elapsed" 'BEGIN{if(s>0)printf "CORRELATION_RATE records_per_second=%.2f (1s completion sampling)\n",n/s;else print "CORRELATION_RATE below_timer_resolution"}'
  tail -n 25 "$warm/correlation-w$workers.log"
