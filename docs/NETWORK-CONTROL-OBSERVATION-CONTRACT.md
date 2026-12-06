@@ -99,6 +99,25 @@ retained. Parsing is structural, not a DHCP server state machine or proof that
 an address was assigned. Frame dispatch, canonical versioned wire admission,
 typed relational verification and runtime acceptance remain open.
 
+## IPv6 ND and authentication metadata implementation
+
+Initial ICMPv6 ND parsing covers router solicitation/advertisement, neighbor
+solicitation/advertisement and redirect. Typed options cover link-layer
+address bytes, prefix information, MTU, route information, recursive DNS
+servers and DNS search names. Preserve flags and lifetimes without inferring
+trust or reachability. IPv6 extension-header dispatch, checksum and
+hop-limit/context validation remain open.
+
+EAPOL retains version/type, declared length, EAP request/response/success/
+failure codes, identifiers, method and expanded vendor identifiers.
+The initial privacy boundary records identity length, not identity contents,
+and no method data or key bodies. RADIUS retains message framing and selected
+NAS, endpoint, session/accounting and address attributes. User name,
+authenticators, passwords, EAP data, vendor payloads and unknown attribute
+values are excluded; vendor ID and attribute headers remain visible.
+No authentication decision is inferred. Identity collection policy, further
+attribute support, transport dispatch and wire/SoR admission remain open.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
