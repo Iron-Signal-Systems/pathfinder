@@ -12,6 +12,7 @@ import (
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
  "github.com/jackc/pgx/v5"
  "github.com/jackc/pgx/v5/pgtype"
 )
@@ -49,7 +50,7 @@ func selectLateOriginal(ctx context.Context,directory,key string,sensor LiveSens
   if meta.SensorID!=sensor.SensorID||ordinal!=out.OriginalRecords+1||bytes.IndexByte(raw,'\r')>=0{return errors.New("C1 live: invalid late original framing or identity")}
   var rec sensoringest.Record
   var err error
-  if meta.Stream==sensoringest.Observations&&meta.SchemaVersion=="6"{rec,err=sensoringest.ValidateV6Observation(raw,sensor.SensorID)}else{rec,err=sensoringest.Validate(meta.Stream,raw,sensor.SensorID)}
+  if meta.Stream==sensoringest.Observations&&meta.SchemaVersion=="6"{rec,err=sensoringest.ValidateV6Observation(raw,sensor.SensorID)}else if meta.Stream==sensoringest.Observations&&meta.SchemaVersion=="7"{rec,err=sensoringest.ValidateV7Observation(raw,sensor.SensorID)}else{rec,err=sensoringest.Validate(meta.Stream,raw,sensor.SensorID)}
   if err!=nil{return err}
   if rec.SchemaVersion!=meta.SchemaVersion||rec.ObservedAt.IsZero(){return errors.New("C1 live: invalid late record profile")}
   at:=rec.ObservedAt.UTC()
@@ -109,6 +110,7 @@ func projectMixed(ctx context.Context,directory,key string,sensor LiveSensor,met
  var zero LateSelection
  if emit==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return zero,errors.New("C1 live: invalid mixed projection bounds")}
  p,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return zero,e}
+ var validator v7.Validator
  ev:=sensorsor.NewRelationalNative()
  first,used:=0,0
  flush:=func()error{
@@ -123,11 +125,7 @@ func projectMixed(ctx context.Context,directory,key string,sensor LiveSensor,met
   if ev.Count==0{first=ordinal}
   pc:=sensorsor.Context{SensorUUID:sensor.SensorUUID,BatchUUID:p.BatchUUID,StartOrdinal:first}
   used+=len(raw)+1
-  if meta.Stream==sensoringest.Observations{
-   if independent{return ev.AppendVerifiedV6Native(pc,int64(ordinal),raw,sensor.SensorID)}
-   return ev.AppendV6Native(pc,int64(ordinal),raw,sensor.SensorID)
-  }
-  return ev.AppendValidatedNative(string(meta.Stream),pc,int64(ordinal),raw,sensor.SensorID)
+  return appendLiveRecord(ev,pc,meta,ordinal,raw,sensor,independent,&validator)
  })
  if e!=nil{return zero,e}
  if e=flush();e!=nil{return zero,e}
