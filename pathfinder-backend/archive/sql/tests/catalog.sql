@@ -47,6 +47,14 @@ BEGIN
   RAISE EXCEPTION 'conflicting replay accepted' USING ERRCODE='ZX001';
  EXCEPTION WHEN SQLSTATE 'ZX001' THEN RAISE; WHEN OTHERS THEN NULL; END;
  IF NOT (SELECT membership_complete FROM archive_catalog.original_lookup WHERE original_key=k) THEN RAISE EXCEPTION 'missing coverage'; END IF;
+ IF to_regclass('archive_catalog.correlation_discovery_entry') IS NOT NULL THEN
+  IF (SELECT count(*) FROM archive_catalog.correlation_discovery_entry)<>1
+   OR (SELECT last_id FROM archive_catalog.correlation_feed_status)<>1
+   OR (SELECT discovery_id FROM archive_catalog.correlation_discovery WHERE original_key=k)<>1
+  THEN RAISE EXCEPTION 'candidate feed missing or duplicated'; END IF;
+  IF (SELECT membership_sha256 FROM archive_catalog.correlation_discovery WHERE original_key=k)<>encode(sha256(convert_to(membership,'UTF8')),'hex')
+  THEN RAISE EXCEPTION 'candidate membership pin differs'; END IF;
+ END IF;
 END;
 $$;
 ROLLBACK;

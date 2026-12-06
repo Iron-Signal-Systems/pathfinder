@@ -58,7 +58,9 @@ jobs:
         run: |
           set -eu
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 --single-transaction -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/0001-catalog.sql
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 --single-transaction -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/0003-correlation-discovery.sql
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/tests/catalog.sql
+          docker exec pathfinder-archive-catalog psql -X -U postgres -d archive_catalog_test -Atqc 'SELECT last_id FROM archive_catalog.correlation_feed_status' | grep -qx 0
       - name: Go catalog transaction and acknowledgment integration
         working-directory: pathfinder-backend/archive/go
         env:
@@ -87,6 +89,17 @@ jobs:
           docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci -Atqc "SELECT count(*)||':'||sum(record_count) FROM archive_catalog.archive_original" | grep -qx '4:6'
           docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci -Atqc "SELECT sum(indexed_source_records)||':'||count(*) FROM archive_catalog.hourly_archive_inventory" | grep -qx '6:2'
           if docker exec -e PGPASSWORD=fixture-only pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_ingester -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'DELETE FROM archive_catalog.archive_original'; then exit 1; fi
+      - name: Verify existing catalog backfill and restricted correlation reader
+        run: |
+          set -eu
+          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE ROLE pathfinder_archive_correlation_reader LOGIN PASSWORD 'reader-fixture' NOSUPERUSER NOCREATEDB NOCREATEROLE"
+          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c "GRANT CONNECT ON DATABASE pathfinder_archive_test_ci TO pathfinder_archive_correlation_reader"
+          docker exec -i -e PGOPTIONS='-c role=pathfinder_archive_catalog_owner' pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci --single-transaction < pathfinder-backend/archive/sql/0003-correlation-discovery.sql
+          docker exec -i -e PGOPTIONS='-c role=pathfinder_archive_catalog_owner' pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci --single-transaction < pathfinder-backend/archive/sql/0004-correlation-reader.sql
+          docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -Atqc "SELECT last_id FROM archive_catalog.correlation_feed_status" | grep -qx 4
+          docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -Atqc "SELECT string_agg(discovery_id::text,',' ORDER BY discovery_id)||':'||sum(record_count) FROM archive_catalog.correlation_discovery" | grep -qx '1,2,3,4:6'
+          if docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'SELECT * FROM archive_catalog.archive_original'; then exit 1; fi
+          if docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'DELETE FROM archive_catalog.correlation_discovery_entry'; then exit 1; fi
       - name: Destroy disposable catalog
         if: always()
         run: docker rm -fv pathfinder-archive-catalog || true
