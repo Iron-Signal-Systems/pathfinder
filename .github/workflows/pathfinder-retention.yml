@@ -106,5 +106,8 @@ jobs:
           done
           pg -c "INSERT INTO pathfinder.sensor_observation SELECT (jsonb_populate_record(NULL::pathfinder.sensor_observation,to_jsonb(s)||jsonb_build_object('observation_id','00000000-0000-0000-0000-000000000015','record_ordinal',3,'observed_at','2026-12-07 00:00:00+00','observed_at_ns',1796601600000000003))).* FROM pathfinder.sensor_observation s WHERE record_ordinal=1"
           pg -c "INSERT INTO pathfinder.sensor_dns_question(observation_at,observation_id,question_ordinal,question_name,question_type) VALUES ('2026-12-07 00:00:00+00','00000000-0000-0000-0000-000000000015',0,'retained.invalid','AAAA')"
-          pg -1 -v authorization=I_APPROVE_DISPOSABLE_RETENTION_FIXTURE -f - < pathfinder-backend/sor/sql/retention-expire-fixture.sql
-          pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence-test.sql
+          { echo BEGIN\;; cat pathfinder-backend/sor/sql/retention-expire-fixture.sql; echo ROLLBACK\;; } | pg -v authorization=I_APPROVE_DISPOSABLE_RETENTION_FIXTURE -f -
+          { echo BEGIN\;; cat pathfinder-backend/sor/sql/retention-admission-fence-test.sql; echo ROLLBACK\;; } | pg -f -
+          pg -c "INSERT INTO pathfinder.sensor_batch SELECT (jsonb_populate_record(NULL::pathfinder.sensor_batch,to_jsonb(b)||jsonb_build_object('batch_id','00000000-0000-0000-0000-000000000016','wire_batch_id','retention-adjacent-001','record_count',1,'first_observed_at','2026-12-07 00:00:00+00','last_observed_at','2026-12-07 00:00:00+00'))).* FROM pathfinder.sensor_batch b WHERE wire_batch_id='retention-test-001'"
+          pg -c "UPDATE pathfinder.sensor_observation SET batch_id='00000000-0000-0000-0000-000000000016',record_ordinal=1 WHERE observed_at='2026-12-07 00:00:00+00'"
+          (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestExpirePostgres$' -v ./retention)
