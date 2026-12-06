@@ -71,7 +71,7 @@ BEGIN
  IF position('/' in value)<>0 OR position('%' in value)<>0
  OR NOT pg_input_is_valid(value,'inet') THEN RETURN NULL; END IF;
  parsed:=value::inet;
- IF masklen(parsed)<>CASE family(parsed) WHEN 4 THEN 32 ELSE 128 END
+ IF masklen(parsed)<>(CASE family(parsed) WHEN 4 THEN 32 ELSE 128 END)
  OR (family(parsed)=4 AND value !~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
  THEN RETURN NULL; END IF;
  RETURN parsed;
