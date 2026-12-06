@@ -17,8 +17,8 @@ Canonical IPs, normalized DNS names, sensor/vantage scope; evidence kinds remain
 ## Implementation sequence
 
 1. Durable candidate feed and restricted reader (implemented in archive SQL 0003/0004).
-2. Correlation DB discovery checkpoint and pending state (implemented); exact receiver completion and archive readback adapter (implemented; CI pending).
-3. Extract and batch-aggregate typed evidence; transactional lineage/rollups and independent rebuild/reference tests.
+2. Correlation DB discovery checkpoint and pending state (implemented); exact receiver completion and archive readback adapter (implemented; CI passed at ceab53b).
+3. Extract and batch-aggregate typed evidence; transactional lineage/rollups (implemented; CI pending). Independent rebuild/reference and native throughput acceptance remain open.
 4. Native runtime, separate WORK jail and DB, read-only mounts and source access. Benchmark against direct SNI/DNS reference results and measured archive processing. No new live migration until acceptance.
 
 ## Scheduler
@@ -28,3 +28,9 @@ FI backend efficiency review (dev/backend-usn-efficiency-20261206 at d8eddc56b67
 ## Read-only original adapter
 
 The correlation source package uses the archive custody reader without opening a writer or verifier service. The staged JSON pin is decoded strictly and bound to its discovery ID. Receiver retirement completion and permanent authorization must validate against the retained receipt and B proof identity. Compare writer, archive verifier, membership and reconstructed canonical catalog acknowledgment digest to the receiver-owned pins, then check the immutable manifest and original/encoded lengths, hashes and record count. The reader opens COLD only after completed retirement, decompresses once, and writes to a provisional batch-local destination. Pending retirement is not an error; a completed original with missing or corrupt COLD data is an error. No temporary proof feed is needed after receiver cleanup. No SoR access, write access to COLD or READY, or correlation publication occurs in the adapter. Deployment read-only mount checks and relationship extraction/atomic merge remain separate gates.
+
+## Version 1 relationship storage
+
+One streaming decode per original, using the native resolved V6 decoder or typed V5 observation. SNI requires an observed ClientHello and destination IP; DNS requires response answer-section IN A/AAAA records. The answer owner is the name, never the query name or derived response address list. Identical answers in the same observation count once; repeated observations count separately. Vantage identity is sensor, interface name/index and context VLAN. Names use bounded ASCII labels, case folding and one terminal dot removal; no enrichment or inferred endpoint links. UTC Unix hour and exact signed integer nanoseconds preserve boundaries without PostgreSQL microsecond truncation. Non-observation streams have explicit unsupported coverage, not a false no-match result.
+
+Projection defaults to a 250,000 distinct relationship/hour key bound per original (caller-selected, hard maximum 1,000,000). Exceeding the bound fails without publication; a measured high-cardinality workload may require a bounded spill/merge design before release. The single-original adapter performs the complete archive read and local aggregation before opening the SQL transaction. One COPY loads a temporary relation; set-based insertion assigns unique relationship IDs, inserts exact original contributions, and merges hourly activity. The source row is locked, the source pin compared, and a deterministic result digest binds exact replay. Completion, lineage, rollups and pending removal commit atomically. No SQL writes per packet. An empty supported original still receives a completion row. CI uses a separate PostgreSQL 18 database to exercise rollback, duplicate rejection, replay and rollups. Runtime scheduling of due originals, least-privilege target grants, native benchmark and deployment remain unimplemented. No live service changes.
