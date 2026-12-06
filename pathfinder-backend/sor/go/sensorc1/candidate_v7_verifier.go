@@ -27,7 +27,10 @@ func prepareCandidateV7Verifier(ctx context.Context,v *LocalPGVerifier)(*candida
  if ctx==nil||v==nil||v.conn==nil||!v.relational{return nil,errors.New("V7 B: relational read-only clone required")}
  // Re-run the existing schema-wide privilege guard, not just SELECT on
  // new tables. B must have no evidence mutation privileges anywhere.
- baseTypes,err:=v.catalog(ctx);if err!=nil{return nil,err}
+ baseTypes,err:=localCatalogTypes(ctx,v.conn,true);if err!=nil{return nil,err}
+ // Socket/session guard is enforced by OpenLocalPGVerifier before any live worker is admitted.
+ var safe bool
+ if err=v.conn.QueryRow(ctx,`SELECT current_database()='pathfinder_c1_clone' AND current_user=$1 AND current_setting('default_transaction_read_only')='on' AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relkind IN ('r','p','v','m','f') AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')))`,v.role).Scan(&safe);err!=nil{return nil,err};if !safe{return nil,errors.New("V7 B: unsafe verifier privileges")}
  if !reflect.DeepEqual(baseTypes,v.types){return nil,errors.New("V7 B: base catalog drift")}
  schema:=sensorsor.CandidateControlColumns()
  order:=append([]string(nil),sensorsor.CandidateControlCopyOrder...)
