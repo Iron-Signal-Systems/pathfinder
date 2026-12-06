@@ -1163,7 +1163,7 @@ These tables are sparse typed children of the existing observation key. The cont
 | `type` | `integer` | Nullable | IGMP.Type |
 | `code` | `integer` | Nullable | IGMP.Code |
 | `checksum` | `integer` | Nullable | IGMP.Checksum |
-| `group` | `inet` | Nullable | IGMP.Group |
+| `group_address` | `inet` | Nullable | IGMP.Group |
 | `query_flags` | `integer` | Nullable | IGMP.QueryFlags |
 | `query_interval_code` | `integer` | Nullable | IGMP.QueryIntervalCode |
 | `sources` | `inet[]` | Nullable | IGMP.Sources |

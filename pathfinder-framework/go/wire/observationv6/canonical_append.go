@@ -57,7 +57,7 @@ func(e *canonicalEncoder) quoted(s string){
   }
   r,n:=utf8.DecodeRuneInString(s[i:])
   if r==utf8.RuneError&&n==1{
-   e.dst=append(e.dst,s[start:i]...);e.literal("\uFFFD");i++;start=i;continue
+   e.dst=append(e.dst,s[start:i]...);e.literal("\\ufffd");i++;start=i;continue
   }
   if r=='\u2028'||r=='\u2029'{
    e.dst=append(e.dst,s[start:i]...);e.dst=append(e.dst,'\\','u','2','0','2',hex[r&15]);i+=n;start=i;continue

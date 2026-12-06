@@ -510,7 +510,7 @@ CREATE TABLE pathfinder.sensor_observation_igmp (
     type integer CHECK (type BETWEEN 0 AND 255),
     code integer CHECK (code BETWEEN 0 AND 255),
     checksum integer CHECK (checksum BETWEEN 0 AND 65535),
-    group inet,
+    group_address inet,
     query_flags integer CHECK (query_flags BETWEEN 0 AND 255),
     query_interval_code integer CHECK (query_interval_code BETWEEN 0 AND 255),
     sources inet[],

@@ -333,6 +333,19 @@ with A, as V6 does. Independent mapping/roundtrip coverage and executed
 tamper/SQL acceptance tests are required before a real B custody proof.
 No live verifier registration, receipt or retirement proof is enabled.
 
+## Candidate mapping audit
+
+The independent test-only reflection walker compares native A rows against
+wire struct tags and the SQL column type roster using distinct populated
+field values, ordered nested children, and sparse/zero-valued cases. It does
+not run in sensor or backend production code. DHCPv6 remains covered by
+its explicit tree test; complete independent recursive-field coverage and
+executed database tamper tests remain required. The IGMP group column is
+named group_address to avoid a reserved SQL keyword. V6 direct canonical
+encoding now escapes invalid UTF-8 as the standard JSON encoder does.
+A static branch check matched all 34 SQL table column lists to the A
+projection roster; Go compilation and PostgreSQL execution remain open.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
