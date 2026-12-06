@@ -74,6 +74,8 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   // Historical receipts do not contain the range. Retain exact proof.
   plan,err=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
  }
+ var v7writer *candidateV7Writer
+ if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err}}
  result.SourceSummaryTime=time.Since(summaryStart)
  plans:=[]sensorsor.BatchSQL{plan}
  transactionStart:=time.Now()
@@ -114,8 +116,13 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   result.ProjectionWindows++
   if chunk.First!=next{return errors.New("C1 live: COPY ordinal discontinuity")}
   part:=plan;part.Evidence=chunk.Evidence
-  if e:=w.validateBulkOriginal(part);e!=nil{return e}
-  if e:=w.copyLiveProjection(ctx,tx,chunk.Evidence,&result);e!=nil{return e}
+  if v7writer!=nil{
+   if e:=v7writer.validateWindow(chunk.Evidence);e!=nil{return e}
+   if e:=copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types);e!=nil{return e}
+  }else{
+   if e:=w.validateBulkOriginal(part);e!=nil{return e}
+   if e:=w.copyLiveProjection(ctx,tx,chunk.Evidence,&result);e!=nil{return e}
+  }
   next+=chunk.Evidence.Count
   return nil
  })
