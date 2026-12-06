@@ -5,7 +5,7 @@ BEGIN;
 DO $guard$
 DECLARE r pg_catalog.pg_roles%ROWTYPE;
 BEGIN
- IF current_database()<>'pathfinder_optic' OR (SELECT max(revision) FROM optic_runtime.schema_revision) IS DISTINCT FROM 15 THEN RAISE EXCEPTION 'requires OPTIC revision 15'; END IF;
+ IF current_database()<>'pathfinder_optic' OR (SELECT max(revision) FROM optic_runtime.schema_revision) IS DISTINCT FROM 16 THEN RAISE EXCEPTION 'requires OPTIC revision 16'; END IF;
  SELECT * INTO STRICT r FROM pg_catalog.pg_roles WHERE rolname='pathfinder_optic';
  IF NOT r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR
  EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=r.oid) OR
@@ -41,6 +41,7 @@ GRANT EXECUTE ON FUNCTION
  optic_runtime.reconcile_next_snapshot(text[],integer),
  optic_runtime.projection_key(text,text,uuid),
  optic_runtime.accept_verified_projection(bytea,bytea,bytea),
- optic_runtime.correlate_incremental_network(text,text,uuid,integer,integer)
+ optic_runtime.correlate_incremental_network(text,text,uuid,integer,integer),
+ optic_runtime.correlate_historical_network(text,text,uuid,integer,integer,integer,integer)
  TO pathfinder_optic;
 COMMIT;

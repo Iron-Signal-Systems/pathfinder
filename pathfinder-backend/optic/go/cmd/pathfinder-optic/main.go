@@ -72,6 +72,7 @@ func run()error{
  }
  nextWork:=0
  matchLimit:=rc.CorrelationMaxMatches;if matchLimit==0{matchLimit=100000}
+ historyWork:=rc.HistoricalWorkBatch;if historyWork==0{historyWork=256}
  if len(factories)>0||rc.Projection!=nil{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
@@ -106,7 +107,16 @@ func run()error{
    if did||err!=nil{return did,err}
    result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
   }
-  work:=[]func()(bool,error){project,provider,correlate}
+  historical:=func()(bool,error){
+   if rc.Projection==nil{return false,nil}
+   v:=rc.Projection
+   q,cancel:=context.WithTimeout(ctx,time.Duration(fc.Correlation.OperationTimeoutSeconds)*time.Second);defer cancel()
+   result,did,e:=(pgjournal.NetworkCorrelationJournal{DB:db}).Historical(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096),matchLimit,historyWork,*fc.Correlation.LookbackDays)
+   if e!=nil{_ = log.Encode(map[string]string{"State":"HISTORICAL_CORRELATION_UNRESOLVED"});return false,e}
+   if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_CORRELATED","Receipt":result})}
+   return did,nil
+  }
+  work:=[]func()(bool,error){project,provider,correlate,historical}
   for i:=0;i<len(work);i++{
    index:=(nextWork+i)%len(work)
    did,e:=work[index]()
