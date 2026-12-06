@@ -35,10 +35,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
       - name: Start disposable PostgreSQL 18 catalog
         run: |
           set -eu
-          docker run -d --name pathfinder-archive-catalog -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=archive_catalog_test postgres:18
+          docker run -d -p 127.0.0.1:55432:5432 --name pathfinder-archive-catalog -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=archive_catalog_test postgres:18
           for i in $(seq 1 60); do
             if docker exec pathfinder-archive-catalog psql -X -U postgres -d archive_catalog_test -Atqc 'SELECT 1' 2>/dev/null | grep -qx 1; then exit 0; fi
             sleep 1
@@ -49,6 +53,11 @@ jobs:
           set -eu
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 --single-transaction -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/0001-catalog.sql
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/tests/catalog.sql
+      - name: Go catalog transaction and acknowledgment integration
+        working-directory: pathfinder-backend/archive/go
+        env:
+          PATHFINDER_ARCHIVE_TEST_DSN: postgres://postgres:ci-only@127.0.0.1:55432/archive_catalog_test?sslmode=disable
+        run: GOWORK=off go test -count=1 -v ./catalog
       - name: Destroy disposable catalog
         if: always()
         run: docker rm -fv pathfinder-archive-catalog || true

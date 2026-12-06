@@ -130,7 +130,7 @@ BEGIN
  AND m->>'format'='pathfinder-cold-original-v1'
  AND c->>'format'='pathfinder-cold-writer-completion-v1'
  AND p->>'format'='pathfinder-cold-readback-v2'
- AND (p->>'membership_sha256') COLLATE "C" ~ '^[0-9a-f]{64}
+ AND (p->>'membership_sha256') COLLATE "C" ~ '^[0-9a-f]{64}$'
  AND r->>'format'='pathfinder-receiver-ready-v1'
  AND r->'already_preserved'='false'::jsonb
  AND k=encode(sha256(convert_to('pathfinder-receiver-ready-v1','UTF8')||decode('00','hex')||convert_to(r->>'sensor_id','UTF8')||decode('00','hex')||convert_to(r->>'stream','UTF8')||decode('00','hex')||convert_to(r->>'batch_id','UTF8')),'hex')
