@@ -17,10 +17,14 @@ Canonical IPs, normalized DNS names, sensor/vantage scope; evidence kinds remain
 ## Implementation sequence
 
 1. Durable candidate feed and restricted reader (implemented in archive SQL 0003/0004).
-2. Correlation DB discovery checkpoint and pending state (implemented); exact receiver completion and archive readback adapter (next).
+2. Correlation DB discovery checkpoint and pending state (implemented); exact receiver completion and archive readback adapter (implemented; CI pending).
 3. Extract and batch-aggregate typed evidence; transactional lineage/rollups and independent rebuild/reference tests.
 4. Native runtime, separate WORK jail and DB, read-only mounts and source access. Benchmark against direct SNI/DNS reference results and measured archive processing. No new live migration until acceptance.
 
 ## Scheduler
 
 FI backend efficiency review (dev/backend-usn-efficiency-20261206 at d8eddc56b67996c29f883674d811704d1b9ae222) removes the poll delay after a productive bounded READY pass. Pathfinder A/B already has persistent adaptive workers, publication hints, bounded queues and independent B dependency deferral; it still drains a scan and sleeps. Do not transplant the FI scheduler or change live A/B without separate measurement. Correlation discovery processes at most 256 candidates per transactional page and immediately continues while progress is made, sleeping only on empty work (5s default, configurable). Pending projection work will have an independent due-time index and retry scheduling, so blocked candidates cannot spin or block unrelated discovery. No periodic full-history enumeration. Errors return to the supervisor, not a tight retry loop. The initial target integration tests use a disposable owner connection; runtime least-privilege grants and projection state binding remain subsequent gates.
+
+## Read-only original adapter
+
+The correlation source package uses the archive custody reader without opening a writer or verifier service. The staged JSON pin is decoded strictly and bound to its discovery ID. Receiver retirement completion and permanent authorization must validate against the retained receipt and B proof identity. Compare writer, archive verifier, membership and reconstructed canonical catalog acknowledgment digest to the receiver-owned pins, then check the immutable manifest and original/encoded lengths, hashes and record count. The reader opens COLD only after completed retirement, decompresses once, and writes to a provisional batch-local destination. Pending retirement is not an error; a completed original with missing or corrupt COLD data is an error. No temporary proof feed is needed after receiver cleanup. No SoR access, write access to COLD or READY, or correlation publication occurs in the adapter. Deployment read-only mount checks and relationship extraction/atomic merge remain separate gates.
