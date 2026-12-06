@@ -26,10 +26,10 @@ func run()error{
  feed:=flag.String("completion","","writer feed")
  proof:=flag.String("proof","","verifier feed")
  ack:=flag.String("ack","","catalog ack")
- originals:=flag.Int("originals",4,"number of observation originals")
- records:=flag.Int("records",100000,"even observations per original")
+ originals:=flag.Int("originals",16,"number of observation originals")
+ records:=flag.Int("records",5000,"even observations per original")
  flag.Parse()
- if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*originals>32||*records<2||*records>250000||*records%2!=0||int64(*originals)*int64(*records)>2000000{return errors.New("invalid fixture bounds")}
+ if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*originals>32||*records<2||*records>sensoringest.MaxBatchRecords||*records%2!=0||int64(*originals)*int64(*records)>2000000{return errors.New("invalid fixture bounds")}
  if filepath.Base(*ready)!="archive-test-ready"{return errors.New("fixture-only READY root required")}
  if _,e:=os.Stat(filepath.Join(*ready,".archive-acceptance"));e!=nil{return e}
  batches:=make([]sensoringest.Batch,0,*originals+1)
@@ -67,6 +67,7 @@ func run()error{
      o.ObservedAt=edge.Add(time.Duration(j%(*records/2))*time.Nanosecond)
      if j>=*records/2{o.ObservedAt=o.ObservedAt.Add(time.Hour)}
      row,e:=v6.Encode(o);if e!=nil{return e}
+     if raw.Len()+len(row)+1>sensoringest.MaxBatchBytes{return errors.New("fixture exceeds receiver single-batch byte bound")}
      raw.Write(row);raw.WriteByte('\n')
     }
     batch.Payload=raw.Bytes()
@@ -80,6 +81,6 @@ func run()error{
   for _,batch:=range batches{k,e:=key(batch);if e!=nil{return e};ok,e:=sensoringest.RetiredComplete(*ready,k);if e!=nil||ok!=(*action=="retire"){return errors.New("unexpected retirement state")}}
  default:return errors.New("unknown fixture action")
  }
- fmt.Printf("CORRELATION_FIXTURE_PASS action=%s originals=%d records=%d\n",*action,len(batches),*originals**records+1)
+ fmt.Printf("CORRELATION_FIXTURE_PASS action=%s originals=%d records=%d\n",*action,len(batches),(*originals)*(*records)+1)
  return nil
 }
