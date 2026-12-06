@@ -20,6 +20,7 @@ type MaintenanceSettings struct {
  AheadDays int
  MaxMovesPerPass int
  BatchLimit int
+ CorrelationBatchesPerPass int
 }
 
 func(s MaintenanceSettings) spaces()(map[string]Tier,error){
@@ -37,6 +38,8 @@ type MaintenanceReport struct{
  Moved []MoveRequest
  Blocked []string
  ExpirationDue int
+ CorrelatedBatches int
+ Correlation CorrelationReport
 }
 
 // candidateMoves uses only catalog placement and age. Receipt checks are
@@ -92,6 +95,8 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  c,e:=s.Policy.At(now);if e!=nil{return out,e}
  inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return out,e}
  if e=tx.Commit(ctx);e!=nil{return out,e}
+ if s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid correlation work limit")}
+ out.Correlation,out.CorrelatedBatches,e=ProcessCorrelation(ctx,conn,ready,spaces,s.BatchLimit,s.CorrelationBatchesPerPass);if e!=nil{return out,e}
  moves,due,blocked,e:=candidateMoves(c,inv,s);if e!=nil{return out,e}
  out.ExpirationDue=due
  out.Blocked=append(out.Blocked,blocked...)
