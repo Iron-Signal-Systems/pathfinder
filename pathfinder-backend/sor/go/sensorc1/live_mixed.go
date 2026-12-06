@@ -140,8 +140,9 @@ func(w *LocalPGWriter)commitMixedOriginal(ctx context.Context,directory,key stri
  meta,e:=sensoringest.ReadReadyReceipt(directory,key);if e!=nil{return 0,false,e}
  if !meta.HasObservedRange(){return 0,false,nil}
  original,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return 0,false,e}
+ var gate *liveControlGate
  var v7writer *candidateV7Writer
- if original.SchemaVersion=="7"{v7writer,e=prepareCandidateV7Writer(ctx,w);if e!=nil{return 0,false,e}}
+ if original.SchemaVersion=="7"{v7writer,e=prepareCandidateV7Writer(ctx,w);if e!=nil{return 0,false,e};gate=newLiveControlGate()}
  tx,e:=w.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return 0,false,e}
  defer tx.Rollback(context.Background())
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{original});e!=nil{return 0,false,e}
@@ -175,6 +176,7 @@ func(w *LocalPGWriter)commitMixedOriginal(ctx context.Context,directory,key stri
   part:=plan;part.Evidence=chunk.Evidence
   if v7writer!=nil{
    if e:=v7writer.validateWindow(chunk.Evidence);e!=nil{return e}
+   ready,e:=gate.check(ctx,tx,chunk.Evidence);if e!=nil{return e};if !ready{return nil}
    return copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types)
   }
   if e:=w.validateBulkOriginal(part);e!=nil{return e}
@@ -182,6 +184,7 @@ func(w *LocalPGWriter)commitMixedOriginal(ctx context.Context,directory,key stri
  })
  if e!=nil{return 0,false,e}
  if actual!=selection{return 0,false,errors.New("C1 live: mixed source selection changed")}
+ if gate!=nil{if e=gate.request(ctx,tx,w.conn);e!=nil{return 0,false,e}}
  if e=completeBulkBatches(ctx,tx,plans);e!=nil{return 0,false,e}
  if e=tx.Commit(ctx);e!=nil{return 0,false,fmt.Errorf("C1 live: mixed commit uncertain: %w",e)}
  return selection.RetainedRecords,true,nil
