@@ -89,7 +89,16 @@ func Run(ctx context.Context,dispatch *pgx.Conn,workers []*pgx.Conn,cfg Config,p
  var locked bool
  if e:=dispatch.QueryRow(ctx,"SELECT pg_try_advisory_lock($1)",lockKey).Scan(&locked);e!=nil{return e}
  if !locked{return errors.New("correlation scheduler already active")}
- defer func(){c,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_,_ = dispatch.Exec(c,"SELECT pg_advisory_unlock($1)",lockKey)}()
+ defer func(){
+  c,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+  var released bool
+  if e:=dispatch.QueryRow(c,"SELECT pg_advisory_unlock($1)",lockKey).Scan(&released);e!=nil||!released{
+   // A canceled pgx query may already be closing the session. Explicitly
+   // close on uncertain unlock rather than return a reusable connection.
+   closeCtx,stop:=context.WithTimeout(context.Background(),5*time.Second);defer stop()
+   _ = dispatch.Close(closeCtx)
+  }
+ }()
  run,cancel:=context.WithCancel(ctx)
  jobs:=make(chan Job,len(workers))
  results:=make(chan result,len(workers))
