@@ -40,7 +40,13 @@ func TestCorrelatePostgres(t *testing.T){
  if _,e=run();e==nil{t.Fatal("missing partition accepted")}
  var n int
  if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_correlation.batch_coverage").Scan(&n);e!=nil||n!=0{t.Fatalf("failed publication committed coverage %d: %v",n,e)}
- if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_correlation.hourly_relationship_20261206 PARTITION OF pathfinder_correlation.hourly_relationship FOR VALUES FROM ('2026-12-06 00:00:00+00') TO ('2026-12-07 00:00:00+00') WITH (fillfactor=70)");e!=nil{t.Fatal(e)}
+ spaces:=map[string]Tier{"pg_default":Fast,"pf_retention_fixture_warm":Warm,"pf_retention_fixture_cold":Cold}
+ created,e:=ProvisionCorrelationDay(ctx,conn,spaces,day)
+ if e!=nil||!created{t.Fatalf("correlation provisioning %v: %v",created,e)}
+ created,e=ProvisionCorrelationDay(ctx,conn,spaces,day)
+ if e!=nil||created{t.Fatalf("correlation provisioning replay %v: %v",created,e)}
+ created,e=ProvisionCorrelationDay(ctx,conn,spaces,day.AddDate(0,0,20))
+ if e==nil||created{t.Fatalf("unbacked correlation day accepted %v: %v",created,e)}
  out,e:=run();if e!=nil||out.Records!=2||out.Keys!=2||out.Sightings!=3||out.AlreadyComplete{t.Fatalf("first publication %+v: %v",out,e)}
  out,e=run();if e!=nil||!out.AlreadyComplete||out.Sightings!=3{t.Fatalf("replay %+v: %v",out,e)}
  var sightings int
