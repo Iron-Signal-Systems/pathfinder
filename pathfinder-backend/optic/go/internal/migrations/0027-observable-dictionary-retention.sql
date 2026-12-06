@@ -131,6 +131,42 @@ BEGIN
  RETURN QUERY SELECT k,qn,n;
 END
 $fn$;
+CREATE OR REPLACE FUNCTION optic_runtime.expire_obsolete_assertions(p_days integer,p_limit integer)
+RETURNS TABLE(collection_id bigint,expired_versions bigint,reclaimed_semantic_bytes bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
+DECLARE c bigint; ids bigint[]; n bigint; bytes bigint;
+BEGIN
+ IF current_database()<>'pathfinder_optic' OR p_days IS NULL OR p_days NOT BETWEEN 1 AND 36500 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'invalid assertion retention'; END IF;
+ -- Match dictionary cleanup's transaction fence before touching version
+ -- or candidate queue rows. This also avoids queue/FK lock inversion.
+ IF NOT pg_try_advisory_xact_lock_shared(1347375689,27) THEN RETURN; END IF;
+ -- Do not wait behind acquisition/correlation. Freeze binding registration
+ -- and take the same binding locks as A/B before rechecking dependencies.
+ BEGIN
+  LOCK TABLE optic_correlation.projection_binding IN SHARE MODE NOWAIT;
+  PERFORM 1 FROM optic_correlation.projection_binding ORDER BY binding_id FOR UPDATE NOWAIT;
+ EXCEPTION WHEN lock_not_available THEN RETURN;
+ END;
+ SELECT col.collection_id INTO c FROM optic_source.collection col
+ WHERE EXISTS(SELECT 1 FROM optic_runtime.obsolete_assertion_candidate q WHERE q.collection_id=col.collection_id AND q.last_activity<statement_timestamp()-make_interval(days=>p_days))
+ ORDER BY col.collection_id LIMIT 1 FOR UPDATE OF col SKIP LOCKED;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT array_agg(q.assertion_version_id),sum(q.bytes) INTO ids,bytes FROM(
+ SELECT v.assertion_version_id,pg_column_size(v.semantic_payload)::bigint AS bytes
+ FROM optic_intelligence.assertion_version v JOIN optic_runtime.obsolete_assertion_candidate a USING(assertion_version_id)
+ WHERE v.collection_id=c AND a.last_activity<statement_timestamp()-make_interval(days=>p_days)
+ ORDER BY a.last_activity,v.assertion_version_id LIMIT p_limit FOR UPDATE OF v
+ ) q;
+ IF ids IS NULL THEN RETURN; END IF;
+ UPDATE optic_intelligence.assertion_version v SET expired_at=clock_timestamp(),
+ expired_semantic_sha512=sha512(convert_to(v.semantic_payload::text,'UTF8')),semantic_payload=NULL,
+ ip_address_id=NULL,network_range_id=NULL,endpoint_id=NULL,domain_id=NULL,url_id=NULL,file_hash_id=NULL,certificate_id=NULL,vulnerability_id=NULL,asn_id=NULL,email_id=NULL
+ WHERE v.assertion_version_id=ANY(ids);
+ GET DIAGNOSTICS n=ROW_COUNT;
+ IF n<>cardinality(ids) THEN RAISE EXCEPTION 'assertion expiration coverage mismatch'; END IF;
+ RETURN QUERY SELECT c,n,bytes;
+END
+$fn$;
 CREATE OR REPLACE FUNCTION optic_runtime.publish_staged_batch(p_job bigint,p_attempt bigint,p_ordinal bigint)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
 DECLARE
