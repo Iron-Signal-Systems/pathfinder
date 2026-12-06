@@ -12,11 +12,17 @@ BEGIN
  'receipt_sha256',repeat('b',64),'codec','zstd','codec_version','1.5.7','level',8,'encoded_bytes',100,'encoded_sha256',repeat('c',64))::text;
  mh:=encode(sha256(convert_to(manifest,'UTF8')),'hex');
  completion:=jsonb_build_object('format','pathfinder-cold-writer-completion-v1','key',k,'manifest_sha256',mh)::text;
- proof:=jsonb_build_object('format','pathfinder-cold-readback-v1','key',k,'manifest_sha256',mh,'receipt_sha256',repeat('b',64),'original_sha256',repeat('a',64),'original_bytes',600,'records',3,'encoded_sha256',repeat('c',64),'encoded_bytes',100)::text;
+ membership:='[{"hour":"2026-12-30T00:00:00Z","records":2},{"hour":"2026-12-30T01:00:00Z","records":1}]';
+ proof:=jsonb_build_object('membership_sha256',encode(sha256(convert_to(membership,'UTF8')),'hex'),'format','pathfinder-cold-readback-v2','key',k,'manifest_sha256',mh,'receipt_sha256',repeat('b',64),'original_sha256',repeat('a',64),'original_bytes',600,'records',3,'encoded_sha256',repeat('c',64),'encoded_bytes',100)::text;
  BEGIN
   PERFORM archive_catalog.register_original(manifest,completion,replace(proof,repeat('c',64),repeat('d',64)));
   RAISE EXCEPTION 'bad proof accepted' USING ERRCODE='ZX001';
  EXCEPTION WHEN SQLSTATE 'ZX001' THEN RAISE; WHEN OTHERS THEN NULL; END;
+ BEGIN
+  PERFORM archive_catalog.register_verified(manifest,completion,proof,'[{"hour":"2026-12-30T00:00:00Z","records":3}]');
+  RAISE EXCEPTION 'unbound membership accepted' USING ERRCODE='ZX001';
+ EXCEPTION WHEN SQLSTATE 'ZX001' THEN RAISE; WHEN OTHERS THEN NULL; END;
+ IF EXISTS(SELECT 1 FROM archive_catalog.archive_original) THEN RAISE EXCEPTION 'partial original registration'; END IF;
  IF NOT archive_catalog.register_original(manifest,completion,proof) THEN RAISE EXCEPTION 'first registration did not insert'; END IF;
  IF archive_catalog.register_original(manifest,completion,proof) THEN RAISE EXCEPTION 'duplicate registration inserted'; END IF;
  IF (SELECT count(*) FROM archive_catalog.archive_availability_event)<>1 THEN RAISE EXCEPTION 'duplicate availability'; END IF;
@@ -27,7 +33,8 @@ BEGIN
  EXCEPTION WHEN SQLSTATE 'ZX001' THEN RAISE; WHEN OTHERS THEN NULL; END;
  IF EXISTS(SELECT 1 FROM archive_catalog.evidence_storage_catalog) THEN RAISE EXCEPTION 'partial cohort commit'; END IF;
  membership:='[{"hour":"2026-12-30T00:00:00Z","records":2},{"hour":"2026-12-30T01:00:00Z","records":1}]';
- IF NOT archive_catalog.register_membership(k,membership) THEN RAISE EXCEPTION 'membership not inserted'; END IF;
+ IF NOT archive_catalog.register_verified(manifest,completion,proof,membership) THEN RAISE EXCEPTION 'membership not inserted'; END IF;
+ IF archive_catalog.register_verified(manifest,completion,proof,membership) THEN RAISE EXCEPTION 'atomic replay inserted'; END IF;
  IF archive_catalog.register_membership(k,membership) THEN RAISE EXCEPTION 'duplicate membership inserted'; END IF;
  IF (SELECT sum(indexed_source_records) FROM archive_catalog.hourly_archive_inventory)<>3 THEN RAISE EXCEPTION 'cross-hour double count'; END IF;
  IF (SELECT count(*) FROM archive_catalog.hourly_archive_inventory)<>2 THEN RAISE EXCEPTION 'wrong cohort count'; END IF;

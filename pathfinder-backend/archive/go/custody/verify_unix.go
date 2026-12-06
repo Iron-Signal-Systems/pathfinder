@@ -19,7 +19,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/archivecodec"
 )
 
-const ProofFormat = "pathfinder-cold-readback-v1"
+const ProofFormat = "pathfinder-cold-readback-v2"
 const ProofSuffix = ".archive-verified.json"
 
 // Proof is deterministic for an exact original and immutable manifest.
@@ -35,6 +35,7 @@ type Proof struct {
  Records int64 `json:"records"`
  EncodedSHA256 string `json:"encoded_sha256"`
  EncodedBytes int64 `json:"encoded_bytes"`
+ MembershipSHA256 string `json:"membership_sha256"`
 }
 
 type VerifierConfig struct {
@@ -72,6 +73,7 @@ type wireCheck struct {
  tail []byte
  count int
  first,last time.Time
+ hours map[int64]int64
 }
 func(w *wireCheck) line(b []byte)error{
  if e:=w.ctx.Err();e!=nil{return e}
@@ -89,6 +91,10 @@ func(w *wireCheck) line(b []byte)error{
  at:=rec.ObservedAt.UTC()
  if w.count==0||at.Before(w.first){w.first=at}
  if w.count==0||at.After(w.last){w.last=at}
+ if w.hours==nil{w.hours=make(map[int64]int64)}
+ hour:=at.Truncate(time.Hour)
+ if hour.Year()<1||hour.Year()>9999{return ErrConflict}
+ w.hours[hour.Unix()]++
  w.count++
  return nil
 }
@@ -124,7 +130,12 @@ func canonicalManifest(dir,key string)(Manifest,[]byte,error){
 }
 func publishProof(root,key string,p Proof)error{
  b,e:=json.Marshal(p);if e!=nil{return e}
- path:=filepath.Join(root,key+ProofSuffix)
+ return publishVerifierObject(root,key+ProofSuffix,b,maxManifestBytes)
+}
+
+func publishVerifierObject(root,name string,b []byte,limit int64)error{
+ if len(b)==0||int64(len(b))>limit{return ErrConflict}
+ path:=filepath.Join(root,name)
  f,e:=os.CreateTemp(root,".pending-proof-");if e!=nil{return e}
  defer os.Remove(f.Name());defer f.Close()
  if e=f.Chmod(0440);e!=nil{return e}
@@ -133,8 +144,8 @@ func publishProof(root,key string,p Proof)error{
  if e=f.Close();e!=nil{return e}
  if e=os.Link(f.Name(),path);e!=nil{
   if !errors.Is(e,os.ErrExist){return e}
-  prior,x:=openImmutable(path,maxManifestBytes);if x!=nil{return x}
-  actual,x:=io.ReadAll(io.LimitReader(prior,maxManifestBytes+1));prior.Close()
+  prior,x:=openImmutable(path,limit);if x!=nil{return x}
+  actual,x:=io.ReadAll(io.LimitReader(prior,limit+1));prior.Close()
   if x!=nil{return x}
   if !bytes.Equal(actual,b){return ErrConflict}
  }
@@ -169,7 +180,10 @@ func(v *Verifier) Verify(ctx context.Context,key,expectedManifestSHA string)(Pro
  current,e:=sensoringest.ReadReadyReceipt(v.cfg.ReadyRoot,key);if e!=nil{return zero,e}
  currentSHA,e:=receiptDigest(current);if e!=nil{return zero,e}
  if currentSHA!=receiptSHA{return zero,ErrConflict}
- p:=Proof{Format:ProofFormat,Key:key,ReceiptSHA256:receiptSHA,ManifestSHA256:manifestSHA,OriginalSHA256:receipt.SHA256,OriginalBytes:int64(receipt.PayloadBytes),Records:int64(receipt.RecordCount),EncodedSHA256:m.EncodedSHA256,EncodedBytes:m.EncodedBytes}
+ membership,e:=w.membership();if e!=nil{return zero,e}
+ p:=Proof{Format:ProofFormat,Key:key,ReceiptSHA256:receiptSHA,ManifestSHA256:manifestSHA,OriginalSHA256:receipt.SHA256,OriginalBytes:int64(receipt.PayloadBytes),Records:int64(receipt.RecordCount),EncodedSHA256:m.EncodedSHA256,EncodedBytes:m.EncodedBytes,MembershipSHA256:sha(membership)}
+ if e=ctx.Err();e!=nil{return zero,e}
+ if e=publishVerifierObject(v.cfg.ProofRoot,key+MembershipSuffix,membership,MaxMembershipBytes);e!=nil{return zero,e}
  if e=ctx.Err();e!=nil{return zero,e}
  if e=publishProof(v.cfg.ProofRoot,key,p);e!=nil{return zero,e}
  return p,nil

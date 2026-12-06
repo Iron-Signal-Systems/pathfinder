@@ -129,7 +129,110 @@ BEGIN
  IF (jsonb_typeof(m)='object' AND jsonb_typeof(c)='object' AND jsonb_typeof(p)='object'
  AND m->>'format'='pathfinder-cold-original-v1'
  AND c->>'format'='pathfinder-cold-writer-completion-v1'
- AND p->>'format'='pathfinder-cold-readback-v1'
+ AND p->>'format'='pathfinder-cold-readback-v2'
+ AND (p->>'membership_sha256') COLLATE "C" ~ '^[0-9a-f]{64}
+ AND r->>'format'='pathfinder-receiver-ready-v1'
+ AND r->'already_preserved'='false'::jsonb
+ AND k=encode(sha256(convert_to('pathfinder-receiver-ready-v1','UTF8')||decode('00','hex')||convert_to(r->>'sensor_id','UTF8')||decode('00','hex')||convert_to(r->>'stream','UTF8')||decode('00','hex')||convert_to(r->>'batch_id','UTF8')),'hex')
+ AND c->>'key'=k AND p->>'key'=k
+ AND c->>'manifest_sha256'=mh AND p->>'manifest_sha256'=mh
+ AND p->>'receipt_sha256'=m->>'receipt_sha256'
+ AND p->>'original_sha256'=r->>'sha256'
+ AND p->'original_bytes'=r->'payload_bytes' AND p->'records'=r->'record_count'
+ AND p->>'encoded_sha256'=m->>'encoded_sha256' AND p->'encoded_bytes'=m->'encoded_bytes') IS NOT TRUE
+ THEN RAISE EXCEPTION 'catalog proof mismatch'; END IF;
+ INSERT INTO archive_catalog.archive_original(original_key,sensor_id,stream,wire_batch_id,schema_version,original_sha256,original_bytes,record_count,receipt_sha256,manifest_sha256,encoded_sha256,encoded_bytes,codec,codec_version,compression_level,preserved_at,first_observed_exact,last_observed_exact,manifest_text,completion_text,proof_text)
+ VALUES(k,r->>'sensor_id',r->>'stream',r->>'batch_id',r->>'schema_version',r->>'sha256',(r->>'payload_bytes')::bigint,(r->>'record_count')::bigint,m->>'receipt_sha256',mh,m->>'encoded_sha256',(m->>'encoded_bytes')::bigint,m->>'codec',m->>'codec_version',(m->>'level')::smallint,(r->>'preserved_at')::timestamptz,r->>'first_observed_at',r->>'last_observed_at',p_manifest,p_completion,p_proof)
+ ON CONFLICT(original_key) DO NOTHING;
+ inserted:=FOUND;
+ IF inserted THEN
+  INSERT INTO archive_catalog.archive_availability_event(original_key,state,authority,reason)
+  VALUES(k,'verified','independent_archive_readback','registered matching writer completion and readback proof');
+ ELSE
+  SELECT * INTO STRICT prior FROM archive_catalog.archive_original WHERE original_key=k;
+  IF (prior.manifest_text,prior.completion_text,prior.proof_text) IS DISTINCT FROM (p_manifest,p_completion,p_proof)
+  THEN RAISE EXCEPTION 'conflicting catalog replay'; END IF;
+ END IF;
+ RETURN inserted;
+END;
+$$;
+
+-- Accept a trusted source-ordinal membership projection, not estimated
+-- counts. The caller must independently verify exact original bytes and
+-- derive each UTC hour from each source record; no such service wired yet.
+-- Canonical membership text is a JSON array sorted by UTC hour:
+-- [{"hour":"2026-12-30T00:00:00Z","records":123},...].
+CREATE FUNCTION archive_catalog.register_membership(p_key archive_catalog.sha256,p_membership text)
+RETURNS boolean
+LANGUAGE plpgsql
+SET search_path=pg_catalog,archive_catalog
+AS $$
+DECLARE
+ o archive_catalog.archive_original%ROWTYPE;
+ prior archive_catalog.membership_completion%ROWTYPE;
+ item jsonb; items jsonb; h timestamptz; last_h timestamptz; n bigint; total bigint:=0;
+ cid uuid; mh archive_catalog.sha256;
+BEGIN
+ IF p_membership IS NULL OR octet_length(p_membership) NOT BETWEEN 1 AND 67108864 THEN RAISE EXCEPTION 'invalid membership size'; END IF;
+ SELECT * INTO STRICT o FROM archive_catalog.archive_original WHERE original_key=p_key FOR UPDATE;
+ mh:=encode(sha256(convert_to(p_membership,'UTF8')),'hex');
+ IF mh IS DISTINCT FROM (o.proof_text::jsonb->>'membership_sha256') THEN RAISE EXCEPTION 'membership proof mismatch'; END IF;
+ SELECT * INTO prior FROM archive_catalog.membership_completion WHERE original_key=p_key;
+ IF FOUND THEN
+  IF prior.membership_sha256<>mh OR prior.source_records<>o.record_count THEN RAISE EXCEPTION 'conflicting membership replay'; END IF;
+  RETURN false;
+ END IF;
+ items:=p_membership::jsonb;
+ IF jsonb_typeof(items)<>'array' OR jsonb_array_length(items) NOT BETWEEN 1 AND o.record_count THEN RAISE EXCEPTION 'invalid membership array'; END IF;
+ FOR item IN SELECT value FROM jsonb_array_elements(items) LOOP
+  IF (jsonb_typeof(item)='object' AND jsonb_typeof(item->'hour')='string' AND jsonb_typeof(item->'records')='number'
+   AND item->>'hour' COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:00:00Z$'
+   AND item->>'records' COLLATE "C" ~ '^[1-9][0-9]{0,6}$') IS NOT TRUE THEN RAISE EXCEPTION 'invalid hour membership'; END IF;
+  h:=(item->>'hour')::timestamptz;
+  n:=(item->>'records')::bigint;
+  IF h<>date_bin('1 hour',h,'2000-01-01 00:00:00+00'::timestamptz)
+   OR (last_h IS NOT NULL AND h<=last_h) OR n>o.record_count-total THEN RAISE EXCEPTION 'invalid membership order/count'; END IF;
+  total:=total+n; last_h:=h;
+  INSERT INTO archive_catalog.evidence_storage_catalog(hour_start,hour_end,storage_name)
+  VALUES(h,h+interval '1 hour','batch-'||to_char(h AT TIME ZONE 'UTC','YYYYMMDD-HH24MI'))
+  ON CONFLICT(hour_start) DO NOTHING;
+  SELECT cohort_id INTO STRICT cid FROM archive_catalog.evidence_storage_catalog WHERE hour_start=h;
+  INSERT INTO archive_catalog.cohort_original(cohort_id,original_key,record_count) VALUES(cid,p_key,n);
+ END LOOP;
+ IF total<>o.record_count THEN RAISE EXCEPTION 'incomplete original membership'; END IF;
+ INSERT INTO archive_catalog.membership_completion(original_key,algorithm,membership_sha256,source_records)
+ VALUES(p_key,'utc-hour-source-ordinal-v1',mh,total);
+ RETURN true;
+END;
+$$;
+
+CREATE FUNCTION archive_catalog.register_verified(p_manifest text,p_completion text,p_proof text,p_membership text)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,archive_catalog AS $
+DECLARE inserted boolean; indexed boolean;
+BEGIN
+ inserted:=archive_catalog.register_original(p_manifest,p_completion,p_proof);
+ indexed:=archive_catalog.register_membership((p_manifest::jsonb->>'key')::archive_catalog.sha256,p_membership);
+ RETURN inserted OR indexed;
+END;
+$;
+
+CREATE VIEW archive_catalog.hourly_archive_inventory AS
+SELECT h.cohort_id,h.storage_name,h.hour_start,h.hour_end,h.online_state,
+ count(m.original_key) AS original_count,coalesce(sum(m.record_count),0) AS indexed_source_records
+FROM archive_catalog.evidence_storage_catalog h LEFT JOIN archive_catalog.cohort_original m USING(cohort_id)
+GROUP BY h.cohort_id;
+CREATE VIEW archive_catalog.original_lookup AS
+SELECT o.original_key,o.sensor_id,o.stream,o.wire_batch_id,o.archive_locator,o.original_sha256,o.record_count,
+ o.manifest_sha256,o.encoded_sha256,o.encoded_bytes,
+ (m.original_key IS NOT NULL) AS membership_complete,
+ a.state AS archive_availability
+FROM archive_catalog.archive_original o
+LEFT JOIN archive_catalog.membership_completion m USING(original_key)
+LEFT JOIN LATERAL (SELECT state FROM archive_catalog.archive_availability_event e WHERE e.original_key=o.original_key ORDER BY event_id DESC LIMIT 1) a ON true;
+REVOKE ALL ON ALL TABLES IN SCHEMA archive_catalog FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA archive_catalog FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA archive_catalog FROM PUBLIC;
+
  AND r->>'format'='pathfinder-receiver-ready-v1'
  AND r->'already_preserved'='false'::jsonb
  AND k=encode(sha256(convert_to('pathfinder-receiver-ready-v1','UTF8')||decode('00','hex')||convert_to(r->>'sensor_id','UTF8')||decode('00','hex')||convert_to(r->>'stream','UTF8')||decode('00','hex')||convert_to(r->>'batch_id','UTF8')),'hex')
