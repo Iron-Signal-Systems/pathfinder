@@ -157,6 +157,9 @@ func run()error{
    if did||e!=nil{return did,e}
    sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,min(fc.Correlation.BatchRecords,4096))
    if did{_ = log.Encode(map[string]any{"State":"SOURCE_HISTORY_RECLAIMED","Receipt":sourceResult})}
+   if did||e!=nil{return did,e}
+   artifactResult,did,e:=m.RetireArtifact(q,runner.Store,rc.ReceiptDir,fc.RetentionDays.SourceArtifacts)
+   if did{_ = log.Encode(map[string]any{"State":"ARTIFACT_RETIREMENT","ArtifactID":artifactResult.ArtifactID,"Phase":artifactResult.State,"StoredBytes":artifactResult.Receipt.StoredBytes})}
    if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}
    return did,e
   }
