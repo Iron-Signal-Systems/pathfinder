@@ -1,8 +1,8 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`, plus unregistered candidate migration 0015 (not deployed). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
+**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`, plus unregistered candidate migrations 0015–0016 (not deployed). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
-**Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
+**Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0016 unregistered candidate steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
 ## Data model boundaries
 
@@ -660,7 +660,7 @@ Observation is flat with the primary key, unique `(batch_id, record_ordinal, obs
 
 ## Candidate protocol extension (not deployed)
 
-These tables are sparse typed children of the existing observation key. The control root exists only when a wire extension exists; its selected kind and child counts are proof obligations for A/B. Arbitrary UTF-8 protocol text is stored as bytea to preserve embedded NUL; hex fields store original decoded octets. Scalar arrays are native typed arrays; repeated structured records have ordinal-keyed tables. A required list count is NULL for a nil list and zero for an initialized empty list. Optional list omission is normalized to zero. Nullable embedded fields require their explicit presence flags to reconstruct the source. DHCPv6 recursive typed message and option tables remain pending. No runtime grants or reporting indexes are enabled by this migration.
+These tables are sparse typed children of the existing observation key. The control root exists only when a wire extension exists; its selected kind and child counts are proof obligations for A/B. Arbitrary UTF-8 protocol text is stored as bytea to preserve embedded NUL; hex fields store original decoded octets. Scalar arrays are native typed arrays; repeated structured records have ordinal-keyed tables. A required list count is NULL for a nil list and zero for an initialized empty list. Optional list omission is normalized to zero. Nullable embedded fields require their explicit presence flags to reconstruct the source. DHCPv6 recursive typed message and option tables are defined in 0016. No runtime grants or reporting indexes are enabled by this migration.
 
 ### `pathfinder.sensor_observation_control` — migration 0015
 
@@ -1211,3 +1211,47 @@ These tables are sparse typed children of the existing observation key. The cont
 | `participant_state` | `integer` | Nullable | LACPParticipant.State |
 | `collector_max_delay` | `integer` | Nullable | LACPTLV.CollectorMaxDelay |
 
+
+### `pathfinder.sensor_observation_dhcp_v6` — migration 0016
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `message_ordinal` | `integer` | Required | Zero-based message preorder; root is zero |
+| `parent_message_ordinal` | `integer` | Nullable | Message containing the relay option |
+| `parent_option_ordinal` | `integer` | Nullable | Option carrying this relay message |
+| `state` | `text` | Required | Message decode state |
+| `message_type` | `integer` | Nullable | Observed DHCPv6 message type |
+| `transaction_id` | `integer` | Nullable | Observed unsigned 24-bit transaction ID |
+| `relay_present` | `boolean` | Required | Relay header presence |
+| `relay_hop_count` | `integer` | Nullable | Observed relay hop count |
+| `relay_link_address` | `inet` | Nullable | Relay link address |
+| `relay_peer_address` | `inet` | Nullable | Relay peer address |
+| `option_count` | `integer` | Nullable | Top-level option count; NULL represents required nil list |
+
+### `pathfinder.sensor_observation_dhcp_v6_option` — migration 0016
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `message_ordinal` | `integer` | Required | Owning DHCPv6 message preorder |
+| `option_ordinal` | `integer` | Required | Zero-based option preorder within its message |
+| `parent_option_ordinal` | `integer` | Nullable | Containing option within the same message; NULL for top-level option |
+| `sibling_ordinal` | `integer` | Required | Zero-based position in the original containing option list |
+| `code` | `integer` | Required | Observed option code |
+| `length` | `integer` | Required | Observed option body length |
+| `state` | `text` | Required | Option decode state |
+| `identifier_hex` | `bytea` | Nullable | Original client/server identifier octets |
+| `iaid` | `bigint` | Nullable | Observed unsigned identity association ID |
+| `t1` | `bigint` | Nullable | Renewal timer in seconds |
+| `t2` | `bigint` | Nullable | Rebinding timer in seconds |
+| `preferred_lifetime` | `bigint` | Nullable | Observed preferred lifetime in seconds |
+| `valid_lifetime` | `bigint` | Nullable | Observed valid lifetime in seconds |
+| `prefix_length` | `integer` | Nullable | Observed delegated prefix length |
+| `addresses` | `inet[]` | Nullable | Ordered address or prefix claims; NULL represents omitted list |
+| `status_code` | `integer` | Nullable | Observed status code |
+| `requested_options` | `integer[]` | Nullable | Ordered requested option codes; NULL represents omitted list |
+| `child_count` | `integer` | Required | Number of immediate nested options; zero represents omitted list |
+| `relay_message_present` | `boolean` | Required | Nested relay message presence |

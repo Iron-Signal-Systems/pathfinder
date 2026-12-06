@@ -260,11 +260,31 @@ Native inet/macaddr, unsigned-range integer/bigint, boolean, bytea and typed
 arrays preserve source fields without generic JSON or EAV. Arbitrary protocol
 text bytes are not silently stripped or sanitized to fit PostgreSQL text.
 A/B must enforce exact counts, presence and no extra rows. The recursive DHCPv6
-message/option tables are not in this migration yet. Candidate migration is
+message/option tables are supplied by migration 0016. Candidate migration is
 unregistered, isolated-clone-only and does not enable V7 batch admission.
 No reporting indexes or runtime grants are added. Correlation consumes verified
 typed evidence through a separate governed projection, not inferred columns
 in these tables. Retention integration must remove descendants in FK order.
+
+## DHCPv6 relational tree
+
+Migration 0016 completes the candidate typed table roster (34 new tables
+in total). Each observation has a root DHCPv6 message at ordinal zero.
+Nested relay messages have compact message ordinals and parent message/option
+references. Options have an ordinal within their message, a nullable parent
+option and original sibling ordinal. Every message and option is stored
+once; no repeated ancestor paths, recursive JSON or separate table per depth.
+The two tables retain DUID octets, IAID, timers, addresses, prefixes, status,
+requested options and exact relay context. Required nil vs empty option lists
+use nullable message counts; optional empty lists use canonical omission.
+All unsigned lifetimes fit bigint, including infinity. Parent and message
+FKs prevent cross-observation links; only the relay back-reference is deferred
+to permit bulk message then option COPY in one transaction. A and B must
+prove exact ordering, child counts, root and relay multiplicity, and typed
+values. No secondary indexes, runtime grants or V7 batch admission changes.
+Retention must delete the whole affected tree transactionally. The schema
+dictionary checker now includes digits in table names (DHCPv4 and DHCPv6).
+SQL execution and live storage admission are not yet performed.
 
 ## Acceptance
 
