@@ -10,6 +10,8 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
+ v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
 )
 
 func TestLateSelection(t *testing.T){
@@ -39,4 +41,24 @@ func TestLateSelection(t *testing.T){
  if e=os.WriteFile(filepath.Join(ready,key+".ndjson"),append([]byte(nil),raw[:len(raw)-1]...),0640);e!=nil{t.Fatal(e)}
  if e=os.Chmod(filepath.Join(ready,key+".ndjson"),0440);e!=nil{t.Fatal(e)}
  if invalid,e:=selectLateOriginal(context.Background(),ready,key,sensor,floor,nil);e==nil||invalid!=(LateSelection{}){t.Fatal("corrupt original accepted",invalid,e)}
+}
+
+func TestLateSelectionV6(t *testing.T){
+ ready:=filepath.Join(t.TempDir(),"ready")
+ if e:=os.Mkdir(ready,0750);e!=nil{t.Fatal(e)}
+ s,e:=sensoringest.OpenReadyCustodyV6(ready);if e!=nil{t.Fatal(e)}
+ floor:=time.Date(2026,12,5,0,0,0,0,time.UTC)
+ sensor:=LiveSensor{SensorID:"test",SensorUUID:"00000000-0000-0000-0000-000000000001"}
+ var payload []byte
+ for _,offset:=range []time.Duration{-time.Nanosecond,0,time.Nanosecond}{
+  o:=v5.New();o.SensorID=sensor.SensorID;o.ObservedAt=floor.Add(offset);o.Observed.Network.Protocol="tcp"
+  raw,e:=v6.Encode(o);if e!=nil{t.Fatal(e)}
+  payload=append(payload,raw...);payload=append(payload,'\n')
+ }
+ batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"mixed-v6",Payload:payload}
+ if _,e=s.Preserve(batch);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ var ordinals []int
+ got,e:=selectLateOriginal(context.Background(),ready,key,sensor,floor,func(i int,_ []byte)error{ordinals=append(ordinals,i);return nil})
+ if e!=nil||got.OriginalRecords!=3||got.ExpiredRecords!=1||got.RetainedRecords!=2||!reflect.DeepEqual(ordinals,[]int{2,3})||!got.RetainedFirst.Equal(floor)||!got.RetainedLast.Equal(floor.Add(time.Nanosecond)){t.Fatalf("exact V6 cutoff: %+v %v %v",got,ordinals,e)}
 }
