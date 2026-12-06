@@ -346,6 +346,19 @@ encoding now escapes invalid UTF-8 as the standard JSON encoder does.
 A static branch check matched all 34 SQL table column lists to the A
 projection roster; Go compilation and PostgreSQL execution remain open.
 
+## Candidate direct validation path
+
+V7 receiver validation and A now share a direct typed compact ASCII decoder.
+The base prefix reuses the existing V6 plain parser; the generated control
+parser consumes the typed field roster in canonical order, rejects duplicate,
+unknown, missing, optional-null and redundant-empty fields, and bounds
+recursive descent. The common path skips whole-record JSON validation and
+re-encoding. Uncommon escaped/non-ASCII/enrichment inputs still use the
+strict reference boundary. B retains its independent standard-library
+oracle. Parity, malformed-prefix, fuzz and allocation/throughput benchmark
+tests are committed; results have not been measured. No live READY admission,
+schema version gate or deployed sensor configuration is changed.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

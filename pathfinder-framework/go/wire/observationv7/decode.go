@@ -29,18 +29,40 @@ func DecodeResolved(raw []byte,expectedSensorID string)(ResolvedRecord,error){
  return v.Decode(raw,expectedSensorID)
 }
 func(v *Validator) Decode(raw []byte,expectedSensorID string)(ResolvedRecord,error){
+ if r,ok:=decodePlainRecord(raw);ok{return resolveCandidate(r,expectedSensorID)}
+ return v.decodeReference(raw,expectedSensorID)
+}
+
+// The ASCII fast path decodes directly into owned typed fields and
+// checks canonical field spelling/order as it reads. No whole-record
+// JSON grammar scan or re-encoding for ordinary or plain control records.
+func decodePlainRecord(raw []byte)(Record,bool){
+ b,n,ok:=v6.DecodePlainBasePrefix(raw);if !ok{return Record{},false}
+ r:=Record{Record:b}
+ if bytes.HasPrefix(raw[n:],[]byte(",\"control\":")){
+  n+=len(",\"control\":")
+  c,k,ok:=protocol.DecodePlainControl(raw[n:]);if !ok{return Record{},false}
+  r.Control=&c;n+=k
+ }
+ return r,n+1==len(raw)&&raw[n]=='}'
+}
+
+func(v *Validator) decodeReference(raw []byte,expectedSensorID string)(ResolvedRecord,error){
  var r Record
  if len(raw)==0||len(raw)>MaxRecordBytes||!boundedJSONDepth(raw){return ResolvedRecord{},errors.New("v7 invalid record size or depth")}
  // Decode the complete typed structure once; comparison below rejects
  // unknown, missing, duplicate, reordered and null-substituted fields.
  if err:=json.Unmarshal(raw,&r);err!=nil{return ResolvedRecord{},fmt.Errorf("v7 decode: %w",err)}
- if r.SchemaVersion!=Version{return ResolvedRecord{},errors.New("v7 unsupported version")}
- if r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord||(expectedSensorID!=""&&r.SensorID!=expectedSensorID){return ResolvedRecord{},errors.New("v7 invalid sensor identity")}
- if err:=validateControl(r);err!=nil{return ResolvedRecord{},err}
  canonical,err:=AppendCanonical(v.scratch[:0],r)
  if err!=nil{return ResolvedRecord{},err}
  v.scratch=canonical[:0]
  if !bytes.Equal(raw,canonical){return ResolvedRecord{},errors.New("v7 noncanonical complete record")}
+ return resolveCandidate(r,expectedSensorID)
+}
+func resolveCandidate(r Record,expectedSensorID string)(ResolvedRecord,error){
+ if r.SchemaVersion!=Version{return ResolvedRecord{},errors.New("v7 unsupported version")}
+ if r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord||(expectedSensorID!=""&&r.SensorID!=expectedSensorID){return ResolvedRecord{},errors.New("v7 invalid sensor identity")}
+ if err:=validateControl(r);err!=nil{return ResolvedRecord{},err}
  base,unknown,noRecord,err:=v6.ResolveOwnedBase(r.Record)
  if err!=nil{return ResolvedRecord{},err}
  return ResolvedRecord{Base:base,Control:r.Control,UnknownText:unknown,NoRecordText:noRecord},nil
