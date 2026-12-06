@@ -27,20 +27,23 @@ func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(b
  // the scheduler session lock uses a positive key. No UPDATE privilege
  // on the immutable candidate table is needed to serialize exact replay.
  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(-$1::bigint)",id);e!=nil{return false,e}
- var same bool
+ var same,pending bool
  var sensor,stream string
  var records int64
- if e=tx.QueryRow(ctx,`SELECT source_pin=$2::text::jsonb,source_pin->>'sensor_id',source_pin->>'stream',(source_pin->>'record_count')::bigint FROM correlation.original_candidate WHERE discovery_id=$1`,id,string(pin)).Scan(&same,&sensor,&stream,&records);e!=nil{return false,e}
+ var prior *string
+ // One indexed identity lookup after acquiring the original lock. The
+ // replay and pending state belong to this same transaction snapshot.
+ if e=tx.QueryRow(ctx,`SELECT c.source_pin=$2::text::jsonb,c.source_pin->>'sensor_id',c.source_pin->>'stream',
+ (c.source_pin->>'record_count')::bigint,p.result_sha256::text,q.discovery_id IS NOT NULL
+ FROM correlation.original_candidate c
+ LEFT JOIN correlation.projected_original p USING(discovery_id)
+ LEFT JOIN correlation.pending_original q USING(discovery_id)
+ WHERE c.discovery_id=$1`,id,string(pin)).Scan(&same,&sensor,&stream,&records,&prior,&pending);e!=nil{return false,e}
  if !same||records!=result.Records||(stream=="observations")!=(result.Coverage=="supported"){return false,errors.New("projection source or coverage conflict")}
- var prior string
- e=tx.QueryRow(ctx,"SELECT result_sha256 FROM correlation.projected_original WHERE discovery_id=$1",id).Scan(&prior)
- if e==nil{
-  if prior!=hash{return false,errors.New("conflicting projection replay")}
+ if prior!=nil{
+  if *prior!=hash{return false,errors.New("conflicting projection replay")}
   return false,tx.Commit(ctx)
  }
- if !errors.Is(e,pgx.ErrNoRows){return false,e}
- var pending bool
- if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM correlation.pending_original WHERE discovery_id=$1)",id).Scan(&pending);e!=nil{return false,e}
  if !pending{return false,errors.New("missing pending original")}
  if _,e=tx.Exec(ctx,`INSERT INTO correlation.projected_original(discovery_id,projection_version,result_sha256,source_records,coverage,contribution_rows) VALUES($1,$2,$3,$4,$5,$6)`,id,Version,hash,result.Records,result.Coverage,len(result.Rows));e!=nil{return false,e}
  if len(result.Rows)>0{
