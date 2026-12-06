@@ -16,5 +16,6 @@
   "batch_limit": 10000,
   "correlation_batches_per_pass": 128,
   "interval": "1m",
-  "pass_timeout": "50s"
+  "pass_timeout": "50s",
+  "max_expirations_per_pass": 0
 }
