@@ -111,3 +111,4 @@ jobs:
           pg -c "INSERT INTO pathfinder.sensor_batch SELECT (jsonb_populate_record(NULL::pathfinder.sensor_batch,to_jsonb(b)||jsonb_build_object('batch_id','00000000-0000-0000-0000-000000000016','wire_batch_id','retention-adjacent-001','record_count',1,'first_observed_at','2026-12-07 00:00:00+00','last_observed_at','2026-12-07 00:00:00+00'))).* FROM pathfinder.sensor_batch b WHERE wire_batch_id='retention-test-001'"
           pg -c "UPDATE pathfinder.sensor_observation SET batch_id='00000000-0000-0000-0000-000000000016',record_ordinal=1 WHERE observed_at='2026-12-07 00:00:00+00'"
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestExpirePostgres$' -v ./retention)
+          (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestProvisionPostgres$' -v ./retention)
