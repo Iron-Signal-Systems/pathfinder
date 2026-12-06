@@ -40,6 +40,12 @@ func RetiredComplete(directory,key string)(bool,error){
  for _,suffix:=range []string{".ready.json",".ndjson",".receipt.json"}{
   if _,e:=os.Lstat(filepath.Join(directory,key+suffix));e==nil{return false,nil}else if !errors.Is(e,os.ErrNotExist){return false,e}
  }
+ // An authorization without a post-unlink completion marker is still
+ // pending, even when the temporary names are already absent.
+ if _,e:=os.Lstat(filepath.Join(directory,RetiredDirectory,key+TieredAuthorizationSuffix));e==nil{
+  _,complete,e:=ReadTieredCleanupPins(directory,key)
+  return complete,e
+ }else if !errors.Is(e,os.ErrNotExist){return false,e}
  return true,nil
 }
 // EnableRetirement runs before HTTP admission. The dedicated receipt
@@ -100,6 +106,9 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
   if e=os.Remove(filepath.Join(s.directory,key+suffix));e!=nil&&!errors.Is(e,os.ErrNotExist){return false,e}
  }
  if e=syncDirectory(s.directory);e!=nil{return false,e}
+ if s.tiered!=nil{
+  if e=s.publishTieredCompletion(key,r);e!=nil{return false,e}
+ }
  return true,nil
 }
 // ReapVerified enumerates only pending B proofs, not historical receipts.

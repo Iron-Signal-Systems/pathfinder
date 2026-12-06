@@ -7,7 +7,6 @@ import (
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
- "errors"
  "fmt"
  "os"
  "path/filepath"
@@ -56,6 +55,7 @@ type tieredAuthorization struct {
  CompletionSHA256 string `json:"completion_sha256"`
  ArchiveProofSHA256 string `json:"archive_proof_sha256"`
  CatalogAckSHA256 string `json:"catalog_ack_sha256"`
+ MembershipSHA256 string `json:"membership_sha256"`
 }
 func tieredSHA(b []byte)string{h:=sha256.Sum256(b);return hex.EncodeToString(h[:])}
 
@@ -123,7 +123,7 @@ func(s *ReadyCustody)requireTieredProofs(key string,r ReadyReceipt,bExpected []b
  if ack.Format!="pathfinder-archive-catalog-registered-v1"||ack.Key!=key||ack.ManifestSHA256!=completion.ManifestSHA256||ack.ProofSHA256!=tieredSHA(pb)||ack.MembershipSHA256!=proof.MembershipSHA256{return ErrCustodyCorrupt}
  // Persist the policy epoch and exact evidence pins before any receipt
  // tombstone or payload unlink. Reconcile exact replay only.
- authorization:=tieredAuthorization{Policy:tieredEpoch,Key:key,ReceiptSHA256:receiptSHA,BSHA256:tieredSHA(b),CompletionSHA256:tieredSHA(cb),ArchiveProofSHA256:tieredSHA(pb),CatalogAckSHA256:tieredSHA(ab)}
+ authorization:=tieredAuthorization{Policy:tieredEpoch,Key:key,ReceiptSHA256:receiptSHA,BSHA256:tieredSHA(b),CompletionSHA256:tieredSHA(cb),ArchiveProofSHA256:tieredSHA(pb),CatalogAckSHA256:tieredSHA(ab),MembershipSHA256:proof.MembershipSHA256}
  data,e:=json.Marshal(authorization);if e!=nil{return e}
  root:=filepath.Join(s.directory,RetiredDirectory)
  path:=filepath.Join(root,key+TieredAuthorizationSuffix)
