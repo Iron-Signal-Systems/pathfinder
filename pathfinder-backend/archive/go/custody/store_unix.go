@@ -39,6 +39,7 @@ var (
 
 type Config struct {
  Root string
+ CompletionRoot string // optional for isolated library tests; required for ArchiveAndPublish
  ZstdPath string
  Level int
  MinFreeBytes uint64
@@ -122,6 +123,10 @@ func Open(cfg Config)(*Store,error){
  if cfg.ZstdPath==""{cfg.ZstdPath="/usr/bin/zstd"}
  if cfg.Level<archivecodec.MinLevel||cfg.Level>archivecodec.MaxLevel||cfg.MinFreeBytes==0||!filepath.IsAbs(cfg.ZstdPath)||filepath.Clean(cfg.ZstdPath)!=cfg.ZstdPath{return nil,errors.New("archive: invalid configuration")}
  if e:=canonicalDir(cfg.Root,0750);e!=nil{return nil,e}
+ if cfg.CompletionRoot!=""{
+  if e:=canonicalDir(cfg.CompletionRoot,0750);e!=nil{return nil,e}
+  if sameOrNested(cfg.Root,cfg.CompletionRoot){return nil,ErrConflict}
+ }
  lp:=filepath.Join(cfg.Root,".writer.lock")
  fd,e:=syscall.Open(lp,syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW,0600);if e!=nil{return nil,e}
  lock:=os.NewFile(uintptr(fd),lp)
@@ -139,6 +144,9 @@ func Open(cfg Config)(*Store,error){
  s:=&Store{cfg:cfg,stage:filepath.Join(cfg.Root,".staging"),version:version,lock:lock}
  if e=ensureDir(s.stage,0700);e!=nil{return nil,e}
  if e=s.recoverStaging();e!=nil{return nil,e}
+ if cfg.CompletionRoot!=""{
+  if e=recoverCompletionTemps(cfg.CompletionRoot);e!=nil{return nil,e}
+ }
  success=true
  return s,nil
 }
@@ -228,13 +236,18 @@ func verifyExisting(ctx context.Context,codec,dir,key,receiptSHA string)(Manifes
 // Existing immutable objects are checked, never recompressed/replaced when
 // an operator changes the compression level.
 func(s *Store)Archive(ctx context.Context,ready,key string)(Manifest,error){
+ s.mu.Lock();defer s.mu.Unlock()
+ return s.archiveLocked(ctx,ready,key)
+}
+
+// archiveLocked requires the store mutex and exclusive writer lock.
+func(s *Store)archiveLocked(ctx context.Context,ready,key string)(Manifest,error){
  var zero Manifest
  if ctx==nil||!validKey(key){return zero,ErrConflict}
- s.mu.Lock();defer s.mu.Unlock()
  if s.lock==nil{return zero,errors.New("archive: store closed")}
  if e:=ctx.Err();e!=nil{return zero,e}
  if e:=canonicalDir(ready,0750);e!=nil{return zero,e}
- if sameOrNested(ready,s.cfg.Root){return zero,ErrConflict}
+ if sameOrNested(ready,s.cfg.Root)||(s.cfg.CompletionRoot!=""&&sameOrNested(ready,s.cfg.CompletionRoot)){return zero,ErrConflict}
  r,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{return zero,e}
  if e=validateReceipt(key,r);e!=nil{return zero,e}
  rd,e:=receiptDigest(r);if e!=nil{return zero,e}
