@@ -59,7 +59,7 @@ func provisionObservationDay(ctx context.Context,conn *pgx.Conn,spaces map[strin
  if unsafe{return false,errors.New("unsupported observation partition topology")}
  end:=day.AddDate(0,0,1)
  find:=func()(bool,error){
-  inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return false,e}
+  inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
   for _,g:=range inv.Candidates{
    if g.Family!="observations"||!g.Start.Before(end)||!day.Before(g.End){continue}
    if !g.Start.Equal(day)||!g.End.Equal(end)||!g.PlacementOK||g.Tier!=Fast{return false,errors.New("overlapping or incomplete FAST observation cohort")}
