@@ -16,7 +16,7 @@ GRANT CONNECT,TEMP ON DATABASE pathfinder_correlation TO pathfinder_correlation_
 GRANT CONNECT ON DATABASE pathfinder_correlation TO pathfinder_correlation_reader;
 ```
 
-Apply correlation SQL 0001 through 0004 as the NOLOGIN owner, each in a transaction. Revoke PUBLIC CONNECT on unrelated databases and enforce pg_hba and network isolation. Apply archive SQL 0003/0004 separately on the archive catalog after approval; do not reapply migrations blindly. The existing archive reader login is the only catalog identity permitted. No role memberships, owner rights, DDL or superuser grants for either runtime identity. The reporting role can read only relationship activity and coverage views.
+Apply correlation SQL 0001 through 0005 as the NOLOGIN owner, each in a transaction. Revoke PUBLIC CONNECT on unrelated databases and enforce pg_hba and network isolation. Apply archive SQL 0003/0004 separately on the archive catalog after approval; do not reapply migrations blindly. The existing archive reader login is the only catalog identity permitted. No role memberships, owner rights, DDL or superuser grants for either runtime identity. The reporting role can read only relationship activity and coverage views.
 
 ## Filesystem and service
 
@@ -29,7 +29,8 @@ Provision pfcorrelation as a dedicated non-root account, with access to the exis
   "archive_root": "/mnt/correlation-cold",
   "ready_root": "/mnt/correlation-ready",
   "zstd": "/usr/local/bin/zstd",
-  "workers": 2,
+  "workers": 6,
+  "disable_stage_analysis": true,
   "max_relationship_keys": 250000,
   "discovery_idle_ms": 5000,
   "projection_idle_ms": 5000,
@@ -45,7 +46,7 @@ Provision trusted CA files and matching certificate names or an explicitly appro
 - Confirm restricted accounts cannot access SoR or unrelated databases.
 - Test actual service start/stop/restart, process identity, and log permissions.
 - Run a native end-to-end fixture and independently compare relationships, hourly counts and evidence lineage.
-- Measure WORK capacity, COLD read rate, CPU, memory, backlog and ingestion impact with one and two workers before increasing concurrency.
+- Measure WORK capacity, COLD read rate, CPU, memory, backlog and ingestion impact on real traffic. Use the accepted six-worker configuration as the starting performance reference; reduce concurrency if operational contention requires it.
 
 ## Isolated C220 native acceptance package
 
@@ -207,3 +208,7 @@ W6 FF70 is the working candidate: 6.08% faster than matched W6 default, 40.04% H
 ### CORR-RP9 extended workload and host headroom
 
 User objective: sustain at least 50000 source records/sec on the older C220 while leaving substantial system headroom for other services. No 100k acceptance requirement. Keep RP8 W6 FF70 and full-key reporting indexes, unchanged projection executable behavior, per-original durability and the same mixed fixture distribution. Run CORRELATION_PROFILE=rp9, fresh ID rp9, one trial only: 3200 observation originals of 5000 records plus one unsupported identity, 16000001 source records. This is sixteen times the previous workload, roughly five minutes at the observed rate, not a guaranteed five-minute or continuous-live acceptance test. Fixture generator allows this one expanded size only; independent oracle preserves unique names beyond seven digits. Test FAST and WORK quotas 24G each, COLD 8G, jail 2G; require 32 GiB free per pool, no changes to live datasets or hardware allocations. Larger quotas are safety ceilings for the larger synthetic fixture and oracle, not preallocation. Timeout 1200 seconds for the projection stage. Archive preparation and oracle/restart checks are outside projection timing. Record committed-record windows approximately every ten seconds, host CPU/memory/swap (vmstat and swapinfo), extended physical-device I/O (iostat), host CPU mean/peak and intervals above the provisional 60% threshold, baseline before the workload, and existing database counters. Host CPU includes concurrent services. Raw host samples retained on WORK and printed after the trial. Report projection rate, device utilization and headroom together; do not infer production or sustained mixed-service capacity from a short isolated test. If actual rate is below target or host resource pressure is excessive, use evidence for targeted remediation. 60% host CPU is a proposed review threshold, not an operator-approved hard gate. No benchmark-only schema variants have yet been made canonical.
+
+### CORR-RP9 native extended acceptance (2026-12-06, C220)
+
+Source `1e2514a645d73615bd57f61191f4e9f6245e1fa0`; manifest `80b26b5b611f5db022f294a3e102c41f01624478ecf7ba9d0400748f46e3f0ba`. Accepted synthetic throughput reference: 16,000,001 records, 3,201 originals, six workers, fillfactor 70, full reporting indexes, stage analysis disabled, 128 MiB shared buffers, synchronous commits. Monotonic 275.579837583 seconds, 58,059.40 records/sec, 26 of 27 full ten-second windows above 50k; minimum full window 49,500, peak 64,500. Final seven-second drain 44,285.71. Host CPU 252 samples, mean 18.33%, peak 26%, zero intervals above 60%; no configured swap in swapinfo output. Process CPU 707.47 seconds, RSS 40,436 KiB, zero process swaps. Cluster WAL delta 10,059,710,777 bytes, DB growth 4,089,413,632 bytes; database hits 281,890,667, reads 844,744, zero temp files/deadlocks. 6,528,000 contribution rows, 4,800,540 hourly rows, 4,800,270 relationships; exact independent oracle passed twice and clean restart. Hourly updates 1,727,460, HOT 1,512,437, new-page 215,023, estimated dead tuples zero at final sample. Name full-key index fetched precisely 6,528,000 tuples in 6,528,000 scans. All archive functional checks passed (B simulated). Preserve existing fixture datasets and catalog under rp9; do not regenerate or destroy. No claim of live multi-service acceptance or cold-cache capacity. Source migration 0005 promotes identical validated indexes and fillfactor; package includes migration, FF70 trial uses it directly, runtime config explicitly opts into accepted settings. Operational provisioning still requires cross-jail identity, read-only mounts, network and TLS checks; no changes to immutable SoR. Future SoR review must be separate and read-only initially. No further synthetic performance optimization unless real evidence warrants it; small regression tests remain required.
