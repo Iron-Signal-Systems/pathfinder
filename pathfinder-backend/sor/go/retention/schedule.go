@@ -37,6 +37,7 @@ func(s MaintenanceSettings) spaces()(map[string]Tier,error){
 type MaintenanceReport struct{
  Provisioned int
  ConntrackProvisioned int
+ ControlProvisioned bool
  Moved []MoveRequest
  Blocked []string
  ExpirationDue int
@@ -90,6 +91,7 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  if _,ok:=ctx.Deadline();!ok{return out,errors.New("bounded maintenance context required")}
  out.Provisioned,e=ProvisionObservations(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
  out.ConntrackProvisioned,e=ProvisionConntrack(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
+ out.ControlProvisioned,e=processControlDemand(ctx,conn,spaces);if e!=nil{return out,e}
  tx,e:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return out,e}
  defer tx.Rollback(context.Background())
  for _,q:=range []string{"SET LOCAL timezone='UTC'","SET LOCAL datestyle='ISO, YMD'","SET LOCAL statement_timeout='15s'","SET LOCAL lock_timeout='2s'"}{
