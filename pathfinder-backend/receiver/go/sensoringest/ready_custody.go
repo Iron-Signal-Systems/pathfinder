@@ -48,6 +48,7 @@ const ReadyHintFilename = "ready-hints.log"
 type ReadyCustody struct {
     directory string
     allowV6 bool
+    allowV7 bool
     hintMu sync.Mutex
     hintFailed bool
     retireMu sync.RWMutex
@@ -69,6 +70,13 @@ func OpenReadyCustody(directory string)(*ReadyCustody,error){
 func OpenReadyCustodyV6(directory string)(*ReadyCustody,error){
  s,err:=OpenReadyCustody(directory);if err!=nil{return nil,err}
  s.allowV6=true
+ return s,nil
+}
+
+// OpenReadyCustodyV7 permits V7 only on the bounded streaming bulk path.
+func OpenReadyCustodyV7(directory string)(*ReadyCustody,error){
+ s,err:=OpenReadyCustodyV6(directory);if err!=nil{return nil,err}
+ s.allowV7=true
  return s,nil
 }
 
