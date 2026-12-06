@@ -29,7 +29,7 @@ type Config struct{
  // Unrecognized errors use retryable_error.
  Classify func(error)string
 }
-type result struct{job Job; complete,changed bool; err error}
+type result struct{job Job; complete,changed,closed bool; err error}
 
 func retryDelay(attempt int64,outcome string)time.Duration{
  base,capDelay:=5*time.Second,5*time.Minute
@@ -104,8 +104,9 @@ func Run(ctx context.Context,dispatch *pgx.Conn,workers []*pgx.Conn,cfg Config,p
      c,stop:=context.WithTimeout(run,cfg.JobTimeout)
      complete,changed,e:=project(c,db,j.ID,j.Pin)
      stop()
-     if db.IsClosed(){e=fmt.Errorf("worker connection closed: %v",e)}
-     select{case results<-result{j,complete,changed,e}:case <-run.Done():return}
+     closed:=db.IsClosed()
+     if closed{e=fmt.Errorf("worker connection closed: %v",e)}
+     select{case results<-result{j,complete,changed,closed,e}:case <-run.Done():return}
     }
    }
   }(db)
@@ -132,7 +133,7 @@ func Run(ctx context.Context,dispatch *pgx.Conn,workers []*pgx.Conn,cfg Config,p
    if timer!=nil{timer.Stop()}
    delete(active,r.job.ID)
    if ctx.Err()!=nil{return nil}
-   for _,db:=range workers{if db.IsClosed(){return errors.New("projection worker connection lost; supervisor restart required")}}
+   if r.closed{return errors.New("projection worker connection lost; supervisor restart required")}
    ev:=Event{ID:r.job.ID,Changed:r.changed,Err:r.err}
    if r.err==nil&&r.complete{
     ev.Outcome="projected"
