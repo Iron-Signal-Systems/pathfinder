@@ -34,43 +34,7 @@ var invalid=errors.New("invalid or unsupported observable")
 var labelRE=regexp.MustCompile("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 var cveRE=regexp.MustCompile("^CVE-[0-9]{4}-[0-9]{4,}$")
 var decimalRE=regexp.MustCompile("^[0-9]+$")
-var uriChars=regexp.MustCompile(`^[A-Za-z0-9:/?#\[\]@!var uriChars=regexp.MustCompile("^[A-Za-z0-9:/?#\\[\\]@!var localRE='()*+,;=._~%\\-]+$")'()*+,;=._~%\-]+// Package observable supplies deterministic typed normalization. It never
-// resolves DNS, contacts URLs, infers relationships, or assigns maliciousness.
-package observable
-
-import (
- "crypto/sha256"
- "encoding/hex"
- "errors"
- "net/netip"
- "net/url"
- "regexp"
- "strconv"
- "strings"
-)
-
-// Profile versions the canonical identity rules. Changing equivalence rules
-// requires a new profile, not a rewrite of stored historical values.
-const Profile = "optic-native-v1"
-type Kind string
-const (
- IP Kind="IP_ADDRESS"
- Network Kind="NETWORK_RANGE"
- Endpoint Kind="ENDPOINT"
- Domain Kind="DOMAIN"
- URL Kind="URL"
- FileHash Kind="FILE_HASH"
- Certificate Kind="CERTIFICATE_SHA256"
- CVE Kind="CVE"
- ASN Kind="ASN"
- Email Kind="EMAIL"
-)
-const UnknownProtocol int16=-1
-var invalid=errors.New("invalid or unsupported observable")
-var labelRE=regexp.MustCompile("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
-var cveRE=regexp.MustCompile("^CVE-[0-9]{4}-[0-9]{4,}$")
-var decimalRE=regexp.MustCompile("^[0-9]+$")
-)
+var uriChars=regexp.MustCompile(`^[A-Za-z0-9:/?#\[\]@!$&'()*+,;=._~%\-]+$`)
 var localRE=regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_\x60{|}~.-]+$")
 
 // Value is immutable and comparable. Only normalization constructors can
