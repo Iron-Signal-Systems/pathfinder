@@ -83,3 +83,16 @@ func TestDeliveryExactReceiptAndReplay(t *testing.T){
     if _,e=NewClient("http://example.com"+BatchPath,"example.com",roots,pair,time.Second);e==nil{t.Fatal("HTTP accepted")}
     if _,e=NewClient(srv.URL+BatchPath,"example.com",nil,pair,time.Second);e==nil{t.Fatal("implicit roots accepted")}
 }
+
+func TestCandidateReleaseMetadataDoesNotAuthorizeTransport(t *testing.T){
+ raw:=[]byte("{}\n")
+ d:=Descriptor{SensorID:"Gateway",Stream:"observations",SchemaVersion:CandidateObservationVersion,BatchID:"candidate",PayloadBytes:len(raw),PayloadSHA256:digest(raw),RecordCount:1,Encoding:"identity",EncodedBytes:len(raw),EncodedSHA256:digest(raw)}
+ if err:=d.validate();err!=nil{t.Fatal("local release metadata rejected",err)}
+ if _,_,err:=Seal(d.SensorID,d.Stream,d.SchemaVersion,d.BatchID,raw);err==nil{t.Fatal("generic transport sealing accepted candidate")}
+ if _,_,err:=sealVerifiedRelease(d,raw);err==nil{t.Fatal("release transport sealing accepted candidate")}
+ called:=false
+ client:=&Client{http:&http.Client{Transport:roundTripCandidate(func(r *http.Request)(*http.Response,error){called=true;return nil,errors.New("unexpected transport")})},endpoint:"https://receiver.invalid"+BatchPath}
+ if _,err:=client.Deliver(context.Background(),d,raw);err==nil||called{t.Fatal("candidate reached network",err)}
+}
+type roundTripCandidate func(*http.Request)(*http.Response,error)
+func(f roundTripCandidate)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}

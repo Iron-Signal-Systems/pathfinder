@@ -107,6 +107,8 @@ func (d Descriptor) validate() error {
 // The receiver validates the actual source schema and identity of every record.
 func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
     var d Descriptor
+    // Local candidate release metadata is not transport admission.
+    if stream=="observations"&&version==CandidateObservationVersion{return d,nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
         return d,nil,errors.New("sender: invalid NDJSON batch length")
     }
@@ -127,6 +129,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
+    if d.Stream=="observations"&&d.SchemaVersion==CandidateObservationVersion{return Descriptor{},nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
     gz,e:=gzip.NewWriterLevel(&buf,gzip.BestSpeed)
