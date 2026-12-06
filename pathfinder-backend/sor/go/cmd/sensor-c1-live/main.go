@@ -5,6 +5,7 @@ import(
  "fmt"
  "os"
  "os/signal"
+ "strings"
  "syscall"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorc1"
@@ -27,6 +28,10 @@ func main(){
  flag.StringVar(&o.VerificationRoot,"verified-dir","","B-only proof publication directory; empty disables retirement")
  flag.BoolVar(&o.ExpirationDisposition,"expiration-disposition",false,"B-only disposition of independently verified wholly expired originals")
  flag.BoolVar(&o.MixedAdmission,"mixed-retention-admission",false,"enable bounded mixed-age relational admission and independent verification")
+ flag.Func("sensor", "registered sensor key=UUID (repeat for shared roster; exclusive with legacy flags)",func(s string)error{
+  key,uuid,ok:=strings.Cut(s,"=");if !ok||key==""||uuid==""{return fmt.Errorf("sensor must be key=UUID")}
+  o.Sensors=append(o.Sensors,sensorc1.LiveSensor{SensorID:key,SensorUUID:uuid});return nil
+ })
  flag.Parse()
  fixed,adaptive:=false,false
  flag.Visit(func(f *flag.Flag){switch f.Name{case "workers":fixed=true;case "min-workers","max-workers":adaptive=true}})
