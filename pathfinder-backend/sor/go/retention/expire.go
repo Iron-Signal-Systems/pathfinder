@@ -54,6 +54,12 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  if stream==sensoringest.Conntrack{root="sensor_conntrack_event";parents=[]string{root}}
  var lockedStream string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream=$1 FOR UPDATE",r.Family).Scan(&lockedStream);e!=nil{return e}
+ if stream==sensoringest.Observations{
+  roster,_,err:=controlInventoryRoster(ctx,tx,maxRetentionLeaves);if err!=nil{return err}
+  // Conntrack is a separate stream; lock only observation parents.
+  parents=parents[:0]
+  for _,n:=range roster{if n!="sensor_conntrack_event"{parents=append(parents,n)}}
+ }
  for _,parent:=range parents{
   if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",parent}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
  }
@@ -74,7 +80,7 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  OR (pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$ AND NOT ($2 AND pg_get_expr(c.relpartbound,c.oid)='DEFAULT'))))`,parents,stream==sensoringest.Conntrack).Scan(&unsafe);e!=nil{return e}
  if unsafe{return errors.New("unclassified partition blocks expiration")}
  if stream==sensoringest.Conntrack{if e=checkEmptyConntrackDefault(ctx,tx);e!=nil{return e}}
- inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
+ inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return e}
  var g *Candidate
  for i:=range inv.Candidates{
   v:=&inv.Candidates[i]
@@ -123,7 +129,7 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  if _,e=tx.Exec(ctx,"DROP TABLE "+leaf+" RESTRICT");e!=nil{return e}
  tag,e:=tx.Exec(ctx,"UPDATE pathfinder.sensor_retention_floor SET admitted_from=$1 WHERE stream=$3 AND admitted_from <= $2",r.End.UTC(),r.Start.UTC(),r.Family);if e!=nil{return e}
  if tag.RowsAffected()!=1{return errors.New("admission floor update failed")}
- after,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
+ after,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return e}
  for _,v:=range after.Candidates{
   if v.Family==r.Family&&v.Start.Before(r.End){return errors.New("expired cohort still present")}
  }
