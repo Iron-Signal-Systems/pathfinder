@@ -146,6 +146,12 @@ func run()error{
     if did{_ = log.Encode(map[string]any{"State":"PROJECTION_EXPIRED","Receipt":result})}
     if did||e!=nil{return did,e}
    }
+   if rc.Projection!=nil{
+    v:=rc.Projection
+    result,did,e:=m.ExpireFinding(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.Assessments,min(fc.Correlation.BatchRecords,4096))
+    if did{_ = log.Encode(map[string]any{"State":"FINDING_RETENTION","Receipt":result})}
+    if did||e!=nil{return did,e}
+   }
    result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
    if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
    if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}

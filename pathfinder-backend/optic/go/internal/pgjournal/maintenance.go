@@ -2,7 +2,7 @@ package pgjournal
 import("context";"database/sql";"errors")
 type MaintenanceJournal struct{DB *sql.DB}
 type StageReclamation struct{JobID,Ordinal,Bytes int64}
-type ProjectionExpiration struct{Sequence int64;Records int}
+type ProjectionExpiration struct{Sequence int64;Records int;ReclaimedMatches int64}
 func(j MaintenanceJournal)ReclaimStage(ctx context.Context,days int)(StageReclamation,bool,error){
  var r StageReclamation
  if j.DB==nil||days<1||days>36500{return r,false,errors.New("invalid stage retention")}
@@ -13,7 +13,16 @@ func(j MaintenanceJournal)ReclaimStage(ctx context.Context,days int)(StageReclam
 func(j MaintenanceJournal)Expire(ctx context.Context,b ProjectionBinding,days int)(ProjectionExpiration,bool,error){
  var r ProjectionExpiration
  if j.DB==nil||days<1||days>36500{return r,false,errors.New("invalid observation retention")}
- e:=j.DB.QueryRowContext(ctx,"SELECT sequence,expired_records FROM optic_runtime.expire_projection_window($1,$2,$3::uuid,$4)",b.Authority,b.Scope,b.Epoch,days).Scan(&r.Sequence,&r.Records)
+ e:=j.DB.QueryRowContext(ctx,"SELECT sequence,expired_records,reclaimed_matches FROM optic_runtime.expire_projection_window($1,$2,$3::uuid,$4)",b.Authority,b.Scope,b.Epoch,days).Scan(&r.Sequence,&r.Records,&r.ReclaimedMatches)
  if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
- if r.Sequence<1||r.Records<1||r.Records>4096{return r,false,errors.New("invalid projection expiration receipt")};return r,true,nil
+ if r.Sequence<1||r.Records<0||r.Records>4096||r.ReclaimedMatches<0||r.ReclaimedMatches>4096||(r.Records==0&&r.ReclaimedMatches==0){return r,false,errors.New("invalid projection expiration receipt")};return r,true,nil
+}
+
+type FindingExpiration struct{FindingID,EvidenceRemoved,DecisionsRemoved int64;Finished bool}
+func(j MaintenanceJournal)ExpireFinding(ctx context.Context,b ProjectionBinding,days,limit int)(FindingExpiration,bool,error){
+ var r FindingExpiration
+ if j.DB==nil||days<1||days>36500||limit<1||limit>4096{return r,false,errors.New("invalid finding retention")}
+ e:=j.DB.QueryRowContext(ctx,"SELECT finding_id,evidence_removed,decisions_removed,finished FROM optic_runtime.expire_finding($1,$2,$3::uuid,$4,$5)",b.Authority,b.Scope,b.Epoch,days,limit).Scan(&r.FindingID,&r.EvidenceRemoved,&r.DecisionsRemoved,&r.Finished)
+ if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
+ if r.FindingID<1||r.EvidenceRemoved<0||r.EvidenceRemoved>int64(limit)||r.DecisionsRemoved<0||r.DecisionsRemoved>int64(limit)||(!r.Finished&&r.EvidenceRemoved==0&&r.DecisionsRemoved==0){return r,false,errors.New("invalid finding expiration receipt")};return r,true,nil
 }

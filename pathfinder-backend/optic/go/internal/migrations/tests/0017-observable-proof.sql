@@ -138,6 +138,38 @@ BEGIN
  IF result.job_id<>9001 OR result.reclaimed_bytes<=0 OR NOT EXISTS(SELECT 1 FROM optic_runtime.processing_batch WHERE job_id=9001 AND batch_ordinal=result.batch_ordinal) OR EXISTS(SELECT 1 FROM optic_runtime.processing_stage_batch WHERE job_id=9001 AND batch_ordinal=result.batch_ordinal) THEN RAISE EXCEPTION 'accepted stage reclamation'; END IF;
  IF NOT optic_runtime.accept_processing_job(9001,100,1048576) THEN RAISE EXCEPTION 'acceptance replay after reclamation'; END IF;
  RAISE NOTICE 'OPTIC retention, protected evidence, historical expired coverage and accepted stage reclamation: PASS';
+ -- Keep a finding in investigation; make other findings eligible.
+ UPDATE optic_assessment.finding SET updated_at=statement_timestamp()-interval '100 days';
+ -- Finding timestamps retain their original grouping identity. Force only
+ -- the test cutoff via an old last-update and one-day retention; the signed
+ -- fixture event can be in the future on the CI clock, so move group bucket
+ -- and times consistently in this disposable rollback fixture.
+ UPDATE optic_assessment.finding SET first_seen_ns=(extract(epoch FROM statement_timestamp()-interval '100 days')*1000000000)::bigint,
+ last_seen_ns=(extract(epoch FROM statement_timestamp()-interval '100 days')*1000000000)::bigint,
+ bucket=((extract(epoch FROM statement_timestamp()-interval '100 days')*1000000000)::bigint)/(grouping_hours::bigint*3600000000000);
+ FOR i IN 1..20 LOOP
+  SELECT * INTO result FROM optic_runtime.expire_finding('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90,1);
+  EXIT WHEN NOT FOUND;
+  IF result.evidence_removed>1 OR result.decisions_removed>1 THEN RAISE EXCEPTION 'finding purge bounds'; END IF;
+ END LOOP;
+ IF (SELECT count(*) FROM optic_assessment.finding)<>1 OR NOT EXISTS(SELECT 1 FROM optic_assessment.finding WHERE finding_id=fid AND investigation_status='INVESTIGATING') OR (SELECT count(*) FROM optic_correlation.network_match WHERE retired_at IS NOT NULL)<>5 OR (SELECT count(*) FROM optic_assessment.evidence)<>2 THEN RAISE EXCEPTION 'finding retention or investigation protection'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.expire_projection_window('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90)) THEN RAISE EXCEPTION 'active investigation window reclaimed'; END IF;
+ IF optic_assessment.decide_finding(fid,3,'00000000-0000-4000-8000-000000000105','RESOLVED','retention fixture closure')<>4 THEN RAISE EXCEPTION 'close retention fixture'; END IF;
+ UPDATE optic_assessment.finding SET updated_at=statement_timestamp()-interval '100 days' WHERE finding_id=fid;
+ FOR i IN 1..20 LOOP
+  SELECT * INTO result FROM optic_runtime.expire_finding('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90,1);
+  EXIT WHEN NOT FOUND;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM optic_assessment.finding) OR EXISTS(SELECT 1 FROM optic_assessment.finding_decision) OR EXISTS(SELECT 1 FROM optic_assessment.evidence) OR (SELECT count(*) FROM optic_correlation.network_match WHERE retired_at IS NOT NULL)<>7 THEN RAISE EXCEPTION 'closed finding reclamation'; END IF;
+ -- Exact match tombstones prevent B from recreating removed assessments.
+ DELETE FROM optic_correlation.historical_run_work; DELETE FROM optic_correlation.historical_run;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100,20,0);
+ IF result.inserted<>0 OR EXISTS(SELECT 1 FROM optic_assessment.pending) THEN RAISE EXCEPTION 'retired match resurrected'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100,20,0);
+ IF NOT result.finished THEN RAISE EXCEPTION 'retention historical completion'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.expire_projection_window('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90);
+ IF result.sequence<>1 OR result.expired_records<>1 OR result.reclaimed_matches<>7 OR EXISTS(SELECT 1 FROM optic_correlation.projected_observation WHERE binding_id=b) OR EXISTS(SELECT 1 FROM optic_correlation.network_match) THEN RAISE EXCEPTION 'matched window reclamation'; END IF;
+ RAISE NOTICE 'OPTIC bounded finding retirement, active investigation protection, match replay and matched-window reclamation: PASS';
 END
 $test$;
 ROLLBACK;
