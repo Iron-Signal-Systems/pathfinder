@@ -251,7 +251,20 @@ JSON
   echo "===== STATEMENT LOG FALLBACK $trial ====="
   grep -F " $target pathfinder_correlation_runtime " "$warm/postgres.log" > "$warm/correlation-w$trial.statements" || fail "missing statement logs"
   echo "CORRELATION_STATEMENT_LOG lines=$(wc -l < "$warm/correlation-w$trial.statements") path=$warm/correlation-w$trial.statements"
-  grep "temporary file:" "$warm/correlation-w$trial.statements" | tail -n 10 || true
+  echo "===== STATEMENT DURATION TOTALS (execute/simple only; ms) ====="
+  awk '
+   /duration: [0-9.]+ ms/ {
+    s=$0; sub(/^.*duration: /,"",s); split(s,a," "); ms=a[1]+0
+    if(s ~ / ms execute [^:]*: /) sub(/^.* ms execute [^:]*: /,"",s)
+    else if(s ~ / ms statement: /) sub(/^.* ms statement: /,"",s)
+    else next
+    split(s,w," "); key=w[1] " " w[2] " " w[3]
+    count[key]++; duration[key]+=ms
+   }
+   END{for(k in count)printf "%.3f\t%d\t%s\n",duration[k],count[k],k}
+  ' "$warm/correlation-w$trial.statements" | sort -nr | head -n 20
+  echo "===== TEMPORARY FILE COUNT (logged) ====="
+  awk '/temporary file:/{n++} END{print n+0}' "$warm/correlation-w$trial.statements"
  fi
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
