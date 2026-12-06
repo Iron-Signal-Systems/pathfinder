@@ -47,9 +47,9 @@ func ResolveOwnedBase(r Record)(ResolvedRecord,uint64,uint64,error){
  for _,p:=range r.textFields(){
   if p!=nil&&(*p==v5.ValueNotKnown||*p==v5.ValueNoRecord){return ResolvedRecord{},0,0,fmt.Errorf("v6 unpacked sentinel on wire")}
  }
- if err=r.unpackText();err!=nil{return ResolvedRecord{},0,0,err}
+ if err:=r.unpackText();err!=nil{return ResolvedRecord{},0,0,err}
  r.UnknownText=0;r.NoRecordText=0
- if err=validateResolved(r);err!=nil{return ResolvedRecord{},0,0,err}
+ if err:=validateResolved(r);err!=nil{return ResolvedRecord{},0,0,err}
  return ResolvedRecord(r),unknown,noRecord,nil
 }
 func validateResolved(r Record)error{
