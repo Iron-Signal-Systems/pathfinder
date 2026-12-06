@@ -19,6 +19,9 @@ func processControlDemand(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  var installed bool
  if e=tx.QueryRow(ctx,"SELECT to_regclass('pathfinder.sensor_control_demand') IS NOT NULL").Scan(&installed);e!=nil{return false,e}
  if !installed{return false,tx.Commit(ctx)}
+ var pending bool
+ if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_control_demand)").Scan(&pending);e!=nil{return false,e}
+ if !pending{return false,tx.Commit(ctx)}
  for _,q:=range []string{"SET LOCAL timezone='UTC'","SET LOCAL datestyle='ISO, YMD'","SET LOCAL search_path=pg_catalog,pg_temp","SET LOCAL lock_timeout='2s'","SET LOCAL statement_timeout='60s'"}{if _,e=tx.Exec(ctx,q);e!=nil{return false,e}}
  var locked string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&locked);e!=nil{return false,e}
@@ -31,6 +34,7 @@ func processControlDemand(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  WHERE f.stream='observations' ORDER BY q.cohort_day LIMIT 1 FOR UPDATE OF q`).Scan(&day,&members,&admitted)
  if errors.Is(e,pgx.ErrNoRows){return false,tx.Commit(ctx)}
  if e!=nil{return false,e}
+ day=day.UTC()
  if admitted{
   inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
   var space string
