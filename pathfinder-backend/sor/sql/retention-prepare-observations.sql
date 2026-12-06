@@ -4,6 +4,7 @@
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='30s';
 SET LOCAL timezone='UTC';
+SET LOCAL search_path=pg_catalog,pg_temp;
 
 DO $guard$
 BEGIN
