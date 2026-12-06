@@ -37,7 +37,9 @@ func RetiredComplete(directory,key string)(bool,error){
  r,e:=ReadRetiredReceipt(directory,key);if e!=nil{
   if errors.Is(e,os.ErrNotExist){return false,nil};return false,e
  }
- if _,e=ReadExpiredDisposition(directory,key,r);e!=nil{return false,e}
+ expired,e:=ReadExpiredDisposition(directory,key,r);if e!=nil{return false,e}
+ _,mixed,e:=ReadMixedDisposition(directory,key,r);if e!=nil{return false,e}
+ if expired&&mixed{return false,ErrCustodyCorrupt}
  for _,suffix:=range []string{".ready.json",".ndjson",".receipt.json"}{
   if _,e:=os.Lstat(filepath.Join(directory,key+suffix));e==nil{return false,nil}else if !errors.Is(e,os.ErrNotExist){return false,e}
  }
@@ -71,10 +73,10 @@ func(s *ReadyCustody)enableRetirement()error{
 // A later pass retries when the receiver is idle. Holding this lock across
 // a single retirement fences all single/bulk prepare and publication paths.
 func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
- return s.retireWithProof(key,proof,false)
+ return s.retireWithProof(key,proof,VerifiedSuffix)
 }
-func(s *ReadyCustody)retireWithProof(key string,proof []byte,expired bool)(bool,error){
- if s==nil||!s.retirement||!validRetirementKey(key)||len(proof)!=65{return false,ErrInvalidBatch}
+func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,error){
+ if s==nil||!s.retirement||!validRetirementKey(key)||(kind!=MixedSuffix&&len(proof)!=65)||(kind==MixedSuffix&&(len(proof)==0||len(proof)>4096)){return false,ErrInvalidBatch}
  if !s.retireMu.TryLock(){return false,nil}
  defer s.retireMu.Unlock()
  r,e:=ReadRetiredReceipt(s.directory,key)
@@ -82,11 +84,11 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,expired bool)(bool,
  if errors.Is(e,os.ErrNotExist){r,e=ReadReadyReceipt(s.directory,key)}
  if e!=nil{return false,e}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
- if expired{
+ if kind==ExpiredSuffix||kind==MixedSuffix{
   if s.tiered!=nil{return false,ErrInvalidBatch}
   if _,e=os.Stat(filepath.Join(s.directory,SoRPolicyFile));e!=nil{return false,e}
-  want,e=ExpirationProof(r);if e!=nil{return false,e}
- }
+  if kind==ExpiredSuffix{want,e=ExpirationProof(r);if e!=nil{return false,e}}else{if _,e=parseMixedDisposition(proof,r);e!=nil{return false,e};want=proof}
+ }else if kind!=VerifiedSuffix{return false,ErrInvalidBatch}
  if !bytes.Equal(proof,want){return false,fmt.Errorf("%w: B proof differs from exact custody receipt",ErrCustodyCorrupt)}
  if s.tiered!=nil{
   pending,x:=s.hasTieredRecovery(key,r);if x!=nil{return false,x}
@@ -99,12 +101,17 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,expired bool)(bool,
  dest:=filepath.Join(root,key+".receipt.json")
  // Publish the distinct disposition before a replay tombstone. A crash
  // before the tombstone leaves READY intact and requires the B proof again.
- if expired{
-  if retired{
-   existing,x:=ReadExpiredDisposition(s.directory,key,r);if x!=nil{return false,x};if !existing{return false,ErrCustodyCorrupt}
-  }
+ expired,e:=ReadExpiredDisposition(s.directory,key,r);if e!=nil{return false,e}
+ _,mixed,e:=ReadMixedDisposition(s.directory,key,r);if e!=nil{return false,e}
+ if (expired&&kind!=ExpiredSuffix)||(mixed&&kind!=MixedSuffix){return false,ErrCustodyCorrupt}
+ switch kind{
+ case ExpiredSuffix:
+  if retired&&!expired{return false,ErrCustodyCorrupt}
   if e=s.persistExpiredDisposition(key,r,proof);e!=nil{return false,e}
- }else if _,e=os.Lstat(filepath.Join(root,key+ExpiredSuffix));e==nil{return false,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return false,e}
+ case MixedSuffix:
+  if retired&&!mixed{return false,ErrCustodyCorrupt}
+  if e=s.persistMixedDisposition(key,r,proof);e!=nil{return false,e}
+ }
  if !retired{
   // Check both receipt names before publishing the replay tombstone.
   // No payload is read or decoded again after B's independent proof.
@@ -154,18 +161,21 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
  for{
   entries,err:=f.ReadDir(128)
   for _,entry:=range entries{
-   suffix:=VerifiedSuffix
-   expired:=strings.HasSuffix(entry.Name(),ExpiredSuffix)
-   if expired{suffix=ExpiredSuffix}else if !strings.HasSuffix(entry.Name(),VerifiedSuffix){continue}
+   suffix:=""
+   for _,candidate:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{if strings.HasSuffix(entry.Name(),candidate){suffix=candidate;break}}
+   if suffix==""{continue}
    key:=strings.TrimSuffix(entry.Name(),suffix)
    if !validRetirementKey(key){return n,ErrCustodyCorrupt}
-   other:=ExpiredSuffix;if expired{other=VerifiedSuffix}
-   if _,e:=os.Lstat(filepath.Join(proofRoot,key+other));e==nil{return n,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return n,e}
-   proof,e:=readReadyFile(filepath.Join(proofRoot,entry.Name()),65)
+   for _,other:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{
+    if other==suffix{continue}
+    if _,e:=os.Lstat(filepath.Join(proofRoot,key+other));e==nil{return n,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return n,e}
+   }
+   max:=int64(65);if suffix==MixedSuffix{max=4096}
+   proof,e:=readReadyFile(filepath.Join(proofRoot,entry.Name()),max)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return n,e}
    already,e:=RetiredComplete(s.directory,key);if e!=nil{return n,e}
    if already{continue}
-   done,e:=s.retireWithProof(key,proof,expired);if e!=nil{return n,e}
+   done,e:=s.retireWithProof(key,proof,suffix);if e!=nil{return n,e}
    if done{n++}
   }
   if err!=nil{if errors.Is(err,io.EOF){return n,nil};return n,err}
@@ -215,11 +225,14 @@ func(s *ReadyCustody) RecoverRetired()error{
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
    proof,e:=VerificationProof(r);if e!=nil{return e}
    expired,e:=ReadExpiredDisposition(s.directory,key,r);if e!=nil{return e}
-   if expired{proof,e=ExpirationProof(r);if e!=nil{return e}}
+   kind:=VerifiedSuffix
+   if expired{kind=ExpiredSuffix;proof,e=ExpirationProof(r);if e!=nil{return e}}
+   mixed,hasMixed,e:=ReadMixedDisposition(s.directory,key,r);if e!=nil{return e}
+   if hasMixed{if expired{return ErrCustodyCorrupt};kind=MixedSuffix;proof,e=json.Marshal(mixed);if e!=nil{return e}}
    // A legacy receipt tombstone without a validated recovery intent
    // still requires the real external proofs. Never infer archive
    // authority from a legacy B-only tombstone.
-   done,e:=s.retireWithProof(key,proof,expired);if e!=nil{return e};if !done{return fmt.Errorf("%w: incomplete retirement authorization for %s",ErrCustodyCorrupt,key)}
+   done,e:=s.retireWithProof(key,proof,kind);if e!=nil{return e};if !done{return fmt.Errorf("%w: incomplete retirement authorization for %s",ErrCustodyCorrupt,key)}
   }
   if err!=nil{if errors.Is(err,io.EOF){return nil};return err}
  }
