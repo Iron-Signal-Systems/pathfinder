@@ -26,6 +26,7 @@ type Config struct{
  CatalogDSN,TargetDSN string
  ArchiveRoot,ReadyRoot,Zstd string
  Workers,MaxKeys int
+ DisableStageAnalysis bool // controlled planner option; default retains RP3 behavior
  DiscoveryIdle,ProjectionIdle,JobTimeout time.Duration
  Report func(scheduler.Event)
 }
@@ -100,7 +101,7 @@ func Run(ctx context.Context,cfg Config)error{
  }()
  go func(){
   outcomes<-scheduler.Run(run,dispatcher,workers,scheduler.Config{Idle:cfg.ProjectionIdle,JobTimeout:cfg.JobTimeout,Wake:wake,Report:cfg.Report,Classify:classify},func(c context.Context,db *pgx.Conn,id int64,pin []byte)(bool,bool,error){
-   return reader.ProjectOriginal(c,db,id,pin,cfg.MaxKeys)
+   return reader.ProjectOriginalWithStageAnalysis(c,db,id,pin,cfg.MaxKeys,!cfg.DisableStageAnalysis)
   })
  }()
  first:=<-outcomes;cancel();second:=<-outcomes
