@@ -154,6 +154,9 @@ func run()error{
    }
    result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
    if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
+   if did||e!=nil{return did,e}
+   sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,min(fc.Correlation.BatchRecords,4096))
+   if did{_ = log.Encode(map[string]any{"State":"SOURCE_HISTORY_RECLAIMED","Receipt":sourceResult})}
    if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}
    return did,e
   }

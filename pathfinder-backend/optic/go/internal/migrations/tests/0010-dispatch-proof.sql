@@ -73,6 +73,30 @@ BEGIN
  IF (SELECT count(*) FROM optic_correlation.work w JOIN optic_intelligence.assertion_version v USING(assertion_version_id) WHERE v.collection_id=9001 AND w.work_kind='NEW_VERSION')<>1 THEN RAISE EXCEPTION 'semantic version queue duplication'; END IF;
  IF EXISTS(SELECT 1 FROM optic_correlation.work w JOIN optic_lifecycle.snapshot_transition t ON t.transition_id=w.snapshot_transition_id WHERE t.collection_id=9001 AND w.assertion_version_id<>t.current_version_id) THEN RAISE EXCEPTION 'snapshot work version mismatch'; END IF;
  RAISE NOTICE 'OPTIC unchanged, repeated absence/relisting, regression isolation and exact correlation work: PASS';
+ -- Use actual accepted/reconciled duplicate deliveries. A blocked
+ -- collection is protected; after owner review only non-anchor old
+ -- snapshots are eligible.
+ UPDATE optic_lifecycle.snapshot_receipt SET reconciled_at=statement_timestamp()-interval '100 days' WHERE collection_id=9001;
+ IF EXISTS(SELECT 1 FROM optic_runtime.reclaim_source_history(90,1)) THEN RAISE EXCEPTION 'blocked collection history reclaimed'; END IF;
+ DELETE FROM optic_lifecycle.snapshot_block WHERE collection_id=9001;
+ SELECT count(*) INTO b FROM optic_source.source_record WHERE collection_id=9001;
+ SELECT * INTO STRICT result FROM optic_runtime.reclaim_source_history(90,1);
+ IF result.removed_records<>1 OR result.removed_deliveries NOT BETWEEN 0 AND 1 THEN RAISE EXCEPTION 'source history batch bounds'; END IF;
+ FOR i IN 1..20 LOOP
+  SELECT * INTO result FROM optic_runtime.reclaim_source_history(90,1);
+  EXIT WHEN NOT FOUND;
+ END LOOP;
+ IF (SELECT count(*) FROM optic_source.source_record WHERE collection_id=9001)>=b
+ OR (SELECT count(*) FROM optic_intelligence.assertion_version WHERE collection_id=9001)<>1
+ OR (SELECT count(*) FROM optic_lifecycle.snapshot_member WHERE collection_id=9001 AND listed)<>1
+ OR (SELECT count(*) FROM optic_source.source_record WHERE retrieval_id=9001)<>2
+ OR NOT EXISTS(SELECT 1 FROM optic_runtime.source_reclamation WHERE removed_records>0)
+ OR EXISTS(SELECT 1 FROM optic_runtime.source_reclamation sc JOIN optic_lifecycle.snapshot_member m ON sc.job_id IN (m.first_listed_job,m.last_listed_job,m.evaluated_job))
+ THEN RAISE EXCEPTION 'source history retention or lineage mismatch'; END IF;
+ FOR j IN SELECT job_id FROM optic_runtime.source_reclamation LOOP
+  IF optic_lifecycle.reconcile_snapshot(j,100) IS DISTINCT FROM (SELECT member_count FROM optic_lifecycle.snapshot_receipt WHERE job_id=j) THEN RAISE EXCEPTION 'compacted snapshot replay mismatch'; END IF;
+ END LOOP;
+ RAISE NOTICE 'OPTIC bounded source compaction, blocked collection protection and snapshot replay: PASS';
 END
 $test$;
 ROLLBACK;

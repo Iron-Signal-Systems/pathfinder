@@ -13,7 +13,7 @@ func TestDedicatedSocketIntegration(t *testing.T){
  db,e:=Connect(ctx,dir,5432,2,5*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
  if db.Stats().MaxOpenConnections!=2{t.Fatal("connection bound")}
  var n int
- if e=db.QueryRowContext(ctx,"SELECT optic_runtime.runtime_revision()").Scan(&n);e!=nil||n!=22{t.Fatal(n,e)}
+ if e=db.QueryRowContext(ctx,"SELECT optic_runtime.runtime_revision()").Scan(&n);e!=nil||n!=23{t.Fatal(n,e)}
  if e=db.QueryRowContext(ctx,"SELECT count(*) FROM optic_source.artifact").Scan(&n);e==nil{t.Fatal("runtime can directly read source table")}
  if _,e=db.ExecContext(ctx,"CREATE TABLE optic_runtime.forbidden_test(id integer)");e==nil{t.Fatal("runtime can create tables")}
  var ownerAuthority bool

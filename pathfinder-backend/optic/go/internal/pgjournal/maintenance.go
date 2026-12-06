@@ -26,3 +26,12 @@ func(j MaintenanceJournal)ExpireFinding(ctx context.Context,b ProjectionBinding,
  if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
  if r.FindingID<1||r.EvidenceRemoved<0||r.EvidenceRemoved>int64(limit)||r.DecisionsRemoved<0||r.DecisionsRemoved>int64(limit)||(!r.Finished&&r.EvidenceRemoved==0&&r.DecisionsRemoved==0){return r,false,errors.New("invalid finding expiration receipt")};return r,true,nil
 }
+
+type SourceReclamation struct{JobID,Records,Deliveries int64}
+func(j MaintenanceJournal)ReclaimSourceHistory(ctx context.Context,days,limit int)(SourceReclamation,bool,error){
+ var r SourceReclamation
+ if j.DB==nil||days<1||days>36500||limit<1||limit>4096{return r,false,errors.New("invalid source history retention")}
+ e:=j.DB.QueryRowContext(ctx,"SELECT job_id,removed_records,removed_deliveries FROM optic_runtime.reclaim_source_history($1,$2)",days,limit).Scan(&r.JobID,&r.Records,&r.Deliveries)
+ if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
+ if r.JobID<1||r.Records<1||r.Records>int64(limit)||r.Deliveries<0{return r,false,errors.New("invalid source history reclamation receipt")};return r,true,nil
+}

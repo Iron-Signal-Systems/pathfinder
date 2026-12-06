@@ -170,6 +170,15 @@ BEGIN
  SELECT * INTO STRICT result FROM optic_runtime.expire_projection_window('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90);
  IF result.sequence<>1 OR result.expired_records<>1 OR result.reclaimed_matches<>7 OR EXISTS(SELECT 1 FROM optic_correlation.projected_observation WHERE binding_id=b) OR EXISTS(SELECT 1 FROM optic_correlation.network_match) THEN RAISE EXCEPTION 'matched window reclamation'; END IF;
  RAISE NOTICE 'OPTIC bounded finding retirement, active investigation protection, match replay and matched-window reclamation: PASS';
+ -- Current snapshot and original source records must not be reclaimable,
+ -- even after moving the receipt outside the configured retention period.
+ UPDATE optic_lifecycle.snapshot_receipt SET reconciled_at=statement_timestamp()-interval '100 days' WHERE job_id=9001;
+ IF EXISTS(SELECT 1 FROM optic_runtime.reclaim_source_history(90,1) WHERE job_id=9001) THEN RAISE EXCEPTION 'current source snapshot reclaimed'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM optic_source.source_record WHERE source_record_id=sr)
+ OR NOT EXISTS(SELECT 1 FROM optic_runtime.artifact_retention_inventory WHERE has_source_records)
+ OR NOT has_function_privilege('pathfinder_optic','optic_runtime.reclaim_source_history(integer,integer)','EXECUTE')
+ OR has_table_privilege('pathfinder_optic','optic_runtime.artifact_retention_inventory','SELECT') THEN RAISE EXCEPTION 'source retention lineage or role'; END IF;
+ RAISE NOTICE 'OPTIC protected current source history and artifact inventory authority: PASS';
 END
 $test$;
 ROLLBACK;
