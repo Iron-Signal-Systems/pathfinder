@@ -30,3 +30,25 @@ jobs:
           GOWORK=off go test -count=1 -v ./...
           GOWORK=off go vet ./...
           GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
+
+  catalog-postgres18:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable PostgreSQL 18 catalog
+        run: |
+          set -eu
+          docker run -d --name pathfinder-archive-catalog -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=archive_catalog_test postgres:18
+          for i in $(seq 1 60); do
+            if docker exec pathfinder-archive-catalog psql -X -U postgres -d archive_catalog_test -Atqc 'SELECT 1' 2>/dev/null | grep -qx 1; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Catalog schema and atomic registration tests
+        run: |
+          set -eu
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 --single-transaction -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/0001-catalog.sql
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d archive_catalog_test < pathfinder-backend/archive/sql/tests/catalog.sql
+      - name: Destroy disposable catalog
+        if: always()
+        run: docker rm -fv pathfinder-archive-catalog || true
