@@ -23,7 +23,7 @@ func ProcessCorrelation(ctx context.Context,conn *pgx.Conn,ready string,spaces m
  var total CorrelationReport
  if ctx==nil||conn==nil||scanLimit<1||scanLimit>10000||workLimit<1||workLimit>scanLimit{return total,0,errors.New("invalid correlation scheduling bounds")}
  if _,ok:=ctx.Deadline();!ok{return total,0,errors.New("bounded correlation context required")}
- rows,e:=conn.Query(ctx,`SELECT b.batch_id::text,s.sensor_key,b.wire_batch_id,b.schema_version,b.payload_sha256::text,b.payload_bytes,b.record_count,c.indexed_record_count,b.first_observed_at,b.last_observed_at
+ rows,e:=conn.Query(ctx,`SELECT b.batch_id::text,s.sensor_key,b.wire_batch_id,b.schema_version,b.payload_sha256::text,b.payload_bytes,b.record_count,c.indexed_record_count,b.retention_mixed_floor,b.retention_original_records,b.retention_ordinal_sha256,b.first_observed_at,b.last_observed_at
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
  JOIN pathfinder.sensor_retention_floor f ON f.stream=b.stream
@@ -35,7 +35,7 @@ func ProcessCorrelation(ctx context.Context,conn *pgx.Conn,ready string,spaces m
  for rows.Next(){
   var w correlationWork
   w.pin.Stream=sensoringest.Observations
-  if e=rows.Scan(&w.id,&w.pin.SensorKey,&w.pin.WireBatchID,&w.pin.SchemaVersion,&w.pin.PayloadSHA256,&w.pin.PayloadBytes,&w.pin.RecordCount,&w.pin.IndexedRecords,&w.first,&w.last);e!=nil{rows.Close();return total,0,e}
+  if e=rows.Scan(&w.id,&w.pin.SensorKey,&w.pin.WireBatchID,&w.pin.SchemaVersion,&w.pin.PayloadSHA256,&w.pin.PayloadBytes,&w.pin.RecordCount,&w.pin.IndexedRecords,&w.pin.MixedFloor,&w.pin.OriginalRecords,&w.pin.OrdinalDigest,&w.first,&w.last);e!=nil{rows.Close();return total,0,e}
   work=append(work,w)
  }
  e=rows.Err();rows.Close();if e!=nil{return total,0,e}
