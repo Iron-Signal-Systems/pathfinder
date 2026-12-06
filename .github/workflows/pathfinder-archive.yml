@@ -103,18 +103,21 @@ jobs:
       - name: Correlation durable checkpoint and productive dispatch
         run: |
           set -eu
-          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_correlation_test_ci'
-          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_test_ci --single-transaction < pathfinder-backend/correlation/sql/0001-discovery.sql
-          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_correlation_merge_ci'
-          for f in 0001-discovery.sql 0002-relationships.sql; do
-            docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_merge_ci --single-transaction < pathfinder-backend/correlation/sql/$f
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres <<'SQL'
+          CREATE ROLE pathfinder_correlation_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE ROLE pathfinder_correlation_runtime LOGIN PASSWORD 'runtime-fixture' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE ROLE pathfinder_correlation_reader LOGIN PASSWORD 'report-fixture' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          SQL
+          for database in pathfinder_correlation_test_ci pathfinder_correlation_merge_ci pathfinder_correlation_scheduler_ci; do
+            docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE $database OWNER pathfinder_correlation_owner"
+            docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c "REVOKE ALL ON DATABASE $database FROM PUBLIC; GRANT CONNECT,TEMP ON DATABASE $database TO pathfinder_correlation_runtime; GRANT CONNECT ON DATABASE $database TO pathfinder_correlation_reader"
+            for f in 0001-discovery.sql 0002-relationships.sql 0003-runtime-boundaries.sql 0004-runtime-roles.sql; do
+              docker exec -i -e PGOPTIONS='-c role=pathfinder_correlation_owner' pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d "$database" --single-transaction < pathfinder-backend/correlation/sql/$f
+            done
           done
-          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_correlation_scheduler_ci'
-          for f in 0001-discovery.sql 0002-relationships.sql; do
-            docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_scheduler_ci --single-transaction < pathfinder-backend/correlation/sql/$f
-          done
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_merge_ci < pathfinder-backend/correlation/sql/tests/permissions.sql
           cd pathfinder-backend/correlation/go
-          PATHFINDER_CORRELATION_SCHEDULER_TEST_DSN='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_scheduler_ci?sslmode=disable' PATHFINDER_CORRELATION_MERGE_TEST_DSN='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_merge_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_SOURCE='postgres://pathfinder_archive_correlation_reader:reader-fixture@127.0.0.1:55432/pathfinder_archive_test_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_TARGET='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_test_ci?sslmode=disable' GOWORK=off go test -count=1 -v ./...
+          PATHFINDER_CORRELATION_SCHEDULER_TEST_DSN='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_scheduler_ci?sslmode=disable' PATHFINDER_CORRELATION_MERGE_TEST_DSN='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_merge_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_SOURCE='postgres://pathfinder_archive_correlation_reader:reader-fixture@127.0.0.1:55432/pathfinder_archive_test_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_TARGET='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_test_ci?sslmode=disable' GOWORK=off go test -count=1 -v ./...
           GOWORK=off go vet ./...
           GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
       - name: Destroy disposable catalog
