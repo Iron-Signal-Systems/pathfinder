@@ -35,3 +35,12 @@ func(j MaintenanceJournal)ReclaimSourceHistory(ctx context.Context,days,limit in
  if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
  if r.JobID<1||r.Records<1||r.Records>int64(limit)||r.Deliveries<0{return r,false,errors.New("invalid source history reclamation receipt")};return r,true,nil
 }
+
+type HistoricalCompaction struct{RunID,WorkLinks int64}
+func(j MaintenanceJournal)CompactHistoricalWork(ctx context.Context,b ProjectionBinding,days int)(HistoricalCompaction,bool,error){
+ var r HistoricalCompaction
+ if j.DB==nil||days<1||days>36500{return r,false,errors.New("invalid historical work retention")}
+ e:=j.DB.QueryRowContext(ctx,"SELECT run_id,removed_work_links FROM optic_runtime.compact_historical_work($1,$2,$3::uuid,$4)",b.Authority,b.Scope,b.Epoch,days).Scan(&r.RunID,&r.WorkLinks)
+ if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
+ if r.RunID<1||r.WorkLinks<1||r.WorkLinks>4096{return r,false,errors.New("invalid historical work compaction receipt")};return r,true,nil
+}

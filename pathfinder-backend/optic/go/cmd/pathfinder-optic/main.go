@@ -155,6 +155,12 @@ func run()error{
    result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
    if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
    if did||e!=nil{return did,e}
+   if rc.Projection!=nil{
+    v:=rc.Projection
+    compacted,did,e:=m.CompactHistoricalWork(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.CompletedWork)
+    if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_WORK_COMPACTED","Receipt":compacted})}
+    if did||e!=nil{return did,e}
+   }
    sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,min(fc.Correlation.BatchRecords,4096))
    if did{_ = log.Encode(map[string]any{"State":"SOURCE_HISTORY_RECLAIMED","Receipt":sourceResult})}
    if did||e!=nil{return did,e}

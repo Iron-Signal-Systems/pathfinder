@@ -69,6 +69,7 @@ BEGIN
  SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,10,10,0);
  IF result.sequence<>1 OR result.examined<>1 OR result.eligible<>1 OR result.matched<>4 OR result.inserted<>1 OR result.finished THEN RAISE EXCEPTION 'historical overlap receipt mismatch: %',result; END IF;
  IF (SELECT count(*) FROM optic_correlation.historical_run_work)<>5 OR (SELECT count(*) FROM optic_correlation.network_match)<>4 OR NOT EXISTS(SELECT 1 FROM optic_correlation.network_match WHERE assertion_version_id=v AND observed_field='SOURCE_IP') THEN RAISE EXCEPTION 'historical grouped work or late match mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.compact_historical_work('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1)) THEN RAISE EXCEPTION 'active historical run compacted'; END IF;
  SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,10,10,1);
  IF result.sequence<>2 OR result.examined<>1 OR result.eligible<>1 OR result.matched<>0 OR result.finished THEN RAISE EXCEPTION 'historical partial or pinned lookback mismatch'; END IF;
  SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,10,10,1);
@@ -76,6 +77,16 @@ BEGIN
  IF EXISTS(SELECT 1 FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,10,10,0)) OR (SELECT count(*) FROM optic_correlation.network_match)<>4 THEN RAISE EXCEPTION 'historical completion replay'; END IF;
  IF NOT EXISTS(SELECT 1 FROM optic_correlation.historical_run WHERE binding_id=b AND horizon_sequence=2 AND completed_sequence=2 AND partial_records=0 AND examined_records=3 AND eligible_records=3 AND inserted_matches=1 AND cutoff_ns IS NULL AND completed_at IS NOT NULL) THEN RAISE EXCEPTION 'historical durable run proof'; END IF;
  IF EXISTS(SELECT 1 FROM optic_correlation.work w JOIN optic_correlation.historical_run_work rw USING(work_id) WHERE w.completed_at IS NOT NULL) THEN RAISE EXCEPTION 'historical network work erased other obligations'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.compact_historical_work('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1)) THEN RAISE EXCEPTION 'fresh historical run compacted'; END IF;
+ UPDATE optic_correlation.historical_run SET started_at=statement_timestamp()-interval '31 days',completed_at=statement_timestamp()-interval '30 days' WHERE binding_id=b;
+ SELECT * INTO STRICT result FROM optic_runtime.compact_historical_work('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',7);
+ IF result.removed_work_links<>5 OR EXISTS(SELECT 1 FROM optic_correlation.historical_run_work)
+ OR NOT EXISTS(SELECT 1 FROM optic_correlation.historical_run h WHERE h.run_id=result.run_id AND cardinality(h.compacted_work_ids)=5 AND h.examined_records=3 AND h.inserted_matches=1 AND h.compacted_work_ids=ARRAY(SELECT w.work_id FROM optic_correlation.work w JOIN optic_lifecycle.snapshot_transition t ON t.transition_id=w.snapshot_transition_id WHERE t.transition_kind='FIRST_LISTED' ORDER BY w.work_id))
+ OR EXISTS(SELECT 1 FROM optic_correlation.work WHERE completed_at IS NOT NULL) THEN RAISE EXCEPTION 'compacted historical coverage mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.compact_historical_work('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',7))
+ OR EXISTS(SELECT 1 FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,10,10,0)) THEN RAISE EXCEPTION 'compacted work replay'; END IF;
+ IF NOT has_function_privilege('pathfinder_optic','optic_runtime.compact_historical_work(text,text,uuid,integer)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_correlation.historical_run','UPDATE') THEN RAISE EXCEPTION 'historical compaction authority'; END IF;
+ RAISE NOTICE 'OPTIC completed historical work compaction and replay protection: PASS';
  RAISE NOTICE 'OPTIC historical grouped scan, late intelligence, A/B deduplication, pinned coverage, budget rollback and replay: PASS';
 END
 $test$;
