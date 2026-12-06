@@ -5,12 +5,16 @@ on:
       - dev/tiered-storage-20261205
     paths:
       - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/receiver/go/sensoringest/**'
+      - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/sor/sql/retention-*.sql'
       - '.github/workflows/pathfinder-retention.yml'
   pull_request:
     paths:
       - 'pathfinder-backend/sor/go/retention/**'
+      - 'pathfinder-backend/receiver/go/sensoringest/**'
+      - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/sor/sql/retention-*.sql'
       - '.github/workflows/pathfinder-retention.yml'
@@ -32,6 +36,21 @@ jobs:
       - run: go vet ./retention ./cmd/sensor-retention
       - run: go test ./cmd/sensor-retention
       - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sensor-retention ./cmd/sensor-retention
+
+  receiver-retirement:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pathfinder-backend/receiver/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pathfinder-backend/receiver/go/go.mod
+          cache: false
+      - run: go test -count=1 -race ./sensoringest ./sensorreceiver ./cmd/sensor-receiver
+      - run: go vet ./sensoringest ./sensorreceiver ./cmd/sensor-receiver
+      - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sensor-receiver ./cmd/sensor-receiver
 
   shadow-postgres18:
     runs-on: ubuntu-latest
