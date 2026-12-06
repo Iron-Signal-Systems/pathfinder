@@ -68,7 +68,7 @@ for pair in "$receiver:$ready" "$writer:$cold" "$writer:$feed" "$verifier:$proof
   else as "$user" /bin/test ! -w "$p" || fail "cross-role write allowed $user $p"; fi
  done
 done
-fixture(){ action=$1; user=$2; as "$user" "$bin/pathfinder-correlation-fixture" --action "$action" --originals "${FIXTURE_ORIGINALS:-16}" --records "${FIXTURE_RECORDS:-5000}" --ready "$ready" --b "$b" --completion "$feed" --proof "$proof" --ack "$ack"; }
+fixture(){ action=$1; user=$2; as "$user" "$bin/pathfinder-correlation-fixture" --action "$action" --profile "${FIXTURE_PROFILE:-rp1}" --originals "${FIXTURE_ORIGINALS:-16}" --records "${FIXTURE_RECORDS:-5000}" --ready "$ready" --b "$b" --completion "$feed" --proof "$proof" --ack "$ack"; }
 write(){ as "$writer" "$bin/pathfinder-archive" --role writer --ready "$ready" --cold "$cold" --completion "$feed" --state "$fast/state-writer" --compression-level 8 --min-free-bytes 1073741824 --zstd "${ZSTD_PATH:-/usr/bin/zstd}" --once; }
 verify(){ as "$verifier" "$bin/pathfinder-archive" --role verifier --ready "$ready" --cold "$cold" --completion "$feed" --proof "$proof" --state "$fast/state-verifier" --zstd "${ZSTD_PATH:-/usr/bin/zstd}" --once; }
 register(){ as "$catalog" "$bin/pathfinder-archive" --role catalog --ready "$ready" --cold "$cold" --completion "$feed" --proof "$proof" --ack "$ack" --state "$fast/state-catalog" --database "$db" --once; }
