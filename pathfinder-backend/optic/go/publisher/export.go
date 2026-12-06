@@ -44,8 +44,9 @@ func keyFor(r RetiredReceipt)string{
  h:=sha256.Sum256([]byte("pathfinder-receiver-ready-v1\x00"+r.SensorID+"\x00"+r.Stream+"\x00"+r.BatchID))
  return hex.EncodeToString(h[:])
 }
+func supportedSchema(s string)bool{return s=="6"||s=="7"}
 func validReceipt(r RetiredReceipt)bool{
- return r.Format=="pathfinder-receiver-ready-v1"&&sourceID.MatchString(r.SensorID)&&sourceID.MatchString(r.BatchID)&&r.Stream=="observations"&&r.SchemaVersion=="6"&&digestRE.MatchString(r.SHA256)&&r.RecordCount>0&&r.PayloadBytes>0&&!r.AlreadyPreserved&&!r.PreservedAt.IsZero()&&((r.FirstObservedAt.IsZero()&&r.LastObservedAt.IsZero())||(!r.FirstObservedAt.IsZero()&&!r.LastObservedAt.IsZero()&&!r.LastObservedAt.Before(r.FirstObservedAt)))
+ return r.Format=="pathfinder-receiver-ready-v1"&&sourceID.MatchString(r.SensorID)&&sourceID.MatchString(r.BatchID)&&r.Stream=="observations"&&supportedSchema(r.SchemaVersion)&&digestRE.MatchString(r.SHA256)&&r.RecordCount>0&&r.PayloadBytes>0&&!r.AlreadyPreserved&&!r.PreservedAt.IsZero()&&((r.FirstObservedAt.IsZero()&&r.LastObservedAt.IsZero())||(!r.FirstObservedAt.IsZero()&&!r.LastObservedAt.IsZero()&&!r.LastObservedAt.Before(r.FirstObservedAt)))
 }
 // Proof is constructed exclusively by ReadRetired from the independently
 // provisioned receiver-owned read-only retired directory. The operator
@@ -97,7 +98,7 @@ func(e Exporter)Window(ctx context.Context,proof Proof,q Request)([]byte,error){
  err=tx.QueryRowContext(ctx,`SELECT b.batch_id::text,b.sensor_id::text,b.payload_sha256::text,b.record_count,b.payload_bytes,b.preserved_at
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id AND c.indexed_record_count=b.record_count
- WHERE s.sensor_key=$1 AND b.stream='observations' AND b.schema_version='6' AND b.wire_batch_id=$2`,r.SensorID,r.BatchID).Scan(&w.BatchID,&w.SensorID,&w.PayloadSHA256,&count,&payloadBytes,&preserved)
+ WHERE s.sensor_key=$1 AND b.stream='observations' AND b.schema_version=$3 AND b.wire_batch_id=$2`,r.SensorID,r.BatchID,r.SchemaVersion).Scan(&w.BatchID,&w.SensorID,&w.PayloadSHA256,&count,&payloadBytes,&preserved)
  if err!=nil{return nil,err}
  // PostgreSQL timestamps have microsecond precision. Original observation
  // nanoseconds are projected from the independent integer column.

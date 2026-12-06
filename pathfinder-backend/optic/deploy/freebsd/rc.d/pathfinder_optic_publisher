@@ -1,0 +1,23 @@
+#!/bin/sh
+# PROVIDE: pathfinder_optic_publisher
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_optic_publisher
+rcvar=pathfinder_optic_publisher_enable
+load_rc_config "$name"
+: "${pathfinder_optic_publisher_enable:=NO}"
+: "${pathfinder_optic_publisher_config:=/usr/local/etc/pathfinder-optic-publisher/publisher.json}"
+pidfile=/var/run/pathfinder_optic_publisher.pid
+command=/usr/sbin/daemon
+procname=/usr/local/bin/pathfinder-optic-publisher
+command_args="-p $pidfile -u pathfinder_optic_publisher -S -T pathfinder_optic_publisher /usr/local/bin/pathfinder-optic-publisher -config $pathfinder_optic_publisher_config"
+required_files="$pathfinder_optic_publisher_config"
+start_precmd=publisher_prestart
+publisher_prestart(){
+ [ "$(hostname)" != pathfinder-optic ] || return 1
+ id pathfinder_optic_publisher >/dev/null 2>&1 || return 1
+ case "$pathfinder_optic_publisher_config" in *[!A-Za-z0-9_./-]*) return 1;; esac
+ su -m pathfinder_optic_publisher -c "/usr/local/bin/pathfinder-optic-publisher -config $pathfinder_optic_publisher_config -mode check"
+}
+run_rc_command "$1"

@@ -116,7 +116,7 @@ func(d Delivery)Step(ctx context.Context)(state string,err error){
     var r RetiredReceipt
     if e=json.Unmarshal(raw,&r);e!=nil{return false,e}
     if keyFor(r)!=key||r.Format!="pathfinder-receiver-ready-v1"{return false,errors.New("retired receipt identity conflict")}
-    return r.Stream=="observations"&&r.SchemaVersion=="6",nil
+    return r.Stream=="observations"&&supportedSchema(r.SchemaVersion),nil
    });if e!=nil{return e}
    if key==""{state="DISCOVERY_IDLE";return nil}
    a=activeBatch{key,c.Cursor.Sequence,c.Cursor.SHA256}

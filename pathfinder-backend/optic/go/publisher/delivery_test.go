@@ -17,7 +17,7 @@ func TestDeliveryDiscoveryAndRestart(t *testing.T){
  ctx:=context.Background()
  root:=t.TempDir()
  retired:=filepath.Join(root,"retired");if e:=os.Mkdir(retired,0750);e!=nil{t.Fatal(e)}
- r:=RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-a",Stream:"observations",BatchID:"wire-batch",SHA256:strings.Repeat("a",64),RecordCount:2,SchemaVersion:"6",PayloadBytes:100,PreservedAt:time.Now().UTC()}
+ r:=RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-a",Stream:"observations",BatchID:"wire-batch",SHA256:strings.Repeat("a",64),RecordCount:2,SchemaVersion:"7",PayloadBytes:100,PreservedAt:time.Now().UTC()}
  key:=keyFor(r)
  raw,e:=json.Marshal(r);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(retired,key+".receipt.json"),raw,0440);e!=nil{t.Fatal(e)}

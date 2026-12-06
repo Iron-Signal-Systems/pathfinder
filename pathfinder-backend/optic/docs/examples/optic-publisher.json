@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "authority": "c220-sor",
+  "scope": "c220-optic",
+  "epoch": "00000000-0000-4000-8000-000000000001",
+  "database": "pathfinder",
+  "socket_dir": "/var/run/postgresql",
+  "socket_port": 5432,
+  "seed_file": "/var/db/pathfinder-optic-publisher/key/seed",
+  "ack_public_key": "REPLACE_WITH_OPTIC_ACK_PUBLIC_KEY",
+  "retired_dir": "/var/db/pathfinder-optic-publisher/source/retired",
+  "pending_dir": "/var/db/pathfinder-optic-publisher/pending",
+  "ack_dir": "/var/db/pathfinder-optic-publisher/ack",
+  "completed_dir": "/var/db/pathfinder-optic-publisher/completed",
+  "max_records": 2048,
+  "scan_limit": 256,
+  "max_sequence": 10000000,
+  "poll_seconds": 1,
+  "timeout_seconds": 30
+}
