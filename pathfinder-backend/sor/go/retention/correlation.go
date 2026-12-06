@@ -38,12 +38,12 @@ func CorrelateBatch(ctx context.Context,conn *pgx.Conn,ready,batchID string)(Cor
  var first,last time.Time
  var admitted bool
  if e=tx.QueryRow(ctx,`SELECT s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,b.payload_sha256::text,
- b.payload_bytes,b.record_count,coalesce(c.indexed_record_count,0),b.first_observed_at,b.last_observed_at,
+ b.payload_bytes,b.record_count,coalesce(c.indexed_record_count,0),b.retention_mixed_floor,b.retention_original_records,b.retention_ordinal_sha256,b.first_observed_at,b.last_observed_at,
  b.first_observed_at>=f.admitted_from
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  LEFT JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
  JOIN pathfinder.sensor_retention_floor f ON f.stream=b.stream
- WHERE b.batch_id=$1::text::uuid AND b.stream='observations'`,batchID).Scan(&p.SensorKey,&stream,&p.WireBatchID,&p.SchemaVersion,&p.PayloadSHA256,&p.PayloadBytes,&p.RecordCount,&p.IndexedRecords,&first,&last,&admitted);e!=nil{return out,e}
+ WHERE b.batch_id=$1::text::uuid AND b.stream='observations'`,batchID).Scan(&p.SensorKey,&stream,&p.WireBatchID,&p.SchemaVersion,&p.PayloadSHA256,&p.PayloadBytes,&p.RecordCount,&p.IndexedRecords,&p.MixedFloor,&p.OriginalRecords,&p.OrdinalDigest,&first,&last,&admitted);e!=nil{return out,e}
  p.Stream=sensoringest.Stream(stream)
  // Reserve once per original. Concurrent duplicate work waits for the
  // winner; if it aborts, the next transaction can reserve and retry.
