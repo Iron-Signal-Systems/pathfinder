@@ -16,6 +16,8 @@ sock=/var/run/pathfinder-optic-pg
 [ ! -e "$sock" ] && [ ! -L "$sock" ] || fail "socket path exists"
 [ ! -e /etc/rc.conf.d/pathfinder_optic_db ] || fail "database service config exists"
 id postgres >/dev/null || fail "postgres OS identity missing"
+# Check isolated IPC availability before any account or database mutation.
+for option in m s q; do /usr/bin/ipcs "-$option" >/dev/null 2>&1 || fail "jail System V IPC unavailable; require sysvshm/sysvsem/sysvmsg=new"; done
 if id pathfinder_optic >/dev/null 2>&1; then fail "runtime identity exists"; fi
 pw useradd -n pathfinder_optic -d /nonexistent -s /usr/sbin/nologin -w no
 for dir in lock receipts artifacts staging; do

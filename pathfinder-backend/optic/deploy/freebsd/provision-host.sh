@@ -93,6 +93,9 @@ pathfinder-optic {
  path = "$jr";
  host.hostname = "pathfinder-optic";
  vnet;
+ sysvshm = new;
+ sysvsem = new;
+ sysvmsg = new;
  vnet.interface = "epair${epair}b";
  exec.prestart = "/bin/sh $conf/vnet-link.sh attach $bridge $epair $mtu";
  exec.poststop = "/bin/sh $conf/vnet-link.sh detach $bridge $epair $mtu";
