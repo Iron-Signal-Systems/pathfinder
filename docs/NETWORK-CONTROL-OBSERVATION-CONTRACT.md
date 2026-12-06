@@ -83,6 +83,22 @@ validation remain open. Advertised VLAN and management address are claims,
 not evidence of the actual forwarding configuration. No active discovery.
 Frame integration, wire/SoR admission and acceptance remain pending.
 
+## DHCP observation implementation
+
+Standalone DHCPv4 and DHCPv6 parsers preserve transaction headers and ordered
+options, including duplicate claims. DHCPv4 captures client hardware identifier,
+BOOTP address fields, requested IP, server identifier, lease/T1/T2, hostname,
+domain, vendor class, client identifier, router, DNS and selected address lists.
+Option overload is decoded in file then sname order; unsupported option headers
+are retained. Concatenated option semantics, relay-agent suboptions, classless
+routes and other option families remain open. DHCPv6 retains client/server DUID,
+IA_NA/legacy IA_TA/IA_PD, address and prefix lifetimes, status code, DNS servers,
+requested option codes and recursively bounded relay messages. Other message
+types and options remain unsupported. No authentication or key material is
+retained. Parsing is structural, not a DHCP server state machine or proof that
+an address was assigned. Frame dispatch, canonical versioned wire admission,
+typed relational verification and runtime acceptance remain open.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
