@@ -232,6 +232,21 @@ Schema 6 producer/admission remains unchanged. The candidate does not yet
 have receiver semantic validation, independent B decode, archive admission,
 typed SoR persistence or live deployment approval.
 
+## Candidate receiver validation
+
+The explicit V7 validator decodes a bounded typed JSON record once, checks
+version/identity, frame state, outer VLAN consistency, fragment state and
+selected protocol consistency, compares exact canonical compact bytes using
+reusable worker-local scratch, then restores existing base text masks using
+the shared base semantic validator. A depth preflight bounds recursive
+decoding. The receiver adapter returns only identity/version/time metadata.
+This is a strict reference implementation, not the final optimized native
+decode path; it still scans and re-encodes records. Per-field nested semantic
+validation, independent B decoding, performance measurements and typed
+relational persistence are still open. Do not enable V7 READY admission or
+issue V7 custody receipts until full A/B proof and storage support exist.
+V5/V6 admission remains unchanged.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
