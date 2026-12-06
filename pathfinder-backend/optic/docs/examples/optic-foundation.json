@@ -15,6 +15,7 @@
     "critical_percent": 90
   },
   "resources": {
+    "require_racct": false,
     "host_cpu_percent": 25,
     "memory_mib": 8192
   },

@@ -40,6 +40,7 @@ type Storage struct {
 }
 
 type Resources struct {
+	RequireRacct bool `json:"require_racct"` // false: host-only adaptive pressure; true: require jail accounting and limits
 	HostCPUPercent int `json:"host_cpu_percent"`
 	MemoryMiB int64 `json:"memory_mib"`
 }
@@ -105,7 +106,7 @@ var configKey = regexp.MustCompile("^[a-z][a-z0-9_]*$")
 var poolName = regexp.MustCompile("^[A-Za-z][A-Za-z0-9_.:-]{0,254}$")
 
 // Decode accepts a bounded, single JSON object with no unknown, duplicate,
-// noncanonical or null fields. The initial slice has no implicit defaults.
+// noncanonical or null fields. Omitted require_racct means adaptive mode.
 func Decode(r io.Reader) (Config, error) {
 	var c Config
 	data, err := io.ReadAll(io.LimitReader(r, MaxConfigBytes+1))
@@ -159,7 +160,7 @@ func checkJSON(data []byte, allowArrays bool) error {
 }
 
 // Validate checks internal consistency only. Installer discovery and measured
-// host resource enforcement are separate, mandatory steps.
+// host resource measurement are separate mandatory steps; hard enforcement is optional.
 func (c Config) Validate() error {
 	if c.Version != 1 { return fmt.Errorf("unsupported configuration version %d", c.Version) }
 	s := c.Storage

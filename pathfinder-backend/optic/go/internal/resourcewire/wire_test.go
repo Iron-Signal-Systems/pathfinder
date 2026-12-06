@@ -34,3 +34,13 @@ func TestSignedHandoff(t *testing.T){
  if e=os.Chmod(filepath.Join(dir,"sample.json"),0644);e!=nil{t.Fatal(e)}
  if _,e=reader.Read(context.Background());e==nil{t.Fatal("writable file accepted")}
 }
+
+func TestAccountingAvailability(t *testing.T){
+ _,key,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ v:=reading(time.Now());v.JailCPU=10
+ if _,e=Sign("test",v,key);e==nil{t.Fatal("fabricated unavailable measurement")}
+ v.JailAccounting=true
+ if _,e=Sign("test",v,key);e!=nil{t.Fatal(e)}
+ v.JailCPU=99
+ if _,e=Sign("test",v,key);e==nil{t.Fatal("jail pressure omitted")}
+}

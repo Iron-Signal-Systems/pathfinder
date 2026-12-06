@@ -45,7 +45,7 @@ func run()error{
  key,e:=keyFile(*keyPath);if e!=nil{return e}
  // Validate the scope before starting a publication loop.
  for _,ch:=range *scope{if !(ch>='a'&&ch<='z'||ch>='A'&&ch<='Z'||ch>='0'&&ch<='9'||ch=='_'||ch=='.'||ch=='-'){return errors.New("invalid scope")}}
- s,e:=hostsample.New(hostsample.Config{Pool:c.Storage.PoolName,Parent:*parent,Jail:*jail,ParentQuota:c.Storage.QuotaGiB<<30,StagingQuota:c.Storage.StagingGiB<<30,ArtifactQuota:c.Storage.ArtifactsGiB<<30,DatabaseQuota:c.Storage.DatabaseGiB<<30,MemoryBytes:c.Resources.MemoryMiB<<20,PoolReserve:c.Storage.RecoveryGiB<<30,HostCPUPercent:c.Resources.HostCPUPercent,Timeout:*timeout,MaxCPUInterval:3*(*interval)});if e!=nil{return e}
+ s,e:=hostsample.New(hostsample.Config{Pool:c.Storage.PoolName,Parent:*parent,Jail:*jail,ParentQuota:c.Storage.QuotaGiB<<30,StagingQuota:c.Storage.StagingGiB<<30,ArtifactQuota:c.Storage.ArtifactsGiB<<30,DatabaseQuota:c.Storage.DatabaseGiB<<30,MemoryBytes:c.Resources.MemoryMiB<<20,PoolReserve:c.Storage.RecoveryGiB<<30,HostCPUPercent:c.Resources.HostCPUPercent,RequireRacct:c.Resources.RequireRacct,Timeout:*timeout,MaxCPUInterval:3*(*interval)});if e!=nil{return e}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  tick:=time.NewTicker(*interval);defer tick.Stop()
  for{

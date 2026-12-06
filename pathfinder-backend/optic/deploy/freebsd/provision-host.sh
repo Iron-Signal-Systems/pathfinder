@@ -29,7 +29,12 @@ quota=$(num PARENT_GIB); db=$(num DATABASE_GIB); art=$(num ARTIFACTS_GIB); stage
 printf '%s\n' "$ip" | awk -F. 'NF!=4{exit 1}{for(i=1;i<=4;i++)if($i!~/^[0-9]+$/||$i>255||$i<0||($i~/^0[0-9]/))exit 1; if($1==0||$1==127||$1>=224)exit 1}' || fail "invalid reserved IPv4"
 ifconfig "$iface" >/dev/null || fail "interface missing"
 if ifconfig -a | awk -v ip="$ip" '$1=="inet"&&$2==ip{found=1}END{exit !found}'; then fail "address already assigned"; fi
-[ "$(sysctl -n kern.racct.enable)" = 1 ] || fail "RACCT must already be enabled"
+require=$(value REQUIRE_RACCT)
+case "$require" in
+ true) [ "$(sysctl -n kern.racct.enable)" = 1 ] || fail "enforced mode requires active RACCT";;
+ false) ;;
+ *) fail "invalid REQUIRE_RACCT";;
+esac
 [ "$(zpool list -H -o health "$pool")" = ONLINE ] || fail "warm pool not ONLINE"
 avail=$(zfs get -Hp -o value available "$pool")
 [ "$avail" -ge "$(((quota+reserve)*1073741824))" ] || fail "insufficient warm pool capacity"
@@ -44,7 +49,7 @@ if jls -j pathfinder-optic jid >/dev/null 2>&1; then fail "jail exists"; fi
 [ ! -e /etc/jail.conf.d/pathfinder-optic.conf ] || fail "existing jail configuration"
 if [ -f /etc/jail.conf ] && grep -q 'pathfinder-optic' /etc/jail.conf; then fail "existing jail configuration"; fi
 ncpu=$(sysctl -n hw.ncpu); cpulimit=$((ncpu*cpu))
-echo "OPTIC_PLAN parent=$parent root=$jr ip=$ip interface=$iface quota_gib=$quota memory_mib=$mem pcpu=$cpulimit"
+echo "OPTIC_PLAN parent=$parent root=$jr ip=$ip interface=$iface quota_gib=$quota memory_budget_mib=$mem cpu_budget_pcpu=$cpulimit require_racct=$require"
 echo "No PF/NAT changes; operator must reserve IP and ensure routing, DNS and outbound HTTPS."
 [ "$action" = apply ] || exit 0
 # No destructive rollback: retain partial dedicated resources for inspection.
@@ -90,10 +95,15 @@ $jr/var/db/optic/runtime/lock $jr/var/db/optic/lock nullfs rw 0 0
 $jr/var/db/optic/runtime/receipts $jr/var/db/optic/receipts nullfs rw 0 0
 EOF
 # Persistent read-only resource mount is outside volatile /var/run.
+printf '%s\n' "$require" > "$conf/require-racct"
+if [ "$require" = true ]; then
 cat > "$conf/limits" <<EOF
 jail:pathfinder-optic:pcpu:deny=$cpulimit/jail
 jail:pathfinder-optic:memoryuse:deny=$((mem*1048576))/jail
 EOF
+else
+ : > "$conf/limits"
+fi
 sh "$pkg/install-files.sh" host "$sha"
 # Dedicated rc.conf.d fragment; refuse overwrite.
 install -d -m 0755 /etc/rc.conf.d
@@ -103,6 +113,7 @@ pathfinder_optic_hostsample_enable="NO"
 pathfinder_optic_hostsample_parent="$parent"
 pathfinder_optic_hostsample_scope="$scope"
 pathfinder_optic_hostsample_dir="$root/samples"
+pathfinder_optic_hostsample_require_racct="$require"
 EOF
 echo "OPTIC_HOST_PROVISIONED jail_started=false provider_activation=false"
-echo "Use start-jail.sh $sha to start the isolated jail and apply its limits."
+echo "Use start-jail.sh $sha to start the isolated jail with the selected resource policy."

@@ -39,7 +39,7 @@ func prepare(foundation,template,out,scope string)error{
  rb,e=json.MarshalIndent(c,"","  ");if e!=nil{return e}
  if e=os.Mkdir(out,0700);e!=nil{return e}
  s:=f.Storage
- env:=fmt.Sprintf("POOL=%s\nPARENT_GIB=%d\nDATABASE_GIB=%d\nARTIFACTS_GIB=%d\nSTAGING_GIB=%d\nJAIL_GIB=%d\nRUNTIME_GIB=%d\nRECOVERY_GIB=%d\nCPU_PERCENT=%d\nMEMORY_MIB=%d\nSCOPE=%s\n",s.PoolName,s.QuotaGiB,s.DatabaseGiB,s.ArtifactsGiB,s.StagingGiB,s.JailGiB,s.RuntimeGiB,s.RecoveryGiB,f.Resources.HostCPUPercent,f.Resources.MemoryMiB,scope)
+ env:=fmt.Sprintf("POOL=%s\nPARENT_GIB=%d\nDATABASE_GIB=%d\nARTIFACTS_GIB=%d\nSTAGING_GIB=%d\nJAIL_GIB=%d\nRUNTIME_GIB=%d\nRECOVERY_GIB=%d\nCPU_PERCENT=%d\nMEMORY_MIB=%d\nREQUIRE_RACCT=%t\nSCOPE=%s\n",s.PoolName,s.QuotaGiB,s.DatabaseGiB,s.ArtifactsGiB,s.StagingGiB,s.JailGiB,s.RuntimeGiB,s.RecoveryGiB,f.Resources.HostCPUPercent,f.Resources.MemoryMiB,f.Resources.RequireRacct,scope)
  for _,v:=range []struct{name string;b []byte}{{"resource.seed",[]byte(hex.EncodeToString(key.Seed())+"\n")},{"foundation.json",fb},{"runtime.json",append(rb,'\n')},{"storage.env",[]byte(env)}}{
   path:=filepath.Join(out,v.name);file,e:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if e!=nil{return e};_,e=file.Write(v.b);if e==nil{e=file.Sync()};ce:=file.Close();if e!=nil{return e};if ce!=nil{return ce}
  }

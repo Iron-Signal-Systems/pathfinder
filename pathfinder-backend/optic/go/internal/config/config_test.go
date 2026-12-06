@@ -137,3 +137,8 @@ func TestRejectInvalidConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestOptionalRacct(t *testing.T){
+ c,e:=Decode(strings.NewReader(valid));if e!=nil||c.Resources.RequireRacct{t.Fatal(c,e)}
+ c,e=Decode(strings.NewReader(strings.Replace(valid,"\"host_cpu_percent\": 25","\"require_racct\": true, \"host_cpu_percent\": 25",1)));if e!=nil||!c.Resources.RequireRacct{t.Fatal(c,e)}
+}

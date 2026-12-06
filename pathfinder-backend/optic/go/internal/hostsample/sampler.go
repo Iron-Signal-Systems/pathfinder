@@ -23,6 +23,7 @@ type Config struct {
  Pool, Parent, Jail string
  ParentQuota, StagingQuota, ArtifactQuota, DatabaseQuota, MemoryBytes, PoolReserve int64
  HostCPUPercent int
+ RequireRacct bool
  Timeout, MaxCPUInterval time.Duration
 }
 type Dataset struct { Used, Available, Quota int64 }
@@ -31,6 +32,7 @@ type Reading struct {
  Pool, Parent, Staging, Artifacts, Database Dataset
  Pressure pressure.Sample
  JailCPU, HostCPU, JailMemory, HostMemoryPressure int
+ JailAccounting bool
 }
 type command func(context.Context,string,...string)(string,error)
 type Sampler struct {
@@ -82,7 +84,7 @@ func cpuDelta(old,next [5]uint64)(int,error){
 }
 func parseRacct(s string)(int64,int64,error){
  seen:=map[string]int64{}
- for _,line:=range strings.Fields(s){k,v,ok:=strings.Cut(line,"=");if !ok||k==""{return 0,0,errors.New("invalid RACCT row")};if _,ok:=seen[k];ok{return 0,0,errors.New("duplicate RACCT resource")};n,e:=number(v);if e!=nil{return 0,0,e};seen[k]=n}
+ for _,line:=range strings.FieldsFunc(s,func(r rune)bool{return r==','||r=='\n'||r=='\r'||r=='\t'||r==' '} ){k,v,ok:=strings.Cut(line,"=");if !ok||k==""{return 0,0,errors.New("invalid RACCT row")};if _,ok:=seen[k];ok{return 0,0,errors.New("duplicate RACCT resource")};n,e:=number(v);if e!=nil{return 0,0,e};seen[k]=n}
  cpu,ok:=seen["pcpu"];mem,ok2:=seen["memoryuse"];if !ok||!ok2{return 0,0,errors.New("required RACCT counters missing")};return cpu,mem,nil
 }
 func parseZFS(s string,want []string)(map[string]Dataset,error){
@@ -104,7 +106,8 @@ func(s *Sampler)Read(ctx context.Context,pending bool)(Reading,error){
  var out Reading;c:=s.cfg;at:=time.Now()
  ctx,cancel:=context.WithTimeout(ctx,c.Timeout);defer cancel()
  v,e:=s.run(ctx,"/sbin/sysctl","-n","security.jail.jailed","kern.racct.enable","hw.ncpu","vm.stats.vm.v_free_count","vm.stats.vm.v_free_min","vm.stats.vm.v_free_target");if e!=nil{return out,e}
- f:=strings.Fields(v);if len(f)!=6||f[0]!="0"||f[1]!="1"{return out,errors.New("host RACCT unavailable or running inside jail")}
+ f:=strings.Fields(v);if len(f)!=6||f[0]!="0"||(f[1]!="0"&&f[1]!="1"){return out,errors.New("invalid host resource state")}
+ if c.RequireRacct&&f[1]!="1"{return out,errors.New("required RACCT unavailable")}
  n,e:=number(f[2]);if e!=nil||n<1||n>65536{return out,errors.New("invalid host CPU count")}
  free,e:=number(f[3]);if e!=nil{return out,e};floor,e:=number(f[4]);if e!=nil{return out,e};target,e:=number(f[5]);if e!=nil||target<=floor||floor==0{return out,errors.New("invalid VM pressure thresholds")}
  v,e=s.run(ctx,"/sbin/sysctl","-n","kern.cp_time");if e!=nil{return out,e}
@@ -112,11 +115,15 @@ func(s *Sampler)Read(ctx context.Context,pending bool)(Reading,error){
  old,lastAt,oldCount:=s.last,s.lastAt,s.lastCPUCount;s.last,s.lastAt,s.lastCPUCount=ticks,at,n
  if lastAt.IsZero()||at.Sub(lastAt)>c.MaxCPUInterval||oldCount!=n{return out,errors.New("CPU baseline requires a fresh interval")}
  hostCPU,e:=cpuDelta(old,ticks);if e!=nil{return out,e}
- v,e=s.run(ctx,"/usr/bin/rctl","-u","jail:"+c.Jail);if e!=nil{return out,e}
- cpu,mem,e:=parseRacct(v);if e!=nil{return out,e}
- // RACCT pcpu is percent of one logical CPU, not percent of the host.
- out.JailCPU=pct(cpu,n*int64(c.HostCPUPercent));out.HostCPU=hostCPU
- out.JailMemory=pct(mem,c.MemoryBytes)
+ out.HostCPU=hostCPU
+ if c.RequireRacct{
+  v,e=s.run(ctx,"/usr/bin/rctl","-u","jail:"+c.Jail);if e!=nil{return out,e}
+  cpu,mem,e:=parseRacct(v);if e!=nil{return out,e}
+  // RACCT pcpu is percent of one logical CPU, not percent of the host.
+  out.JailCPU=pct(cpu,n*int64(c.HostCPUPercent))
+  out.JailMemory=pct(mem,c.MemoryBytes)
+  out.JailAccounting=true
+ }
  if free<=floor{out.HostMemoryPressure=100}else if free<target{out.HostMemoryPressure=pct(target-free,target-floor)}
  names:=[]string{c.Pool,c.Parent,c.Parent+"/staging",c.Parent+"/artifacts",c.Parent+"/database"}
  args:=append([]string{"list","-Hp","-t","filesystem","-o","name,used,available,quota"},names...)

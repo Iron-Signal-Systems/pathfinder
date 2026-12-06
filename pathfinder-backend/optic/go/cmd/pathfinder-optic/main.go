@@ -49,6 +49,7 @@ func run()error{
  reader:=resourcewire.Reader{Dir:rc.SampleDir,Scope:rc.Scope,Key:key,MaxAge:time.Duration(rc.SampleMaxAgeSeconds)*time.Second}
  read:=func(ctx context.Context)(hostsample.Reading,error){
   v,e:=reader.Read(ctx);if e!=nil{return hostsample.Reading{},e}
+  if v.JailAccounting!=fc.Resources.RequireRacct{return hostsample.Reading{},errors.New("signed resource accounting mode differs from foundation")}
   if v.Parent.Quota!=fc.Storage.QuotaGiB<<30||v.Staging.Quota!=fc.Storage.StagingGiB<<30||v.Artifacts.Quota!=fc.Storage.ArtifactsGiB<<30||v.Database.Quota!=fc.Storage.DatabaseGiB<<30{return hostsample.Reading{},errors.New("signed resource quotas differ from foundation")}
   return v,nil
  }
