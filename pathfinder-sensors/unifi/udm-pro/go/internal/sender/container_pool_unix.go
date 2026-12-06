@@ -46,6 +46,7 @@ type ContainerPool struct {
  mu sync.Mutex
  publishMu sync.Mutex
  root,sensor string
+ observationVersion string
  limit,wireLimit int64
  budget *VolumeBudget
  lock *os.File
@@ -65,6 +66,14 @@ type ContainerPool struct {
 // before runtime can switch. Never silently adopt an unknown format.
 func OpenContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string)(*ContainerPool,error){return openContainerPool(root,limit,wireLimit,budget,sensor,false)}
 func openContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor string,migrating bool)(*ContainerPool,error){
+ return openVersionedContainerPool(root,limit,wireLimit,budget,sensor,ManagedObservationVersion,migrating)
+}
+// OpenVersionedContainerPool isolates candidate V7 from V6 custody.
+func OpenVersionedContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor,version string)(*ContainerPool,error){
+ return openVersionedContainerPool(root,limit,wireLimit,budget,sensor,version,false)
+}
+func openVersionedContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor,version string,migrating bool)(*ContainerPool,error){
+ if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,ErrConflict}
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||limit<=containerACKLimit||wireLimit<1||wireLimit>bulk.MaxWireBytes||!identity.MatchString(sensor){return nil,ErrConflict}
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
  info,err:=os.Lstat(root);if err!=nil{return nil,err}
@@ -72,7 +81,7 @@ func openContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,se
  if err=budget.checkRoot(root);err!=nil{return nil,err}
  lock,err:=os.OpenFile(filepath.Join(root,".lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if err!=nil{return nil,err}
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{lock.Close();return nil,err}
- p:=&ContainerPool{root:root,sensor:sensor,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
+ p:=&ContainerPool{root:root,sensor:sensor,observationVersion:version,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
  if err=p.recover(migrating);err!=nil{lock.Close();return nil,err}
  return p,nil
 }
@@ -89,7 +98,7 @@ func(p *ContainerPool) valid()error{
  return p.fault
 }
 func(p *ContainerPool) managed(d Descriptor)bool{
- return d.validate()==nil&&d.SensorID==p.sensor&&(d.Stream!="observations"||d.SchemaVersion==ManagedObservationVersion)
+ return d.validate()==nil&&d.SensorID==p.sensor&&(d.Stream!="observations"||d.SchemaVersion==p.observationVersion)
 }
 func(p *ContainerPool) ackPath(id string)string{return filepath.Join(p.root,id+".bulk-ack")}
 func(p *ContainerPool) syncDir()error{return (&Pool{root:p.root}).syncDir()}

@@ -3,6 +3,10 @@
 package sender
 import(
  "bytes"
+ "context"
+ "io"
+ "os"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "path/filepath"
  "testing"
  "time"
@@ -48,4 +52,31 @@ func TestCandidateNativeLocalCustody(t *testing.T){
   }
  }
  if len(want)!=0{t.Fatal("missing released evidence",len(want))}
+ poolRoot:=filepath.Join(root,"pool")
+ p,err:=OpenVersionedContainerPool(poolRoot,64<<20,8<<20,nil,"Gateway","7")
+ if err!=nil{t.Fatal(err)}
+ if n,e:=spool.HandoffContainer(context.Background(),poolRoot,8<<20,10,p);e!=nil||n!=3{t.Fatal(n,e)}
+ pending,err:=p.PendingContainers();if err!=nil||len(pending)!=1{t.Fatal(pending,err)}
+ container:=pending[0]
+ if err=p.Close();err!=nil{t.Fatal(err)}
+ if old,e:=OpenContainerPool(poolRoot,64<<20,8<<20,nil,"Gateway");e==nil{old.Close();t.Fatal("V6 pool adopted V7 custody")}
+ p,err=OpenVersionedContainerPool(poolRoot,64<<20,8<<20,nil,"Gateway","7");if err!=nil{t.Fatal(err)}
+ defer p.Close()
+ f,err:=container.Open();if err!=nil{t.Fatal(err)}
+ plan,err:=bulk.ReadManifest(f,8<<20);if err!=nil||plan.ID!=container.Plan.ID||plan.Records!=8{f.Close();t.Fatal(plan,err)}
+ err=bulk.ReadMembers(f,plan,func(d bulk.Descriptor,b []byte)error{
+  if d.SchemaVersion!="7"{t.Fatal("schema changed")}
+  raw,e:=bulk.DecodeMember(d,b);if e!=nil{return e}
+  for _,line:=range bytes.Split(raw[:len(raw)-1],[]byte{'\\n'}){
+   if _,e=v7.DecodeVerifiedResolved(line,"Gateway");e!=nil{return e}
+  }
+  return nil
+ });if err!=nil{f.Close();t.Fatal(err)}
+ if _,err=io.Copy(io.Discard,f);err!=nil{f.Close();t.Fatal(err)}
+ if err=f.Close();err!=nil{t.Fatal(err)}
+ bad:=containerTestResponse(container);bad.Receipts[0].RecordCount++
+ if err=p.Settle(container,bad);err==nil{t.Fatal("incorrect receipt accepted")}
+ if _,err=os.Stat(container.Path);err!=nil{t.Fatal("unacknowledged container lost",err)}
+ if err=p.Settle(container,containerTestResponse(container));err!=nil{t.Fatal(err)}
+ if _,err=os.Stat(container.Path);!os.IsNotExist(err){t.Fatal("settled container remains",err)}
 }
