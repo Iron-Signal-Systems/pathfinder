@@ -41,3 +41,21 @@ func TestVerifiedDispatcher(t *testing.T){
   })
  }
 }
+
+func TestSessionFinalValidationPrecedesSeal(t *testing.T){
+ z,e:=exec.LookPath("zstd");if e!=nil{t.Skip("requires native zstd")}
+ ctx:=context.Background();root:=t.TempDir()
+ stage,art:=filepath.Join(root,"stage"),filepath.Join(root,"art")
+ for _,p:=range []string{stage,art}{if e=os.Mkdir(p,0700);e!=nil{t.Fatal(e)}}
+ store:=custody.Store{StagingDir:stage,ArtifactDir:art,ZstdPath:z,Level:3}
+ raw:="metadata\n";digest:=sha256.Sum256([]byte(raw))
+ rec,e:=store.Preserve(ctx,4096,8192,func(w io.Writer)(int64,[32]byte,error){n,e:=io.WriteString(w,raw);return int64(n),digest,e});if e!=nil{t.Fatal(e)}
+ j:=&journal{w:Work{Job:processing.Job{JobID:1,RetrievalID:2,CollectionID:3,ArtifactID:4,ArtifactSHA256:digest,OriginalBytes:int64(len(raw)),ParserProfile:"session"},StoredBytes:rec.StoredBytes,Token:[16]byte{1}}}
+ sessions:=0
+ factory:=func()(processing.Parser,func()error,error){
+  sessions++;return func([]byte)(processing.Parsed,error){return processing.Parsed{Disposition:processing.Metadata},nil},func()error{return errors.New("footer validation failed")},nil
+ }
+ d:=Dispatcher{Config:Config{Limits:processing.Limits{MaxRecordBytes:1024,MaxBatchRecords:1,MaxBatchBytes:4096,MaxRecords:100,MaxArtifactBytes:8192},Timeout:time.Minute,JournalTimeout:time.Second,Retry:time.Minute,MaxAttempts:3,MaxJobRecords:100,MaxJobPayloadBytes:1<<20},Store:store,Journal:j,Factories:map[string]SessionFactory{"session":factory}}
+ for i:=0;i<2;i++{result,did,e:=d.Step(ctx);if !did||e==nil||j.sealed||j.accepted||result.State!="PROCESSING_RETRY"{t.Fatal(result,j,e)}}
+ if sessions!=2||j.stages!=2{t.Fatal("session not recreated",sessions,j.stages)}
+}

@@ -29,11 +29,14 @@ type Config struct{
  MaxAttempts,MaxJobRecords int
  MaxJobPayloadBytes int64
 }
+// SessionFactory creates a fresh stateful parser for each artifact/retry.
+type SessionFactory func()(processing.Parser,func()error,error)
 type Dispatcher struct{
  Config Config
  Store custody.Store
  Journal Journal
  Parsers map[string]processing.Parser
+ Factories map[string]SessionFactory
 }
 type Result struct{JobID int64;State string}
 type deferredSeal struct{processing.Sink;proof *processing.Proof}
@@ -48,8 +51,9 @@ func(s *limitedSink)Stage(ctx context.Context,b processing.Batch)error{
 func(d Dispatcher)Step(ctx context.Context)(Result,bool,error){
  c:=d.Config
  if d.Journal==nil||c.Timeout<=0||c.Timeout>time.Hour||c.JournalTimeout<=0||c.JournalTimeout>time.Minute||c.Retry<time.Minute||c.Retry>24*time.Hour||c.MaxAttempts<1||c.MaxAttempts>16||c.MaxJobRecords<1||c.MaxJobRecords>1000000||c.MaxJobPayloadBytes<1||c.MaxJobPayloadBytes>1<<30||c.Limits.MaxRecords>int64(c.MaxJobRecords){return Result{},false,errors.New("invalid processing dispatch configuration")}
- if len(d.Parsers)==0{return Result{},false,nil}
- profiles:=make([]string,0,len(d.Parsers));for k,v:=range d.Parsers{if k==""||v==nil{return Result{},false,errors.New("invalid parser registry")};profiles=append(profiles,k)}
+ if len(d.Parsers)+len(d.Factories)==0{return Result{},false,nil}
+ profiles:=make([]string,0,len(d.Parsers)+len(d.Factories));for k,v:=range d.Parsers{if k==""||v==nil{return Result{},false,errors.New("invalid parser registry")};profiles=append(profiles,k)}
+ for k,v:=range d.Factories{if k==""||v==nil||d.Parsers[k]!=nil{return Result{},false,errors.New("invalid or duplicate stateful parser profile")};profiles=append(profiles,k)}
  q,stop:=context.WithTimeout(ctx,c.JournalTimeout)
  w,ok,e:=d.Journal.Claim(q,profiles,c.Timeout+c.JournalTimeout+time.Minute,c.Retry,c.MaxAttempts);stop()
  if e!=nil||!ok{return Result{},false,e}
@@ -66,8 +70,10 @@ func(d Dispatcher)Step(ctx context.Context)(Result,bool,error){
 }
 func(d Dispatcher)process(ctx context.Context,w Work)error{
  c:=d.Config;parse:=d.Parsers[w.Job.ParserProfile]
- if parse==nil||w.Token==[16]byte{}||w.Job.JobID<1||w.StoredBytes<1{return errors.New("invalid admitted processing job")}
+ if (parse==nil&&d.Factories[w.Job.ParserProfile]==nil)||w.Token==[16]byte{}||w.Job.JobID<1||w.StoredBytes<1{return errors.New("invalid admitted processing job")}
  if !w.Sealed{
+  var finish func()error
+  if factory:=d.Factories[w.Job.ParserProfile];factory!=nil{var e error;parse,finish,e=factory();if e!=nil{return e};if parse==nil||finish==nil{return errors.New("invalid parser session")}}
   s:=d.Journal.Sink(w);if s==nil{return errors.New("missing stage sink")}
   stage:=&limitedSink{Sink:s,remaining:c.MaxJobPayloadBytes}
   sink:=&deferredSeal{Sink:stage}
@@ -76,6 +82,7 @@ func(d Dispatcher)process(ctx context.Context,w Work)error{
    _,err:=processing.ProcessLines(ctx,w.Job,c.Limits,r,parse,sink);return err
   })
   if e!=nil{return e};if sink.proof==nil{return errors.New("missing verified stream proof")}
+  if finish!=nil{if e=finish();e!=nil{return e}}
   if e=s.Seal(ctx,*sink.proof);e!=nil{return e}
  }
  return d.Journal.Accept(ctx,w,c.MaxJobRecords,c.MaxJobPayloadBytes)

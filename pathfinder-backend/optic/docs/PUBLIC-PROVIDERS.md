@@ -1,0 +1,29 @@
+# Public provider readiness — 2026-12-06
+
+No provider is enabled by default or installed. The provider catalog records technical candidates, not deployment approval. Recheck provider terms and endpoint behavior before activation. Preserve the original artifact, including provider metadata, attribution and copyright. No redistribution or automated enforcement is authorized.
+
+| Dataset | Review | Decision |
+|---|---|---|
+| Spamhaus DROP IPv4 and IPv6 | Official documentation describes JSON-lines CIDR/SBL records and trailing metadata. Product use is described as free, with attribution and date/copyright retention; fair-use terms restrict commercial materials and do not grant intellectual-property rights. | Implement strict parser candidates. Local usage approval, exact live format verification, policy/profile binding and attribution presentation required before activation. |
+| Feodo Tracker recommended IP list | abuse.ch terms section 3.4 permits commercial use under CC0 principles; endpoint header last updated 2026-03-04. | Hold: stale source; do not represent as live current threat intelligence. |
+| SSLBL C2 endpoint CSV | Same CC0 exception, but endpoint explicitly states deprecation on 2025-01-03. | Hold: deprecated. Certificate list uses SHA-1, not the current SHA-256 certificate profile. |
+| CISA KEV official mirror | CC0 repository; CSV observed 2026-12-06 contains quoted multiline records and a forensicTriage column. | Next: bounded document/CSV framing with exact provenance. Do not split multiline CSV into lines. |
+| URLhaus, ThreatFox, MalwareBazaar | abuse.ch terms section 4 describes possible paid commercial access. | Hold pending commercial license. |
+
+## Source references
+
+- https://www.spamhaus.org/blocklists/do-not-route-or-peer/
+- https://www.spamhaus.org/blocklists/drop-fair-use-policy/
+- https://abuse.ch/terms-of-use/ (updated 2026-10-21)
+- https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt
+- https://sslbl.abuse.ch/blacklist/sslipblacklist.csv
+- https://github.com/cisagov/kev-data
+- https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.csv
+
+## DROP candidates
+
+Use the published IPv4 and IPv6 endpoints separately. Minimum candidate schedule AND retry interval: 86400 seconds, conservatively consistent with the daily-download guidance. No automatic fallback, credential, arbitrary endpoint, or repeated test downloads. The live JSON endpoints could not be retrieved by the research browser, so schema behavior is based on provider documentation and synthetic fixtures, not a live acceptance run.
+
+The parser requires a trailing metadata object with generation time, record count, copyright and terms. It rejects duplicate/unknown keys, mismatched counts, incorrect address families, invalid prefixes and invalid SBL IDs. Original metadata remains in preserved artifacts. A footer's timestamp is not an individual assertion's first seen or expiry. An empty complete file is never withdrawal authority. Provider semantics are advisory reported ranges, not proof of a malicious local event.
+
+The candidates are not yet installed into the executable's acquisition or processing allowlists. Before activation, bind provider/collection/adapter and parser profile to an approved policy in PostgreSQL, enforce cadence across attempts, implement freshness reporting, and verify the actual feed format and attribution handling. The shared dispatcher now supports per-artifact parser sessions and a final validation hook before sealing. CISA KEV requires a separate multiline record framing contract.

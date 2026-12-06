@@ -46,3 +46,7 @@ Revision 9 adds explicit all-or-nothing acceptance for a sealed job. Native fami
 ## Processing dispatch
 
 Revision 10 adds bounded durable dispatch leases, retry ceilings and token-bound publication. The shared runtime can alternate one processing job with acquisition rounds; no concurrent processing/acquisition worker pools are introduced in this slice. Signed resource wire v2 adds the database dataset (`<parent>/database`) and verifies its quota. Admission requires configured headroom across database, parent and pool. The example uses 100,000 job records, 256 MiB encoded stage bytes, 2 GiB conservative database/WAL headroom, 300-second retry and three attempts. These are provisional controls, not measured allocation guarantees. No parser profiles are compiled in the executable yet. Replaying partial staging is deterministic; complete sealed jobs skip parsing and retry acceptance only. Compressed artifact reading verifies length, digest and decoder exit before sealing, without a raw disk copy. Expired leases delay retry; exhausted jobs need operator reconciliation. Stage cleanup and live performance acceptance remain pending.
+
+## Public providers
+
+See [provider readiness and licensing](docs/PUBLIC-PROVIDERS.md). IPv4/IPv6 DROP candidate parsers and per-artifact validation sessions are implemented; the executable allowlists remain empty until live-format and policy binding acceptance. Stale/deprecated feeds are not enabled.
