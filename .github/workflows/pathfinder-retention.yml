@@ -134,6 +134,7 @@ jobs:
           pg -c "CREATE TABLESPACE pf_retention_fixture_warm LOCATION '/retention-warm'"
           pg -c "CREATE TABLESPACE pf_retention_fixture_cold LOCATION '/retention-cold'"
           pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-mixed-admission.sql
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestMovePostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestCorrelatePostgres$' -v ./retention)
           for target in pf_retention_fixture_warm pf_retention_fixture_cold; do
