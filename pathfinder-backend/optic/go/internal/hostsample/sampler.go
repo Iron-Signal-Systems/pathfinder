@@ -55,13 +55,13 @@ func newSampler(c Config,run command)(*Sampler,error){
  if c.StagingQuota>c.ParentQuota||c.ArtifactQuota>c.ParentQuota-c.StagingQuota||c.DatabaseQuota>c.ParentQuota-c.StagingQuota-c.ArtifactQuota{return nil,errors.New("child quotas exceed parent")}
  return &Sampler{cfg:c,run:run},nil
 }
-type limitedBuffer struct{bytes.Buffer}
-func(b *limitedBuffer)Write(p []byte)(int,error){if len(p)>maxOutput-b.Len(){return 0,errors.New("host command output exceeds bound")};return b.Buffer.Write(p)}
+type limitedBuffer struct{buf bytes.Buffer}
+func(b *limitedBuffer)Write(p []byte)(int,error){if len(p)>maxOutput-b.buf.Len(){return 0,errors.New("host command output exceeds bound")};return b.buf.Write(p)}
 func execute(ctx context.Context,path string,args ...string)(string,error){
  cmd:=exec.CommandContext(ctx,path,args...);cmd.Env=[]string{"LANG=C","LC_ALL=C","PATH=/sbin:/bin:/usr/sbin:/usr/bin"}
  var out limitedBuffer;cmd.Stdout=&out;cmd.WaitDelay=time.Second
  if err:=cmd.Run();err!=nil{return "",fmt.Errorf("host read failed: %w",err)}
- return out.String(),nil
+ return out.buf.String(),nil
 }
 func number(s string)(int64,error){
  n,e:=strconv.ParseInt(s,10,64);if e!=nil||n<0||n>maxValue||strconv.FormatInt(n,10)!=s{return 0,errors.New("invalid host counter")};return n,nil

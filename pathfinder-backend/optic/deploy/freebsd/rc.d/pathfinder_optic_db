@@ -1,0 +1,32 @@
+#!/bin/sh
+# PROVIDE: pathfinder_optic_db
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_optic_db
+rcvar=pathfinder_optic_db_enable
+load_rc_config "$name"
+: "${pathfinder_optic_db_enable:=NO}"
+data=/var/db/optic/database
+sock=/var/run/pathfinder-optic-pg
+start_cmd=optic_db_start
+stop_cmd=optic_db_stop
+status_cmd=optic_db_status
+optic_db_guard(){
+ [ "$(sysctl -n security.jail.jailed)" = 1 ] && [ "$(hostname)" = pathfinder-optic ] && [ -f "$data/PG_VERSION" ] && [ "$(cat "$data/PG_VERSION")" = 18 ]
+}
+optic_db_start(){
+ optic_db_guard || return 1
+ [ ! -L "$sock" ] || return 1
+ install -d -o postgres -g postgres -m 0755 "$sock" || return 1
+ su -m postgres -c "/usr/local/bin/pg_ctl -D $data -l $data/server.log -w start"
+}
+optic_db_stop(){
+ optic_db_guard || return 1
+ su -m postgres -c "/usr/local/bin/pg_ctl -D $data -m fast -w stop"
+}
+optic_db_status(){
+ optic_db_guard || return 1
+ su -m postgres -c "/usr/local/bin/pg_ctl -D $data status"
+}
+run_rc_command "$1"

@@ -6,6 +6,30 @@ sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$(git rev-parse HEA
 ```
 Verify the SHA from a trusted checkout before executing the package. Copy the package into the intended host or dedicated jail; use `sh install-files.sh host EXPECTED_SHA` on the host and `sh install-files.sh jail EXPECTED_SHA` inside the OPTIC jail. File installation refuses existing destinations; upgrades require explicit quiescent replacement. Neither script starts anything or creates accounts.
 
+## Fresh target provisioning
+
+From the verified package, on the host as root:
+
+```sh
+./bin/pathfinder-opticctl prepare -foundation examples/optic-foundation.json \
+  -runtime-template examples/optic-runtime.json -scope c220-optic \
+  -out /absolute/new/optic-prepared
+sh provision-host.sh plan EXPECTED_SHA /absolute/new/optic-prepared \
+  /absolute/base.txz TRUSTED_BASE_SHA256 INTERFACE RESERVED_IPV4 /etc/resolv.conf
+```
+
+Use the existing warm pool in the foundation (example: work). Supply the real reserved IPv4, interface, and verified matching FreeBSD release base archive; the plan does not reserve an IP or modify network policy. Confirm the target inventory and rerun with `apply`. It creates only a fresh dedicated ZFS parent and five child datasets, private host signing key, idle config, jail definition and host sampler files. It refuses existing destinations. A partial failure leaves dedicated resources intact for inspection, not destructive rollback.
+
+```sh
+sh start-jail.sh EXPECTED_SHA
+```
+
+This explicitly starts the isolated jail and installs its RACCT rules. No global jail.conf or rctl.conf edits, no automatic boot activation, no PF/NAT changes. CPU limit is the configured percentage of total logical CPU capacity; resident memory is limited by RACCT. Verify actual limits and behavior on C220.
+
+Copy the verified package into the dedicated jail. Install PostgreSQL 18 server/client and zstd from the approved FreeBSD package repository inside that jail, then from the package directory run `sh provision-database.sh EXPECTED_SHA`. The script initializes a dedicated cluster, sets socket-only peer authentication, applies migrations and grants, tests the runtime identity, installs binaries, and stops PostgreSQL. It refuses an existing cluster. The dedicated `pathfinder_optic_db` service recreates its Unix socket directory on explicit start; all three services remain disabled. No provider is enabled.
+
+After checking network reachability and the signed read-only resource mount, explicitly start the database in jail (`service pathfinder_optic_db onestart`), host sampler on host (`service pathfinder_optic_hostsample onestart`), then idle jail service (`service pathfinder_optic onestart`). Do not enable boot startup before live acceptance.
+
 ## Target provisioning checklist
 
 - Dedicated `pathfinder-optic` jail on the configured warm ZFS pool. No SoR mount, credentials, socket, or database connection. Existing Pathfinder jails and services are outside scope.
@@ -26,4 +50,4 @@ Inspect and execute as migration/configuration authority only against OPTIC. The
 
 ## C220 acceptance
 
-Before enabling boot startup, demonstrate host resource sampling, database socket/peer authentication, idle service startup/shutdown, one explicitly approved acquisition, artifact integrity, complete stage/metadata seal, relational intelligence acceptance, correlation work count, restart recovery, and resource pressure denial. Preserve original artifacts. This package does not automate jail/database/ZFS/PF provisioning, key generation or hard-limit setup; those require target discovery.
+Before enabling boot startup, demonstrate host resource sampling, database socket/peer authentication, idle service startup/shutdown, one explicitly approved acquisition, artifact integrity, complete stage/metadata seal, relational intelligence acceptance, correlation work count, restart recovery, and resource pressure denial. Preserve original artifacts. Fresh jail/ZFS/database/key and RACCT provisioning scripts are included. Network policy, package installation, trusted base selection and actual C220 acceptance require target verification. No automatic boot activation or existing installation upgrade is provided.

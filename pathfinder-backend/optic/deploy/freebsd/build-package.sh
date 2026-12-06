@@ -21,8 +21,10 @@ cp "$base/go/internal/migrations/"[0-9][0-9][0-9][0-9]-*.sql "$out/sql/"
 cp "$base/deploy/sql/runtime-grants.sql" "$out/sql/"
 cp "$base/deploy/freebsd/rc.d/"* "$out/rc.d/"
 cp "$base/docs/examples/optic-foundation.json" "$base/docs/examples/optic-runtime.json" "$out/examples/"
-cp "$base/deploy/freebsd/INSTALL.md" "$base/deploy/freebsd/install-files.sh" "$base/deploy/freebsd/verify-package.sh" "$out/"
-chmod 0555 "$out/bin/"* "$out/rc.d/"* "$out/install-files.sh" "$out/verify-package.sh"
+cp "$base/deploy/freebsd/INSTALL.md" "$base/deploy/freebsd/"*.sh "$out/"
+# The package is not a source checkout; the builder is not needed there.
+rm "$out/build-package.sh"
+chmod 0555 "$out/bin/"* "$out/rc.d/"* "$out/"*.sh
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSCHEMA_REVISION=12\nACTIVATION=false\n' "$want" > "$out/BUILD-INFO"
-(cd "$out"; LC_ALL=C sha256sum BUILD-INFO INSTALL.md install-files.sh verify-package.sh bin/* rc.d/* sql/* examples/* > SHA256SUMS; sha256sum -c SHA256SUMS)
+(cd "$out"; LC_ALL=C sha256sum BUILD-INFO INSTALL.md *.sh bin/* rc.d/* sql/* examples/* > SHA256SUMS; sha256sum -c SHA256SUMS)
 echo "OPTIC_PACKAGE_PASS source=$want activation=false"

@@ -1,0 +1,108 @@
+#!/bin/sh
+# Fresh dedicated OPTIC host provisioning. Plan is read-only. No shared PF,
+# jail.conf, loader.conf, existing dataset, or Pathfinder service changes.
+set -eu
+umask 077
+fail(){ echo "OPTIC_HOST_PROVISION_FAILED: $*" >&2; exit 1; }
+[ "$#" = 8 ] || fail "usage: provision-host.sh plan|apply EXPECTED_SHA PREP_DIR BASE_TXZ BASE_SHA256 INTERFACE RESERVED_IPV4 RESOLV_CONF"
+action=$1; sha=$2; prep=$3; base=$4; basehash=$5; iface=$6; ip=$7; resolver=$8
+case "$action" in plan|apply) ;; *) fail "plan or apply required";; esac
+[ "$(uname -s)" = FreeBSD ] && [ "$(uname -m)" = amd64 ] && [ "$(sysctl -n security.jail.jailed)" = 0 ] || fail "FreeBSD amd64 host required"
+[ "$(id -u)" = 0 ] || fail "root required"
+pkg=$(cd "$(dirname "$0")" && pwd -P)
+sh "$pkg/verify-package.sh" "$sha"
+case "$prep" in /*) ;; *) fail "absolute preparation path required";; esac
+[ -d "$prep" ] && [ ! -L "$prep" ] && [ "$(stat -f '%u:%Lp' "$prep")" = 0:700 ] || fail "private root preparation required"
+for n in storage.env foundation.json runtime.json resource.seed; do
+ [ -f "$prep/$n" ] && [ ! -L "$prep/$n" ] && [ "$(stat -f '%u:%Lp' "$prep/$n")" = 0:600 ] || fail "invalid preparation file $n"
+done
+value(){ v=$(sed -n "s/^$1=//p" "$prep/storage.env"); [ -n "$v" ] || fail "missing $1"; printf '%s' "$v"; }
+num(){ v=$(value "$1"); case "$v" in *[!0-9]*|'') fail "invalid numeric $1";; esac; [ "$v" -ge 1 ] && [ "$v" -le 1048576 ] || fail "numeric range $1"; printf '%s' "$v"; }
+pool=$(value POOL); scope=$(value SCOPE)
+case "$pool" in [A-Za-z]*) ;; *) fail "invalid pool";; esac
+case "$pool:$scope:$iface" in *[!A-Za-z0-9_.:-]*) fail "invalid identifier";; esac
+case "$pool" in *:*) fail "invalid pool";; esac
+case "$scope" in *:*) fail "invalid scope";; esac
+case "$iface" in *:*) fail "invalid interface";; esac
+quota=$(num PARENT_GIB); db=$(num DATABASE_GIB); art=$(num ARTIFACTS_GIB); stage=$(num STAGING_GIB); jailg=$(num JAIL_GIB); run=$(num RUNTIME_GIB); reserve=$(num RECOVERY_GIB); cpu=$(num CPU_PERCENT); mem=$(num MEMORY_MIB)
+[ "$((db+art+stage+jailg+run+reserve))" -le "$quota" ] && [ "$cpu" -le 100 ] || fail "resource bounds"
+printf '%s\n' "$ip" | awk -F. 'NF!=4{exit 1}{for(i=1;i<=4;i++)if($i!~/^[0-9]+$/||$i>255||$i<0||($i~/^0[0-9]/))exit 1; if($1==0||$1==127||$1>=224)exit 1}' || fail "invalid reserved IPv4"
+ifconfig "$iface" >/dev/null || fail "interface missing"
+if ifconfig -a | awk -v ip="$ip" '$1=="inet"&&$2==ip{found=1}END{exit !found}'; then fail "address already assigned"; fi
+[ "$(sysctl -n kern.racct.enable)" = 1 ] || fail "RACCT must already be enabled"
+[ "$(zpool list -H -o health "$pool")" = ONLINE ] || fail "warm pool not ONLINE"
+avail=$(zfs get -Hp -o value available "$pool")
+[ "$avail" -ge "$(((quota+reserve)*1073741824))" ] || fail "insufficient warm pool capacity"
+[ -f "$base" ] && [ ! -L "$base" ] && [ -f "$resolver" ] && [ ! -L "$resolver" ] || fail "base and resolver files required"
+[ "$(sha256 -q "$base")" = "$basehash" ] || fail "trusted base digest mismatch"
+parent="$pool/pathfinder-optic"; root=/var/opt/pathfinder-optic; jr="$root/jail"; conf=/usr/local/etc/pathfinder-optic
+for n in "$root" "$conf" /usr/local/bin/pathfinder-optic-hostsample /usr/local/etc/rc.d/pathfinder_optic_hostsample /etc/rc.conf.d/pathfinder_optic_hostsample; do
+ [ ! -e "$n" ] && [ ! -L "$n" ] || fail "destination exists: $n"
+done
+if zfs list -H "$parent" >/dev/null 2>&1; then fail "dataset exists"; fi
+if jls -j pathfinder-optic jid >/dev/null 2>&1; then fail "jail exists"; fi
+[ ! -e /etc/jail.conf.d/pathfinder-optic.conf ] || fail "existing jail configuration"
+if [ -f /etc/jail.conf ] && grep -q 'pathfinder-optic' /etc/jail.conf; then fail "existing jail configuration"; fi
+ncpu=$(sysctl -n hw.ncpu); cpulimit=$((ncpu*cpu))
+echo "OPTIC_PLAN parent=$parent root=$jr ip=$ip interface=$iface quota_gib=$quota memory_mib=$mem pcpu=$cpulimit"
+echo "No PF/NAT changes; operator must reserve IP and ensure routing, DNS and outbound HTTPS."
+[ "$action" = apply ] || exit 0
+# No destructive rollback: retain partial dedicated resources for inspection.
+trap 'echo "OPTIC_PROVISION_INTERRUPTED: inspect dedicated resources; no automatic deletion" >&2' 1 2 15
+zfs create -o mountpoint="$root" -o quota="${quota}G" -o compression=lz4 -o atime=off "$parent"
+zfs create -o mountpoint="$jr" -o quota="${jailg}G" "$parent/jail"
+tar -xpf "$base" -C "$jr"
+[ -x "$jr/bin/sh" ] && [ -f "$jr/etc/master.passwd" ] || fail "base extraction incomplete"
+mkdir -p "$jr/var/db/optic" "$jr/var/db/optic/resource" "$root/samples"
+chmod 0755 "$root/samples"
+zfs create -o mountpoint="$jr/var/db/optic/database" -o quota="${db}G" "$parent/database"
+zfs create -o mountpoint="$jr/var/db/optic/artifacts" -o quota="${art}G" "$parent/artifacts"
+zfs create -o mountpoint="$jr/var/db/optic/staging" -o quota="${stage}G" "$parent/staging"
+zfs create -o mountpoint="$jr/var/db/optic/runtime" -o quota="${run}G" "$parent/runtime"
+# Lock/receipt data live on the runtime dataset; nullfs mounts created by jail.
+mkdir -p "$jr/var/db/optic/runtime/lock" "$jr/var/db/optic/runtime/receipts" "$jr/var/db/optic/lock" "$jr/var/db/optic/receipts"
+chmod 0700 "$jr/var/db/optic/runtime/lock" "$jr/var/db/optic/runtime/receipts"
+install -d -m 0700 "$conf"
+install -m 0600 "$prep/resource.seed" "$conf/resource.seed"
+install -m 0644 "$prep/foundation.json" "$conf/foundation.json"
+install -d -m 0755 "$jr/usr/local/etc/pathfinder-optic"
+install -m 0644 "$prep/foundation.json" "$jr/usr/local/etc/pathfinder-optic/foundation.json"
+install -m 0644 "$prep/runtime.json" "$jr/usr/local/etc/pathfinder-optic/runtime.json"
+install -m 0644 "$resolver" "$jr/etc/resolv.conf"
+cat > "$conf/jail.conf" <<EOF
+pathfinder-optic {
+ path = "$jr";
+ host.hostname = "pathfinder-optic";
+ interface = "$iface";
+ ip4.addr = "$ip";
+ ip6 = disable;
+ persist;
+ mount.devfs;
+ mount.fstab = "$conf/jail.fstab";
+ exec.clean;
+ exec.start = "/bin/sh /etc/rc";
+ exec.stop = "/bin/sh /etc/rc.shutdown";
+}
+EOF
+cat > "$conf/jail.fstab" <<EOF
+$root/samples $jr/var/db/optic/resource nullfs ro 0 0
+$jr/var/db/optic/runtime/lock $jr/var/db/optic/lock nullfs rw 0 0
+$jr/var/db/optic/runtime/receipts $jr/var/db/optic/receipts nullfs rw 0 0
+EOF
+# Persistent read-only resource mount is outside volatile /var/run.
+cat > "$conf/limits" <<EOF
+jail:pathfinder-optic:pcpu:deny=$cpulimit/jail
+jail:pathfinder-optic:memoryuse:deny=$((mem*1048576))/jail
+EOF
+sh "$pkg/install-files.sh" host "$sha"
+# Dedicated rc.conf.d fragment; refuse overwrite.
+install -d -m 0755 /etc/rc.conf.d
+[ ! -e /etc/rc.conf.d/pathfinder_optic_hostsample ] || fail "existing host sampler rc configuration"
+cat > /etc/rc.conf.d/pathfinder_optic_hostsample <<EOF
+pathfinder_optic_hostsample_enable="NO"
+pathfinder_optic_hostsample_parent="$parent"
+pathfinder_optic_hostsample_scope="$scope"
+pathfinder_optic_hostsample_dir="$root/samples"
+EOF
+echo "OPTIC_HOST_PROVISIONED jail_started=false provider_activation=false"
+echo "Use start-jail.sh $sha to start the isolated jail and apply its limits."

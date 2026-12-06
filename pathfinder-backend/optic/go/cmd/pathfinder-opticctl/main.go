@@ -19,8 +19,17 @@ import(
 
 func main(){if e:=run();e!=nil{fmt.Fprintln(os.Stderr,"OPTIC_CTL:",e);os.Exit(1)}}
 func run()error{
- if len(os.Args)<2{return errors.New("usage: pathfinder-opticctl candidates | approval-sql")}
+ if len(os.Args)<2{return errors.New("usage: pathfinder-opticctl candidates | approval-sql | prepare")}
  switch os.Args[1]{
+ case "prepare":
+  fs:=flag.NewFlagSet("prepare",flag.ContinueOnError)
+  foundation:=fs.String("foundation","","foundation JSON")
+  template:=fs.String("runtime-template","","fresh runtime template")
+  out:=fs.String("out","","new private output directory")
+  scope:=fs.String("scope","","deployment scope")
+  if e:=fs.Parse(os.Args[2:]);e!=nil{return e}
+  if fs.NArg()!=0||*foundation==""||*template==""{return errors.New("foundation and runtime template required")}
+  return prepare(*foundation,*template,*out,*scope)
  case "candidates":
   if len(os.Args)!=2{return errors.New("unexpected arguments")}
   return json.NewEncoder(os.Stdout).Encode(providers.Candidates())

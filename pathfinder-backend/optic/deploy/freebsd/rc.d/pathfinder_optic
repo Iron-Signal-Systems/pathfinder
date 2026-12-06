@@ -1,6 +1,6 @@
 #!/bin/sh
 # PROVIDE: pathfinder_optic
-# REQUIRE: LOGIN postgresql
+# REQUIRE: LOGIN pathfinder_optic_db
 # KEYWORD: shutdown
 . /etc/rc.subr
 name=pathfinder_optic

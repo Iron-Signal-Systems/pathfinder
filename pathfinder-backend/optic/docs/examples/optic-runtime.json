@@ -4,7 +4,7 @@
   "socket_port": 5432,
   "scope": "c220-optic",
   "public_key_hex": "REPLACE_WITH_DEPLOYMENT_PUBLIC_KEY",
-  "sample_dir": "/var/run/optic-resource",
+  "sample_dir": "/var/db/optic/resource",
   "lock_dir": "/var/db/optic/lock",
   "receipt_dir": "/var/db/optic/receipts",
   "staging_dir": "/var/db/optic/staging",
