@@ -56,20 +56,11 @@ CREATE TABLE pathfinder.sensor_observation_dhcp_v6_option (
     relay_message_present boolean NOT NULL,
     PRIMARY KEY (observation_at, observation_id, message_ordinal, option_ordinal),
     FOREIGN KEY (observation_at, observation_id, message_ordinal) REFERENCES pathfinder.sensor_observation_dhcp_v6(observation_at, observation_id, message_ordinal) ON DELETE RESTRICT,
-    FOREIGN KEY (observation_at, observation_id, message_ordinal, parent_option_ordinal) REFERENCES pathfinder.sensor_observation_dhcp_v6_option(observation_at, observation_id, message_ordinal, option_ordinal) ON DELETE RESTRICT,
     CHECK (parent_option_ordinal IS NULL OR parent_option_ordinal < option_ordinal),
     CHECK (NOT relay_message_present OR (code = 9 AND child_count = 0))
 ) PARTITION BY RANGE (observation_at);
 
--- Messages are bulk inserted before options. Only the relay back-reference
--- needs a deferred existence check. A/B independently prove exact sibling
--- order, counts, root existence, relay presence and no extra rows.
-ALTER TABLE pathfinder.sensor_observation_dhcp_v6
- ADD CONSTRAINT sensor_dhcp_v6_relay_parent_fk
- FOREIGN KEY (observation_at, observation_id, parent_message_ordinal, parent_option_ordinal)
- REFERENCES pathfinder.sensor_observation_dhcp_v6_option(observation_at, observation_id, message_ordinal, option_ordinal)
- ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED;
-
--- Retention deletes all affected DHCPv6 options/messages in one transaction,
--- descendants before the control and base rows; relay FK checks at commit.
--- No secondary reporting indexes; no automatic application or grants.
+-- The recursive option and relay back-reference constraints are installed
+-- on the matching UTC leaves by the cohort provisioner (0018). These
+-- relationships never cross observation time boundaries. Local FKs
+-- retain SQL integrity without a global partition dependency cycle.
