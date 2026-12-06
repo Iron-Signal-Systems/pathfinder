@@ -2,6 +2,10 @@
 
 **Current development deployment:** C220, FreeBSD 15.1, PostgreSQL 18.6, isolated `pathfinder_c1_clone`. No production release or sensor acceptance implied.
 
+## Approved next architecture
+
+The [observation retention contract](OBSERVATION-RETENTION.md) supersedes the archive-dependent correlation design on this development branch. The diagrams and pipeline below describe the existing ingest foundation, not a claim that tiered observation retention is installed. Target: one SoR, correlation near ingestion, FAST 2 days, WARM through day 7, compressed COLD through day 90, policy expiration. No separate correlation database or jail. No destructive live migration until acceptance.
+
 ## Evidence pipeline
 
 ```mermaid
