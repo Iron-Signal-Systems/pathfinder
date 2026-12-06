@@ -259,8 +259,8 @@ JSON
   awk '
    /duration: [0-9.]+ ms/ {
     s=$0; sub(/^.*duration: /,"",s); split(s,a," "); ms=a[1]+0
-    if(s ~ / ms execute [^:]*: /) sub(/^.* ms execute [^:]*: /,"",s)
-    else if(s ~ / ms statement: /) sub(/^.* ms statement: /,"",s)
+    if(s ~ / ms[[:space:]]+execute[[:space:]]+[^:]*:[[:space:]]+/) sub(/^.* ms[[:space:]]+execute[[:space:]]+[^:]*:[[:space:]]+/,"",s)
+    else if(s ~ / ms[[:space:]]+statement:[[:space:]]+/) sub(/^.* ms[[:space:]]+statement:[[:space:]]+/,"",s)
     else next
     split(s,w," "); key=w[1] " " w[2] " " w[3]
     count[key]++; duration[key]+=ms
