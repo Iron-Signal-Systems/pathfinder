@@ -112,3 +112,4 @@ jobs:
           pg -c "UPDATE pathfinder.sensor_observation SET batch_id='00000000-0000-0000-0000-000000000016',record_ordinal=1 WHERE observed_at='2026-12-07 00:00:00+00'"
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestExpirePostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestProvisionPostgres$' -v ./retention)
+          (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestConntrackPostgres$' -v ./retention)
