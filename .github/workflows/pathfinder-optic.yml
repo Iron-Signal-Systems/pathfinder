@@ -99,11 +99,12 @@ jobs:
           pg < 0015-incremental-network.sql
           pg < 0016-historical-network.sql
           pg < 0017-observable-correlation.sql
+          pg < 0018-evidence-assessment.sql
           pg < tests/0014-projection-fixture.sql
           pg < tests/0012-provider-proof.sql
           pg < tests/0011-dispatch-rebind.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 17
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 18
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu

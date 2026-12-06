@@ -106,9 +106,9 @@ BEGIN
  -- versions, including stale-source candidates; freshness/validity are
  -- separate assessment inputs, never inferred from matching.
  WITH bounded AS MATERIALIZED(
-  SELECT c.projection_id,c.assertion_version_id,c.field,c.rule_profile
-  FROM optic_correlation.window_candidates(b.binding_id,r.sequence,lo,hi,NULL) c
-  JOIN optic_lifecycle.snapshot_member m ON m.assertion_version_id=c.assertion_version_id AND m.listed
+  SELECT candidate.projection_id,candidate.assertion_version_id,candidate.field,candidate.rule_profile
+  FROM optic_correlation.window_candidates(b.binding_id,r.sequence,lo,hi,NULL) candidate
+  JOIN optic_lifecycle.snapshot_member m ON m.assertion_version_id=candidate.assertion_version_id AND m.listed
   JOIN optic_runtime.acquisition_approval ap ON ap.collection_id=m.collection_id AND ap.enabled
   WHERE optic_runtime.bound_provider(ap.collection_id,ap.policy_id,ap.config_sha256,ap.policy_ref,ap.process_profile)
   LIMIT p_matches+1

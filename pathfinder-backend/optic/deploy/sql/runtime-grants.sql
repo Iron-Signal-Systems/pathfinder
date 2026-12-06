@@ -5,7 +5,7 @@ BEGIN;
 DO $guard$
 DECLARE r pg_catalog.pg_roles%ROWTYPE;
 BEGIN
- IF current_database()<>'pathfinder_optic' OR (SELECT max(revision) FROM optic_runtime.schema_revision) IS DISTINCT FROM 17 THEN RAISE EXCEPTION 'requires OPTIC revision 17'; END IF;
+ IF current_database()<>'pathfinder_optic' OR (SELECT max(revision) FROM optic_runtime.schema_revision) IS DISTINCT FROM 18 THEN RAISE EXCEPTION 'requires OPTIC revision 18'; END IF;
  SELECT * INTO STRICT r FROM pg_catalog.pg_roles WHERE rolname='pathfinder_optic';
  IF NOT r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR
  EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=r.oid) OR
@@ -20,10 +20,10 @@ $guard$;
 REVOKE ALL ON DATABASE pathfinder_optic FROM PUBLIC;
 GRANT CONNECT ON DATABASE pathfinder_optic TO pathfinder_optic;
 REVOKE ALL ON SCHEMA public FROM PUBLIC,pathfinder_optic;
-REVOKE ALL ON SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation FROM PUBLIC,pathfinder_optic;
-REVOKE ALL ON ALL TABLES IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation FROM PUBLIC,pathfinder_optic;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation FROM PUBLIC,pathfinder_optic;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation FROM PUBLIC,pathfinder_optic;
+REVOKE ALL ON SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation,optic_assessment FROM PUBLIC,pathfinder_optic;
+REVOKE ALL ON ALL TABLES IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation,optic_assessment FROM PUBLIC,pathfinder_optic;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation,optic_assessment FROM PUBLIC,pathfinder_optic;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA optic_source,optic_intelligence,optic_runtime,optic_lifecycle,optic_correlation,optic_assessment FROM PUBLIC,pathfinder_optic;
 GRANT USAGE ON SCHEMA optic_runtime TO pathfinder_optic;
 GRANT EXECUTE ON FUNCTION
  optic_runtime.runtime_revision(),
@@ -42,6 +42,7 @@ GRANT EXECUTE ON FUNCTION
  optic_runtime.projection_key(text,text,uuid),
  optic_runtime.accept_verified_projection(bytea,bytea,bytea),
  optic_runtime.correlate_incremental_network(text,text,uuid,integer,integer),
- optic_runtime.correlate_historical_network(text,text,uuid,integer,integer,integer,integer)
+ optic_runtime.correlate_historical_network(text,text,uuid,integer,integer,integer,integer),
+ optic_runtime.assess_next_evidence(text,text,uuid,integer)
  TO pathfinder_optic;
 COMMIT;

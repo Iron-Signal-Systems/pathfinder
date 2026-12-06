@@ -71,6 +71,7 @@ func run()error{
   if bytes.Equal(projectionKey.Public().(ed25519.PublicKey),key){return errors.New("projection acknowledgment key must differ from resource key")}
  }
  nextWork:=0
+ var nextAssessment time.Time
  matchLimit:=rc.CorrelationMaxMatches;if matchLimit==0{matchLimit=100000}
  historyWork:=rc.HistoricalWorkBatch;if historyWork==0{historyWork=256}
  if len(factories)>0||rc.Projection!=nil{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
@@ -116,7 +117,16 @@ func run()error{
    if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_CORRELATED","Receipt":result})}
    return did,nil
   }
-  work:=[]func()(bool,error){project,provider,correlate,historical}
+  assess:=func()(bool,error){
+   if rc.Projection==nil||time.Now().Before(nextAssessment){return false,nil}
+   v:=rc.Projection
+   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
+   count,did,e:=(pgjournal.AssessmentJournal{DB:db}).Step(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096))
+   if e!=nil{return false,e}
+   if did{_ = log.Encode(map[string]any{"State":"EVIDENCE_ASSESSED","Records":count})}else{nextAssessment=time.Now().Add(time.Duration(fc.Assessment.RefreshSeconds)*time.Second)}
+   return did,nil
+  }
+  work:=[]func()(bool,error){project,provider,correlate,historical,assess}
   for i:=0;i<len(work);i++{
    index:=(nextWork+i)%len(work)
    did,e:=work[index]()

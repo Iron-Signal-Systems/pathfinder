@@ -62,6 +62,14 @@ BEGIN
  IF (SELECT count(*) FROM optic_correlation.network_match)<>7 OR (SELECT count(*) FROM optic_correlation.historical_run_work)<>8 THEN RAISE EXCEPTION 'observable A/B deduplication or grouped work mismatch'; END IF;
  IF EXISTS(SELECT 1 FROM optic_correlation.network_match m JOIN optic_intelligence.assertion_version av USING(assertion_version_id) JOIN optic_intelligence.assertion a USING(assertion_id,collection_id) WHERE a.source_assertion_key IN ('observable-fixture-2','observable-fixture-5','observable-fixture-6')) THEN RAISE EXCEPTION 'unsupported suffix, protocol or port matched'; END IF;
  RAISE NOTICE 'OPTIC DNS/SNI/endpoint exact rules, negative cases, A/B overlap and late intelligence: PASS';
+ IF (SELECT count(*) FROM optic_assessment.pending)<>7 THEN RAISE EXCEPTION 'assessment exact work coverage'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.assess_next_evidence('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',3);
+ IF result.assessed<>3 OR (SELECT count(*) FROM optic_assessment.pending)<>4 OR (SELECT count(*) FROM optic_assessment.evidence)<>3 THEN RAISE EXCEPTION 'assessment bounded acceptance'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.assess_next_evidence('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096);
+ IF result.assessed<>4 OR EXISTS(SELECT 1 FROM optic_assessment.pending) OR (SELECT count(*) FROM optic_assessment.evidence)<>7 THEN RAISE EXCEPTION 'assessment final acceptance'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.assess_next_evidence('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096)) OR EXISTS(SELECT 1 FROM optic_assessment.evidence WHERE NOT authorized OR membership<>'LISTED' OR validity_basis<>'UNKNOWN' OR event_validity<>'UNKNOWN' OR release_freshness<>'UNVERIFIED' OR disposition NOT IN ('SOURCE_FRESHNESS_UNVERIFIED','SOURCE_STALE')) THEN RAISE EXCEPTION 'assessment replay or unsupported inference'; END IF;
+ IF NOT has_function_privilege('pathfinder_optic','optic_runtime.assess_next_evidence(text,text,uuid,integer)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.evidence','INSERT') THEN RAISE EXCEPTION 'assessment role authority'; END IF;
+ RAISE NOTICE 'OPTIC bounded evidence assessment, unknown validity, exact work and replay: PASS';
 END
 $test$;
 ROLLBACK;
