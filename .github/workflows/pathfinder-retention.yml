@@ -59,3 +59,19 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/retention-prepare-observations.sql
           pg -1 -v first_day=2026-12-05 -v end_day=2026-12-08 -f - < pathfinder-backend/sor/sql/retention-prepare-cohorts.sql
           pg -1 -f - < pathfinder-backend/sor/sql/retention-shadow-test.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-copy-test.sql
+          copy_day() { pg -1 -v day=2026-12-06 -f - < pathfinder-backend/sor/sql/retention-copy-observation-day.sql; }
+          copy_day
+          copy_day
+          pg -c "INSERT INTO pathfinder.sensor_observation SELECT (jsonb_populate_record(NULL::pathfinder.sensor_observation,to_jsonb(s)||jsonb_build_object('observation_id','00000000-0000-0000-0000-000000000014','record_ordinal',2,'observed_at','2026-12-06 00:00:01+00','observed_at_ns',1796515201000000002))).* FROM pathfinder.sensor_observation s WHERE record_ordinal=1"
+          copy_day
+          pg -c "DO \$\$ BEGIN IF (SELECT count(*) FROM pathfinder_retention_stage.sensor_observation)<>2 OR (SELECT count(*) FROM pathfinder_retention_stage.sensor_dns_question)<>1 OR (SELECT count(*) FROM pathfinder_retention_stage.sensor_dns_record)<>1 THEN RAISE EXCEPTION 'copy replay/late arrival mismatch'; END IF; END \$\$;"
+          pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='mismatch.invalid'"
+          if copy_day >copy-rejected.log 2>&1; then
+            echo 'corrupt shadow row accepted' >&2
+            exit 1
+          fi
+          cat copy-rejected.log
+          grep -F 'cohort field mismatch: sensor_dns_question' copy-rejected.log
+          pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='retention.invalid'"
+          copy_day
