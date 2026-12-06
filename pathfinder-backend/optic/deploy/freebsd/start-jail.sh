@@ -4,9 +4,9 @@ set -eu
 [ "$#" = 1 ] || { echo "usage: start-jail.sh EXPECTED_SHA" >&2; exit 1; }
 cd "$(dirname "$0")"
 sh verify-package.sh "$1"
-[ "$(id -u)" = 0 ] && [ "$(sysctl -n security.jail.jailed)" = 0 ]
+[ "$(id -u)" = 0 ] && [ "$(sysctl -n security.jail.jailed)" = 0 ] || exit 1
 conf=/usr/local/etc/pathfinder-optic
-[ -f "$conf/jail.conf" ] && [ -f "$conf/limits" ] && [ -f "$conf/require-racct" ]
+[ -f "$conf/jail.conf" ] && [ -f "$conf/limits" ] && [ -f "$conf/require-racct" ] || exit 1
 require=$(cat "$conf/require-racct")
 case "$require" in true) [ "$(sysctl -n kern.racct.enable)" = 1 ];; false) [ ! -s "$conf/limits" ];; *) exit 1;; esac
 if jls -j pathfinder-optic jid >/dev/null 2>&1; then echo "jail already running" >&2; exit 1; fi

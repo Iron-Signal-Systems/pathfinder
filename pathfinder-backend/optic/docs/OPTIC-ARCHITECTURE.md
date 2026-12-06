@@ -141,3 +141,7 @@ Fresh provisioning creates five quota-bound child datasets (jail, database, arti
 ## Adaptive resource mode
 
 Foundation `resources.require_racct=false` (default) uses host CPU/VM pressure and ZFS quota/availability, without reading jail RACCT counters or installing RCTL rules. The host and jail agree on the accounting mode through authenticated wire version 3; unavailable jail counters are identified rather than represented as measured zero usage. CPU and memory budget fields are not hard jail-wide ceilings in adaptive mode. The configured worker limits, batch sizes, PostgreSQL configuration and ZFS admission remain active. Explicit enforced mode requires RACCT already enabled and applies dedicated jail rules during provisioning/start. No host boot tunable is changed and no reboot is required for adaptive mode. Actual hard-rule behavior and FreeBSD sampling require target verification.
+
+## VNET deployment boundary
+
+The FreeBSD provisioner uses VNET, not host shared-IP aliases. The target owner supplies an existing bridge, reserved epair ID, IPv4/prefix and same-subnet gateway. Host prestart creates only that dedicated pair, sets matching MTU and attaches its host peer; the jail peer and default route are configured in the jail. Poststop refuses unrelated interface removal by checking the dedicated description. No shared PF/NAT rules, bridge settings, net-core configuration or other jails are changed. The installer cannot prove network-wide IP uniqueness or egress policy; these require target inventory and explicit acceptance.

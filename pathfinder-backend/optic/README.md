@@ -66,3 +66,7 @@ The FreeBSD package includes `opticctl prepare`, read-only `provision-host.sh pl
 ### Resource accounting mode
 
 `resources.require_racct` defaults to false. Adaptive mode measures host CPU, VM pressure and ZFS availability and skips all RCTL operations. CPU and memory budgets are not guaranteed hard jail-wide ceilings in this mode; worker, batch, database and storage controls remain active. Explicit true requires already enabled RACCT; host provisioning and jail startup install only the dedicated jail rules. The signed resource wire is version 3 and identifies whether jail counters are actually available; both binaries must be updated together. No loader changes or reboot are performed.
+
+### VNET networking
+
+Fresh host provisioning takes an explicit existing bridge, reserved epair ID, IPv4 CIDR and gateway. The dedicated VNET jail uses its own IP stack; prestart attaches only its newly created epair, poststop verifies ownership before removal. The package never changes net-core, PF/NAT, existing bridge settings or other jail definitions. Address reservation, actual route/DNS policy and live reachability remain target checks.

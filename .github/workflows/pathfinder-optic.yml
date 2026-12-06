@@ -31,6 +31,11 @@ jobs:
         run: |
           set -eu
           for f in pathfinder-backend/optic/deploy/freebsd/*.sh pathfinder-backend/optic/deploy/freebsd/rc.d/*; do sh -n "$f"; done
+          v=pathfinder-backend/optic/deploy/freebsd/vnet-address.sh
+          sh "$v" bridge50 374 172.20.50.20/24 172.20.50.1
+          for bad in 'igb0 374 172.20.50.20/24 172.20.50.1' 'bridge50 -1 172.20.50.20/24 172.20.50.1' 'bridge50 374 172.20.50.0/24 172.20.50.1' 'bridge50 374 172.20.50.20/24 172.20.51.1' 'bridge50 374 172.20.50.20/24 172.20.50.20'; do
+            if sh "$v" $bad; then echo "accepted invalid VNET input: $bad"; exit 1; fi
+          done
           sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/optic-package"
           sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
   optic-postgres18:
