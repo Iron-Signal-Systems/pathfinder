@@ -15,6 +15,7 @@ case "$profile" in
  rp1) originals=16; records=5000; trials="1 2"; mixed=false;;
  rp2) originals=200; records=5000; trials="1 2 4 6 8"; mixed=true;;
  rp4) fixture_profile=rp2; originals=200; records=5000; trials="4_on 4_off 6_off 6_on 8_on 8_off"; mixed=true; instrument=auto;;
+ rp5) fixture_profile=rp2; originals=200; records=5000; trials="1_off 2_off 4_off 6_off 8_off"; mixed=true;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
