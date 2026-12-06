@@ -45,6 +45,9 @@ func run() error {
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
+ archiveCompletion:=flag.String("archive-completion-dir","","read-only writer completion root")
+ archiveProof:=flag.String("archive-proof-dir","","read-only independent archive verification root")
+ catalogAck:=flag.String("archive-catalog-ack-dir","","read-only durable catalog acknowledgment root")
 	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 4 GiB")
  bulkTimeout := flag.Duration("development-bulk-timeout",10*time.Minute,"bounded bulk HTTP transfer and custody timeout")
  flag.Parse()
@@ -85,11 +88,16 @@ func run() error {
 	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
  if err != nil { return fmt.Errorf("open custody: %w",err) }
  var retirement *sensoringest.ReadyCustody
+ tiered:=*archiveCompletion!=""||*archiveProof!=""||*catalogAck!=""
+ if tiered&&(*verificationRoot==""||*archiveCompletion==""||*archiveProof==""||*catalogAck==""){return fmt.Errorf("tiered retirement requires all four proof roots")}
  if *verificationRoot!=""{
   if !*allowV6{return fmt.Errorf("retirement requires isolated V6 custody")}
   if err=sensoringest.CheckVerificationRoot(*verificationRoot);err!=nil{return err}
   retirement=custody.(*sensoringest.ReadyCustody)
-  if err=retirement.EnableRetirement();err!=nil{return err}
+  if tiered{
+   err=retirement.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*verificationRoot,CompletionRoot:*archiveCompletion,ArchiveProofRoot:*archiveProof,CatalogAckRoot:*catalogAck})
+  }else{err=retirement.EnableRetirement()}
+  if err!=nil{return err}
  }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }

@@ -52,6 +52,7 @@ type ReadyCustody struct {
     hintFailed bool
     retireMu sync.RWMutex
     retirement bool
+    tiered *TieredRetirementConfig
 }
 
 // Provision the directory with receiver ownership and a dedicated reader

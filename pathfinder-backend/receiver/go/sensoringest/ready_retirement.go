@@ -47,6 +47,10 @@ func RetiredComplete(directory,key string)(bool,error){
 // the B-owned proof root separately; the receiver sees it read-only.
 func(s *ReadyCustody)EnableRetirement()error{
  if s==nil{return ErrInvalidBatch}
+ if _,e:=os.Lstat(filepath.Join(s.directory,TieredPolicyFile));e==nil{return fmt.Errorf("tiered retirement policy already enabled")}else if !errors.Is(e,os.ErrNotExist){return e}
+ return s.enableRetirement()
+}
+func(s *ReadyCustody)enableRetirement()error{
  root:=filepath.Join(s.directory,RetiredDirectory)
  if e:=os.Mkdir(root,0750);e!=nil&&!errors.Is(e,os.ErrExist){return e}
  i,e:=os.Lstat(root);if e!=nil{return e}
@@ -68,6 +72,9 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
  if e!=nil{return false,e}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if !bytes.Equal(proof,want){return false,fmt.Errorf("%w: B proof differs from exact custody receipt",ErrCustodyCorrupt)}
+ if s.tiered!=nil{
+  if e=s.requireTieredProofs(key,r,want);errors.Is(e,os.ErrNotExist){return false,nil}else if e!=nil{return false,e}
+ }
  root:=filepath.Join(s.directory,RetiredDirectory)
  dest:=filepath.Join(root,key+".receipt.json")
  if !retired{
@@ -99,6 +106,8 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
 // The trusted B root must be a canonical, separately provisioned directory;
 // its files must be immutable read-only regular objects.
 func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
+ if s==nil||!s.retirement{return 0,ErrInvalidBatch}
+ if s.tiered!=nil&&proofRoot!=s.tiered.BRoot{return 0,ErrInvalidBatch}
  if !filepath.IsAbs(proofRoot)||filepath.Clean(proofRoot)!=proofRoot||proofRoot==s.directory||strings.HasPrefix(proofRoot,s.directory+"/"){return 0,ErrInvalidBatch}
  info,e:=os.Lstat(proofRoot);if e!=nil{return 0,e}
  if !info.IsDir()||info.Mode().Perm()!=0750{return 0,ErrCustodyCorrupt}
@@ -160,7 +169,10 @@ func(s *ReadyCustody) RecoverRetired()error{
    r,e:=ReadRetiredReceipt(s.directory,key)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
    proof,e:=VerificationProof(r);if e!=nil{return e}
-   done,e:=s.RetireVerified(key,proof);if e!=nil{return e};if !done{return ErrCustodyCorrupt}
+   // Tiered recovery requires the real B proof and archive/catalog
+   // authority, even for a legacy receipt tombstone. Never synthesize
+   // archive permission from a legacy tombstone.
+   done,e:=s.RetireVerified(key,proof);if e!=nil{return e};if !done{return fmt.Errorf("%w: incomplete retirement authorization for %s",ErrCustodyCorrupt,key)}
   }
   if err!=nil{if errors.Is(err,io.EOF){return nil};return err}
  }

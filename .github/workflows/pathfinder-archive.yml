@@ -23,6 +23,12 @@ jobs:
       - name: Codec tests
         working-directory: pathfinder-framework/go
         run: GOWORK=off go test -count=1 -v ./archivecodec && GOWORK=off go vet ./archivecodec
+      - name: Receiver retirement tests and FreeBSD build
+        working-directory: pathfinder-backend/receiver/go
+        run: |
+          set -eu
+          GOWORK=off go test -count=1 ./...
+          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
       - name: Cold writer tests and FreeBSD build
         working-directory: pathfinder-backend/archive/go
         run: |

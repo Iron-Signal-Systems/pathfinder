@@ -207,14 +207,14 @@ END;
 $$;
 
 CREATE FUNCTION archive_catalog.register_verified(p_manifest text,p_completion text,p_proof text,p_membership text)
-RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,archive_catalog AS $
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog,archive_catalog AS $catalog$
 DECLARE inserted boolean; indexed boolean;
 BEGIN
  inserted:=archive_catalog.register_original(p_manifest,p_completion,p_proof);
  indexed:=archive_catalog.register_membership((p_manifest::jsonb->>'key')::archive_catalog.sha256,p_membership);
  RETURN inserted OR indexed;
 END;
-$;
+$catalog$;
 
 CREATE VIEW archive_catalog.hourly_archive_inventory AS
 SELECT h.cohort_id,h.storage_name,h.hour_start,h.hour_end,h.online_state,
