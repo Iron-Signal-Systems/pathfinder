@@ -25,6 +25,8 @@ type Event struct{ ID int64; Outcome string; Changed bool; Err error }
 type Config struct{
  Idle,JobTimeout time.Duration
  Report func(Event)
+ // Wake is an optional coalesced discovery notification, not custody authority.
+ Wake <-chan struct{}
  // Classify may identify custody conflicts or missing archived files.
  // Unrecognized errors use retryable_error.
  Classify func(error)string
@@ -125,10 +127,12 @@ func Run(ctx context.Context,dispatch *pgx.Conn,workers []*pgx.Conn,cfg Config,p
   // originals. Any completion wakes dispatch immediately.
   var timer *time.Timer
   var wake <-chan time.Time
-  if len(active)<len(workers){timer=time.NewTimer(cfg.Idle);wake=timer.C}
+  var discovered <-chan struct{}
+  if len(active)<len(workers){timer=time.NewTimer(cfg.Idle);wake=timer.C;discovered=cfg.Wake}
   select{
   case <-ctx.Done():if timer!=nil{timer.Stop()};return nil
   case <-wake:
+  case _,ok:=<-discovered:if timer!=nil{timer.Stop()};if !ok{cfg.Wake=nil}
   case r:=<-results:
    if timer!=nil{timer.Stop()}
    delete(active,r.job.ID)
