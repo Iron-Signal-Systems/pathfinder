@@ -53,6 +53,7 @@ func RetiredComplete(directory,key string)(bool,error){
 // the B-owned proof root separately; the receiver sees it read-only.
 func(s *ReadyCustody)EnableRetirement()error{
  if s==nil{return ErrInvalidBatch}
+ if _,e:=os.Lstat(filepath.Join(s.directory,SoRPolicyFile));e==nil{return fmt.Errorf("explicit SoR retirement policy required")}else if !errors.Is(e,os.ErrNotExist){return e}
  if _,e:=os.Lstat(filepath.Join(s.directory,TieredPolicyFile));e==nil{return fmt.Errorf("tiered retirement policy already enabled")}else if !errors.Is(e,os.ErrNotExist){return e}
  return s.enableRetirement()
 }
