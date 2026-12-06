@@ -26,6 +26,7 @@ func main(){
  flag.BoolVar(&o.Relational,"relational-only",false,"require fresh relational-only SoR catalog")
  flag.StringVar(&o.VerificationRoot,"verified-dir","","B-only proof publication directory; empty disables retirement")
  flag.BoolVar(&o.ExpirationDisposition,"expiration-disposition",false,"B-only disposition of independently verified wholly expired originals")
+ flag.BoolVar(&o.MixedAdmission,"mixed-retention-admission",false,"enable bounded mixed-age relational admission and independent verification")
  flag.Parse()
  fixed,adaptive:=false,false
  flag.Visit(func(f *flag.Flag){switch f.Name{case "workers":fixed=true;case "min-workers","max-workers":adaptive=true}})
@@ -35,7 +36,7 @@ func main(){
  }
  if fixed&&(adaptive||o.Workers<1){fmt.Fprintln(os.Stderr,"invalid fixed/adaptive worker configuration");os.Exit(2)}
  if flag.NArg()!=0{fmt.Fprintln(os.Stderr,"unexpected positional arguments");os.Exit(2)}
- o.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_LIVE side=%s completed=%d records=%d deferred=%d retention_blocked=%d expired_batches=%d expired_records=%d\n",p.Side,p.Completed,p.Records,p.Deferred,p.RetentionBlocked,p.ExpiredBatches,p.ExpiredRecords)}
+ o.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_LIVE side=%s completed=%d records=%d deferred=%d retention_blocked=%d expired_batches=%d expired_records=%d mixed_batches=%d mixed_retained_records=%d mixed_expired_records=%d\n",p.Side,p.Completed,p.Records,p.Deferred,p.RetentionBlocked,p.ExpiredBatches,p.ExpiredRecords,p.MixedBatches,p.MixedRetainedRecords,p.MixedExpiredRecords)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
  if err:=sensorc1.RunLive(ctx,o);err!=nil{fmt.Fprintln(os.Stderr,"PATHFINDER_LIVE_FAILED:",err);os.Exit(1)}
 }
