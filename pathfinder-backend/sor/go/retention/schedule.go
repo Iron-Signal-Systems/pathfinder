@@ -12,13 +12,14 @@ import (
 
 // MaintenanceSettings deliberately has no implicit defaults. The outer
 // service config must supply the policy and physical tablespace mapping.
-// Expiration is not invoked by this tranche; late-batch disposition and
-// migration rollback retirement remain separate activation gates.
+// Expiration execution is separately bounded and disabled at zero. Late-batch
+// disposition must be accepted before enabling it on a running receiver.
 type MaintenanceSettings struct {
  Policy Policy
  FastSpace,WarmSpace,ColdSpace string
  AheadDays int
  MaxMovesPerPass int
+ MaxExpirationsPerPass int
  BatchLimit int
  CorrelationBatchesPerPass int
 }
@@ -28,6 +29,7 @@ func(s MaintenanceSettings) spaces()(map[string]Tier,error){
  if s.FastSpace==""||s.WarmSpace==""||s.ColdSpace==""||
  s.FastSpace==s.WarmSpace||s.FastSpace==s.ColdSpace||s.WarmSpace==s.ColdSpace||
  s.AheadDays<0||s.AheadDays>14||s.MaxMovesPerPass<1||s.MaxMovesPerPass>16||
+ s.MaxExpirationsPerPass<0||s.MaxExpirationsPerPass>16||
  s.BatchLimit<1||s.BatchLimit>10000{return nil,errors.New("invalid maintenance settings")}
  return map[string]Tier{s.FastSpace:Fast,s.WarmSpace:Warm,s.ColdSpace:Cold},nil
 }
@@ -38,6 +40,8 @@ type MaintenanceReport struct{
  Moved []MoveRequest
  Blocked []string
  ExpirationDue int
+ Expired []ExpireRequest
+ ExpiredSnapshots []SnapshotExpiryReport
  CorrelatedBatches int
  Correlation CorrelationReport
 }
@@ -77,7 +81,8 @@ func candidateMoves(c Cutoffs,inv Inventory,s MaintenanceSettings)([]MoveRequest
 // RunMaintenancePass is a synchronous, bounded development entry point.
 // No additional service or database is required. A future scheduler may
 // invoke it periodically using a dedicated maintenance connection.
-// Each movement commits separately. Expiration is reported, not executed.
+// Every movement and expiration commits separately. Zero expiration work
+// preserves report-only behavior.
 func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s MaintenanceSettings)(MaintenanceReport,error){
  var out MaintenanceReport
  spaces,e:=s.spaces();if e!=nil{return out,e}
@@ -101,6 +106,22 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  out.ExpirationDue=due
  out.Blocked=append(out.Blocked,blocked...)
  for _,name:=range inv.Unclassified{out.Blocked=append(out.Blocked,name+": unclassified partition")}
+ if s.MaxExpirationsPerPass>0&&c.ExpirationEnabled{
+  requests,e:=expirationRequests(ctx,conn,c,inv);if e!=nil{return out,e}
+  for i,r:=range requests{
+   if i>=s.MaxExpirationsPerPass{break}
+   if e=ctx.Err();e!=nil{return out,e}
+   switch r.Family{
+   case "identity","health":
+    var report SnapshotExpiryReport
+    report,e=ExpireSnapshots(ctx,conn,ready,s.Policy,r,s.BatchLimit,100000)
+    if e==nil{out.ExpiredSnapshots=append(out.ExpiredSnapshots,report)}
+   default:e=Expire(ctx,conn,ready,s.Policy,spaces,r,s.BatchLimit)
+   }
+   if e!=nil{out.Blocked=append(out.Blocked,fmt.Sprintf("expire %s %s: %v",r.Family,r.Start.Format(time.RFC3339),e));return out,e}
+   out.Expired=append(out.Expired,r)
+  }
+ }
  // Bound attempts, not just successful moves. Leave time for ingestion.
  for i,r:=range moves{
   if i>=s.MaxMovesPerPass{break}
@@ -113,5 +134,38 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
   }
   out.Moved=append(out.Moved,r)
  }
+ return out,nil
+}
+
+// oldestPartitionExpirations returns at most one oldest range per stream.
+// Never skip an older invalid cohort to advance the admission floor.
+func oldestPartitionExpirations(c Cutoffs,inv Inventory)[]ExpireRequest{
+ oldest:=map[string]Candidate{}
+ for _,g:=range inv.Candidates{
+  if g.Family!="observations"&&g.Family!="conntrack"{continue}
+  prior,ok:=oldest[g.Family];if !ok||g.Start.Before(prior.Start){oldest[g.Family]=g}
+ }
+ var out []ExpireRequest
+ if !c.ExpirationEnabled{return out}
+ for _,g:=range oldest{
+  if g.PlacementOK&&g.Start.Before(g.End)&&!g.End.After(c.ColdBefore){out=append(out,ExpireRequest{Family:g.Family,Start:g.Start,End:g.End})}
+ }
+ sortExpirationRequests(out)
+ return out
+}
+func sortExpirationRequests(out []ExpireRequest){
+ sort.Slice(out,func(i,j int)bool{if !out[i].End.Equal(out[j].End){return out[i].End.Before(out[j].End)};return out[i].Family<out[j].Family})
+}
+func expirationRequests(ctx context.Context,conn *pgx.Conn,c Cutoffs,inv Inventory)([]ExpireRequest,error){
+ out:=oldestPartitionExpirations(c,inv)
+ if !c.ExpirationEnabled{return out,nil}
+ for _,v:=range []struct{family,table string}{{"identity","sensor_identity_snapshot"},{"health","sensor_health"}}{
+  var first *time.Time
+  if e:=conn.QueryRow(ctx,"SELECT min(observed_at) FROM "+pgx.Identifier{"pathfinder",v.table}.Sanitize()+" WHERE observed_at < $1",c.ColdBefore).Scan(&first);e!=nil{return nil,e}
+  if first==nil{continue}
+  start:=midnight(*first);end:=start.AddDate(0,0,1)
+  if !end.After(c.ColdBefore){out=append(out,ExpireRequest{Family:v.family,Start:start,End:end})}
+ }
+ sortExpirationRequests(out)
  return out,nil
 }
