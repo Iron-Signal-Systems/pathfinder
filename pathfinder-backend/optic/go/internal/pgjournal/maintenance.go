@@ -44,3 +44,12 @@ func(j MaintenanceJournal)CompactHistoricalWork(ctx context.Context,b Projection
  if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
  if r.RunID<1||r.WorkLinks<1||r.WorkLinks>4096{return r,false,errors.New("invalid historical work compaction receipt")};return r,true,nil
 }
+
+type AssertionExpiration struct{CollectionID,Versions,SemanticBytes int64}
+func(j MaintenanceJournal)ExpireObsoleteAssertions(ctx context.Context,days,limit int)(AssertionExpiration,bool,error){
+ var r AssertionExpiration
+ if j.DB==nil||days<1||days>36500||limit<1||limit>4096{return r,false,errors.New("invalid assertion retention")}
+ e:=j.DB.QueryRowContext(ctx,"SELECT collection_id,expired_versions,reclaimed_semantic_bytes FROM optic_runtime.expire_obsolete_assertions($1,$2)",days,limit).Scan(&r.CollectionID,&r.Versions,&r.SemanticBytes)
+ if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
+ if r.CollectionID<1||r.Versions<1||r.Versions>int64(limit)||r.SemanticBytes<1{return r,false,errors.New("invalid assertion expiration receipt")};return r,true,nil
+}

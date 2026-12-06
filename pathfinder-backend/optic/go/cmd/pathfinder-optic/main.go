@@ -161,6 +161,9 @@ func run()error{
     if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_WORK_COMPACTED","Receipt":compacted})}
     if did||e!=nil{return did,e}
    }
+   expired,did,e:=m.ExpireObsoleteAssertions(q,fc.RetentionDays.Assertions,min(fc.Correlation.BatchRecords,4096))
+   if did{_ = log.Encode(map[string]any{"State":"OBSOLETE_ASSERTIONS_EXPIRED","Receipt":expired})}
+   if did||e!=nil{return did,e}
    sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,min(fc.Correlation.BatchRecords,4096))
    if did{_ = log.Encode(map[string]any{"State":"SOURCE_HISTORY_RECLAIMED","Receipt":sourceResult})}
    if did||e!=nil{return did,e}
