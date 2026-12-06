@@ -37,6 +37,7 @@ CREATE TABLE optic_lifecycle.snapshot_member(
 );
 CREATE INDEX snapshot_member_collection ON optic_lifecycle.snapshot_member(collection_id,listed,assertion_id);
 CREATE TABLE optic_lifecycle.snapshot_transition(
+ transition_id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
  job_id bigint NOT NULL,
  collection_id bigint NOT NULL,
  assertion_id bigint NOT NULL,
@@ -44,11 +45,55 @@ CREATE TABLE optic_lifecycle.snapshot_transition(
  current_version_id bigint NOT NULL,
  transition_kind text NOT NULL CHECK(transition_kind IN ('FIRST_LISTED','VERSION_CHANGED','NOT_LISTED','RELISTED')),
  PRIMARY KEY(job_id,assertion_id),
+ UNIQUE(transition_id,current_version_id),
  FOREIGN KEY(job_id,collection_id) REFERENCES optic_lifecycle.snapshot_receipt(job_id,collection_id),
  FOREIGN KEY(assertion_id,collection_id) REFERENCES optic_intelligence.assertion(assertion_id,collection_id),
  FOREIGN KEY(prior_version_id,collection_id) REFERENCES optic_intelligence.assertion_version(assertion_version_id,collection_id),
  FOREIGN KEY(current_version_id,collection_id) REFERENCES optic_intelligence.assertion_version(assertion_version_id,collection_id)
 );
+-- Membership transitions are distinct from immutable semantic versions
+-- and provider validity events. Extend the existing durable queue, preserving
+-- all original IDs, timestamps, and completion receipts.
+LOCK TABLE optic_correlation.work IN ACCESS EXCLUSIVE MODE;
+ALTER TABLE optic_correlation.work
+ DROP CONSTRAINT work_work_kind_check,
+ DROP CONSTRAINT work_assertion_version_id_work_kind_lifecycle_event_id_key,
+ ADD COLUMN snapshot_transition_id bigint,
+ ADD CONSTRAINT work_kind_check CHECK(work_kind IN ('NEW_VERSION','LIFECYCLE_CHANGE','SNAPSHOT_CHANGE')),
+ ADD CONSTRAINT work_snapshot_kind_check CHECK((work_kind='SNAPSHOT_CHANGE')=(snapshot_transition_id IS NOT NULL)),
+ ADD CONSTRAINT work_snapshot_transition_fk FOREIGN KEY(snapshot_transition_id,assertion_version_id)
+ REFERENCES optic_lifecycle.snapshot_transition(transition_id,current_version_id),
+ ADD CONSTRAINT work_exact_identity UNIQUE NULLS NOT DISTINCT(assertion_version_id,work_kind,lifecycle_event_id,snapshot_transition_id);
+CREATE OR REPLACE FUNCTION optic_correlation.enqueue_assertion_version()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
+BEGIN
+ INSERT INTO optic_correlation.work(assertion_version_id,work_kind)
+ VALUES(NEW.assertion_version_id,'NEW_VERSION') ON CONFLICT ON CONSTRAINT work_exact_identity DO NOTHING;
+ RETURN NEW;
+END
+$fn$;
+CREATE OR REPLACE FUNCTION optic_correlation.enqueue_lifecycle_event()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
+BEGIN
+ INSERT INTO optic_correlation.work(assertion_version_id,lifecycle_event_id,work_kind)
+ VALUES(NEW.assertion_version_id,NEW.event_id,'LIFECYCLE_CHANGE') ON CONFLICT ON CONSTRAINT work_exact_identity DO NOTHING;
+ RETURN NEW;
+END
+$fn$;
+CREATE FUNCTION optic_correlation.enqueue_snapshot_transition()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
+BEGIN
+ INSERT INTO optic_correlation.work(assertion_version_id,snapshot_transition_id,work_kind)
+ VALUES(NEW.current_version_id,NEW.transition_id,'SNAPSHOT_CHANGE') ON CONFLICT ON CONSTRAINT work_exact_identity DO NOTHING;
+ RETURN NEW;
+END
+$fn$;
+REVOKE ALL ON FUNCTION optic_correlation.enqueue_snapshot_transition() FROM PUBLIC;
+CREATE TRIGGER enqueue_snapshot_transition AFTER INSERT ON optic_lifecycle.snapshot_transition
+ FOR EACH ROW EXECUTE FUNCTION optic_correlation.enqueue_snapshot_transition();
+-- The queue contains the transition's exact identity, including its previous
+-- version via the transition row. A repeat of the same assertion version in
+-- a later relisting is a new transition, not a duplicate version.
 -- Internal owner reconciliation. Never infer revocation/expiry.
 CREATE FUNCTION optic_lifecycle.reconcile_snapshot(p_job bigint,p_max_members integer)
 RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$

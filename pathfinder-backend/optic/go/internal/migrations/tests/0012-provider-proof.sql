@@ -56,6 +56,7 @@ BEGIN
  IF optic_lifecycle.reconcile_snapshot(j,100)<>0 THEN RAISE EXCEPTION 'empty snapshot replay failed'; END IF;
  IF (SELECT count(*) FROM optic_lifecycle.snapshot_receipt WHERE job_id=j)<>1 OR EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j) THEN RAISE EXCEPTION 'empty snapshot receipt proof failed'; END IF;
  IF EXISTS(SELECT 1 FROM optic_runtime.reconcile_next_snapshot(ARRAY['spamhaus-drop-v4-jsonl-v1'],100)) THEN RAISE EXCEPTION 'reconciled snapshot requeued'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_correlation.work w JOIN optic_lifecycle.snapshot_transition t ON t.transition_id=w.snapshot_transition_id WHERE t.job_id=j) THEN RAISE EXCEPTION 'empty snapshot manufactured correlation work'; END IF;
  UPDATE optic_source.provider_contract SET ready=false WHERE collection_id=c;
  IF optic_runtime.approve_acquisition('spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d) OR EXISTS(SELECT 1 FROM optic_runtime.provider_status WHERE provider_key='spamhaus' AND collection_key='drop-v4' AND approved) THEN RAISE EXCEPTION 'readiness revoke bypass'; END IF;
  RAISE NOTICE 'OPTIC provider authority and independent freshness: PASS';

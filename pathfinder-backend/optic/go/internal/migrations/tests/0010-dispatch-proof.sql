@@ -30,24 +30,25 @@ $test$;
 -- fabricated canonical membership. Owner-only synthetic source chronology.
 DO $test$
 DECLARE i integer; j bigint; r bigint; art bigint; base_time timestamptz;
- ordinal bigint; payload bytea; body jsonb; n bigint; b bigint; bytes bigint;
+ ordinal bigint; payload bytea; body json; n bigint; b bigint; bytes bigint;
  digest bytea; empty_art bigint; release_time timestamptz; result record;
 BEGIN
  SELECT completed_at INTO STRICT base_time FROM optic_source.retrieval WHERE retrieval_id=9001;
  INSERT INTO optic_source.artifact(sha256,original_bytes,stored_bytes,compression)
  VALUES(sha256(convert_to(E'#driver\n','UTF8')),8,16,'ZSTD') RETURNING artifact_id INTO empty_art;
- FOR i IN 1..4 LOOP
-  art:=CASE WHEN i=2 THEN empty_art ELSE 9001 END;
-  n:=CASE WHEN i=2 THEN 0 ELSE 1 END;
+ FOR i IN 1..6 LOOP
+  art:=CASE WHEN i IN (2,4) THEN empty_art ELSE 9001 END;
+  n:=CASE WHEN i IN (2,4) THEN 0 ELSE 1 END;
   b:=n+1;
-  release_time:=CASE WHEN i=4 THEN base_time ELSE base_time+i*interval '1 minute' END;
+  release_time:=CASE WHEN i=6 THEN base_time ELSE base_time+i*interval '1 minute' END;
   INSERT INTO optic_source.retrieval(collection_id,policy_id,started_at,completed_at,outcome,artifact_id)
   VALUES(9001,9001,base_time+i*interval '1 minute',base_time+i*interval '1 minute','ACQUIRED',art) RETURNING retrieval_id INTO r;
   INSERT INTO optic_runtime.processing_job(retrieval_id,collection_id,process_profile)
   VALUES(r,9001,'fixture-v1') RETURNING job_id INTO j;
   FOR ordinal IN 0..b-1 LOOP
-   SELECT convert_from(s.payload,'UTF8')::jsonb INTO STRICT body FROM optic_runtime.processing_stage_batch s WHERE s.job_id=9001 AND s.batch_ordinal=ordinal;
-   payload:=convert_to(jsonb_set(body,'{Job}',optic_runtime.stage_job_identity(j))::text,'UTF8');
+   SELECT convert_from(s.payload,'UTF8')::json INTO STRICT body FROM optic_runtime.processing_stage_batch s WHERE s.job_id=9001 AND s.batch_ordinal=ordinal;
+   -- Rebuild only the outer envelope; retain the exact nested semantic JSON.
+   payload:=convert_to(format('{"Job":%s,"Ordinal":%s,"Records":%s}',optic_runtime.stage_job_identity(j)::text,ordinal,(body->'Records')::text),'UTF8');
    IF NOT optic_runtime.stage_processing_batch(j,ordinal,payload,sha256(payload)) THEN RAISE EXCEPTION 'snapshot fixture stage'; END IF;
   END LOOP;
   SELECT original_bytes,sha256 INTO STRICT bytes,digest FROM optic_source.artifact WHERE artifact_id=art;
@@ -56,19 +57,22 @@ BEGIN
   IF NOT optic_runtime.accept_processing_job(j,100,1048576) THEN RAISE EXCEPTION 'snapshot fixture acceptance'; END IF;
   SELECT * INTO STRICT result FROM optic_runtime.reconcile_next_snapshot(ARRAY['fixture-v1'],100);
   IF result.job_id<>j THEN RAISE EXCEPTION 'snapshot scheduler selected wrong job'; END IF;
-  IF i=4 THEN
+  IF i=6 THEN
    IF result.state<>'SNAPSHOT_BLOCKED' OR NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_block WHERE job_id=j) OR EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_receipt WHERE job_id=j) THEN RAISE EXCEPTION 'regressed snapshot not isolated'; END IF;
   ELSE
    IF result.state<>'SNAPSHOT_RECONCILED' OR result.member_count<>n THEN RAISE EXCEPTION 'snapshot reconciliation failed'; END IF;
    IF i=1 AND EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j) THEN RAISE EXCEPTION 'unchanged snapshot generated transition'; END IF;
-   IF i=2 AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j AND transition_kind='NOT_LISTED') THEN RAISE EXCEPTION 'missing absence transition'; END IF;
-   IF i=3 AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j AND transition_kind='RELISTED') THEN RAISE EXCEPTION 'missing relisting transition'; END IF;
+   IF i IN (2,4) AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j AND transition_kind='NOT_LISTED') THEN RAISE EXCEPTION 'missing absence transition'; END IF;
+   IF i IN (3,5) AND NOT EXISTS(SELECT 1 FROM optic_lifecycle.snapshot_transition WHERE job_id=j AND transition_kind='RELISTED') THEN RAISE EXCEPTION 'missing relisting transition'; END IF;
    IF (SELECT count(*) FROM optic_lifecycle.snapshot_member WHERE collection_id=9001 AND listed)<>n THEN RAISE EXCEPTION 'current listed state mismatch'; END IF;
   END IF;
  END LOOP;
  IF (SELECT count(*) FROM optic_intelligence.assertion_version WHERE collection_id=9001)<>1 OR EXISTS(SELECT 1 FROM optic_lifecycle.event WHERE collection_id=9001) OR (SELECT count(*) FROM optic_lifecycle.snapshot_member WHERE collection_id=9001 AND listed)<>1 THEN RAISE EXCEPTION 'deduplication or preserved state failed'; END IF;
  IF EXISTS(SELECT 1 FROM optic_runtime.reconcile_next_snapshot(ARRAY['fixture-v1'],100)) THEN RAISE EXCEPTION 'blocked snapshot immediately retried'; END IF;
- RAISE NOTICE 'OPTIC unchanged, absent, relisted, regression isolation: PASS';
+ IF (SELECT count(*) FROM optic_correlation.work w JOIN optic_lifecycle.snapshot_transition t ON t.transition_id=w.snapshot_transition_id WHERE t.collection_id=9001 AND w.work_kind='SNAPSHOT_CHANGE' AND w.completed_at IS NULL)<>5 THEN RAISE EXCEPTION 'snapshot correlation queue coverage'; END IF;
+ IF (SELECT count(*) FROM optic_correlation.work w JOIN optic_intelligence.assertion_version v USING(assertion_version_id) WHERE v.collection_id=9001 AND w.work_kind='NEW_VERSION')<>1 THEN RAISE EXCEPTION 'semantic version queue duplication'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_correlation.work w JOIN optic_lifecycle.snapshot_transition t ON t.transition_id=w.snapshot_transition_id WHERE t.collection_id=9001 AND w.assertion_version_id<>t.current_version_id) THEN RAISE EXCEPTION 'snapshot work version mismatch'; END IF;
+ RAISE NOTICE 'OPTIC unchanged, repeated absence/relisting, regression isolation and exact correlation work: PASS';
 END
 $test$;
 ROLLBACK;
