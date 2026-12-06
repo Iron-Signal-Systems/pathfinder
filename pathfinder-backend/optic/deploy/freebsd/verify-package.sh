@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 grep -Fx "SOURCE_COMMIT=$1" BUILD-INFO >/dev/null
 grep -Fx 'TARGET=freebsd/amd64' BUILD-INFO >/dev/null
-grep -Fx 'SCHEMA_REVISION=19' BUILD-INFO >/dev/null
+grep -Fx 'SCHEMA_REVISION=20' BUILD-INFO >/dev/null
 grep -Fx 'ACTIVATION=false' BUILD-INFO >/dev/null
 [ -f SHA256SUMS ] && [ ! -L SHA256SUMS ] || exit 1
 expected=$(cat SHA256SUMS) || exit 1

@@ -1,7 +1,7 @@
 -- Rollback-only proof using the actual signed projection fixture.
 BEGIN;
 DO $test$
-DECLARE a bigint; v bigint; ip bigint; ep bigint; dn bigint; sr bigint; b bigint; i integer; result record;
+DECLARE a bigint; v bigint; ip bigint; ep bigint; dn bigint; sr bigint; b bigint; i integer; result record; fid bigint; rev bigint; original text;
 BEGIN
  IF optic_correlation.observed_domain('Example.ORG.') IS DISTINCT FROM 'example.org'
  OR optic_correlation.observed_domain('EXAMPLE.org') IS DISTINCT FROM 'example.org'
@@ -91,6 +91,32 @@ BEGIN
  END;
  IF NOT has_function_privilege('pathfinder_optic','optic_runtime.aggregate_next_findings(text,text,uuid,integer,integer)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.finding','UPDATE') THEN RAISE EXCEPTION 'finding runtime role authority'; END IF;
  RAISE NOTICE 'OPTIC finding aggregation, distinct observation counts, provider attribution and replay: PASS';
+ SELECT finding_id INTO STRICT fid FROM optic_assessment.finding WHERE observed_field='DNS_QUERY';
+ IF optic_assessment.decide_finding(fid,0,'00000000-0000-4000-8000-000000000101','INVESTIGATING','review evidence')<>1 THEN RAISE EXCEPTION 'investigation start'; END IF;
+ IF optic_assessment.decide_finding(fid,1,'00000000-0000-4000-8000-000000000102','RESOLVED','review completed')<>2 THEN RAISE EXCEPTION 'investigation resolve'; END IF;
+ IF optic_assessment.decide_finding(fid,0,'00000000-0000-4000-8000-000000000101','INVESTIGATING','review evidence')<>1 OR (SELECT count(*) FROM optic_assessment.finding_decision WHERE finding_id=fid)<>2 THEN RAISE EXCEPTION 'investigation exact replay'; END IF;
+ BEGIN
+  PERFORM optic_assessment.decide_finding(fid,1,'00000000-0000-4000-8000-000000000103','INVESTIGATING','stale revision');
+  RAISE EXCEPTION 'accepted stale revision' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'stale investigation revision' THEN RAISE; END IF; END;
+ BEGIN
+  PERFORM optic_assessment.decide_finding(fid,0,'00000000-0000-4000-8000-000000000101','INVESTIGATING','conflicting reason');
+  RAISE EXCEPTION 'accepted conflicting replay' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'conflicting finding decision replay' THEN RAISE; END IF; END;
+ -- A source update is visible immediately, but does not rewrite initial
+ -- assessments or change the resolved investigation.
+ UPDATE optic_lifecycle.snapshot_member SET listed=false WHERE collection_id=9001;
+ IF (SELECT count(*) FROM optic_assessment.finding_current_evidence WHERE finding_id=fid AND current_disposition='MEMBERSHIP_NOT_CURRENT' AND original_disposition IN ('SOURCE_FRESHNESS_UNVERIFIED','SOURCE_STALE'))<>2 THEN RAISE EXCEPTION 'current membership not reflected'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM optic_assessment.finding_investigation WHERE finding_id=fid AND investigation_status='RESOLVED' AND investigation_revision=2 AND observations_since_closure=0 AND evidence_since_closure=0 AND NOT later_event_since_closure) THEN RAISE EXCEPTION 'provider change modified investigation'; END IF;
+ UPDATE optic_lifecycle.snapshot_member SET listed=true WHERE collection_id=9001;
+ UPDATE optic_lifecycle.snapshot_receipt SET retrieved_at=statement_timestamp()-interval '90 days',released_at=statement_timestamp()-interval '90 days' WHERE job_id=9001;
+ IF (SELECT count(*) FROM optic_assessment.current_evidence WHERE current_disposition='SOURCE_STALE' AND membership='LISTED')<>7 THEN RAISE EXCEPTION 'current freshness not reflected'; END IF;
+ UPDATE optic_runtime.acquisition_approval SET enabled=false WHERE collection_id=9001;
+ IF (SELECT count(*) FROM optic_assessment.current_evidence WHERE current_disposition='AUTHORITY_UNVERIFIED')<>7 THEN RAISE EXCEPTION 'current authorization not reflected'; END IF;
+ IF optic_assessment.decide_finding(fid,2,'00000000-0000-4000-8000-000000000104','INVESTIGATING','explicit reopening')<>3 THEN RAISE EXCEPTION 'investigation reopen'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM optic_assessment.finding WHERE finding_id=fid AND investigation_status='INVESTIGATING' AND investigation_revision=3) OR (SELECT count(*) FROM optic_assessment.finding_decision WHERE finding_id=fid AND actor=session_user)<>3 OR EXISTS(SELECT 1 FROM optic_assessment.evidence WHERE membership<>'LISTED' OR NOT authorized) THEN RAISE EXCEPTION 'decision audit or original assessment changed'; END IF;
+ IF has_function_privilege('pathfinder_optic','optic_assessment.decide_finding(bigint,bigint,uuid,text,text)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.finding_decision','INSERT') OR has_table_privilege('pathfinder_optic','optic_assessment.finding_current_evidence','SELECT') THEN RAISE EXCEPTION 'investigation owner authority'; END IF;
+ RAISE NOTICE 'OPTIC current reassessment, original evidence preservation, audited decisions and explicit reopen: PASS';
 END
 $test$;
 ROLLBACK;
