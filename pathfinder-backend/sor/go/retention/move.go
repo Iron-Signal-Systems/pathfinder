@@ -95,7 +95,7 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  for _,name:=range g.Members{
   table:=pgx.Identifier{"pathfinder",name}.Sanitize()
   space:=pgx.Identifier{r.TargetSpace}.Sanitize()
-  rows,e:=tx.Query(ctx,`SELECT n.nspname,c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE i.indrelid=$1::regclass ORDER BY c.oid`,table)
+  rows,e:=tx.Query(ctx,`SELECT n.nspname,c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE i.indrelid=$1::text::regclass ORDER BY c.oid`,table)
   if e!=nil{return e}
   var indexes []pgx.Identifier
   for rows.Next(){
