@@ -65,3 +65,12 @@ func(s *ReadyCustody)persistMixedDisposition(key string,r ReadyReceipt,raw []byt
  if !created{actual,e:=readReadyFile(path,4096);if e!=nil{return e};if !bytes.Equal(actual,raw){return ErrCustodyCorrupt}}
  return syncDirectory(root)
 }
+
+func MixedProofPublished(root,key string,r ReadyReceipt,d MixedDisposition)(bool,error){
+ if e:=d.validate(r);e!=nil{return false,e}
+ raw,e:=readReadyFile(filepath.Join(root,key+MixedSuffix),4096)
+ if errors.Is(e,os.ErrNotExist){return false,nil};if e!=nil{return false,e}
+ got,e:=parseMixedDisposition(raw,r);if e!=nil{return false,e}
+ if got!=d{return false,ErrCustodyCorrupt}
+ return true,nil
+}
