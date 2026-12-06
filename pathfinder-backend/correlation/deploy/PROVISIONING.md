@@ -113,3 +113,24 @@ Source `4fbd149081d9d0d86736cc37050086d5242df45b`; manifest `c228fe933b62aac6701
 ### RP4 controlled planner comparison and attribution
 
 Select `CORRELATION_PROFILE=rp4` with a fresh run ID. Same million-record mixed fixture as RP2, unchanged worker limits and PostgreSQL memory settings. Six fresh databases compare analysis on/off at W4, W6 and W8; W6 runs off first to partly counterbalance trial ordering. The root-controlled `disable_stage_analysis` boolean defaults to false, preserving RP3 behavior when omitted. Both paths preserve exact source verification, atomicity, idempotence, and persistent stage lifecycle; regression test exercises both. No production settings changed. If pg_stat_statements shared library and extension control are already present in the mounted PostgreSQL runtime, enable it only in the isolated new cluster and report statement call counts, execution time, shared/local/temp blocks and WAL, distinguishing nested vs top-level statements (do not sum nested with parent). Otherwise use isolated runtime-role/database statement duration and temp-file logging, preserving raw output; fallback has no per-statement buffer counters. Both modes add diagnostic overhead, so compare paired trials within the same instrumentation mode rather than treating RP4 rates as an uninstrumented baseline. Sequential cache and concurrent host load remain uncontrolled. No additional packages are installed. Full exact reference and restart validation remains required. Native comparison pending.
+
+### CORR-RP4 native result and attribution (C220, 2026-12-06)
+
+Correlation reference points are now denoted CORR-RP1, CORR-RP2, etc. to distinguish this engine from the original C1 backend Benchmark 20/RP1 reference (source 566e3cc7ac2b47ad580c895111bd45915e5fc337, 59,332.61 independently verified records/sec). Existing fixture profile strings and retained database names remain unchanged.
+
+Source `542b0ef729f9049825d9bafe34053fb7e318705b`; manifest `9c17b6a1ba747e1757307124421e25f1d709f2dd2f5d331d27c6a709bf73c6e2`. PostgreSQL runtime lacked pg_stat_statements under checked paths; fallback initially inherited syslog. Operator verified first W4-on projection and preserved its database, corrected isolated log destination to stderr, proved logging, and repeated W4-on in a fresh database. All six instrumented trials passed exact reference and restart checks; zero deadlocks.
+
+| Trial | rec/s | Shared hits | Temp files | Temp bytes | Contribution execution ms | Hourly execution ms | Relationship execution ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+|4_on repeat|38663.77|27196080|0|0|31266.973|13542.764|16190.420|
+|4_off|31754.26|17018333|1166|3585525165|48321.080|13793.510|17435.846|
+|6_off|43209.34|18968000|1032|3042415403|45236.529|23922.078|19232.176|
+|6_on|33820.37|68350092|0|0|92775.400|21684.746|17064.357|
+|8_on|28402.57|113904899|0|0|173497.959|43359.429|17153.521|
+|8_off|39163.95|27959855|1118|3203796899|45347.960|87605.423|18672.382|
+
+Durations sum across concurrent sessions, including waits, and exclude parse/bind time. Each main insert executed 200 times. Analyze itself took roughly 1.0–1.1 cumulative seconds. Temp-file samples explicitly attribute spills to original_contribution INSERT. The completed-database proxy in CORR-RP2 did not show these production-of-projection costs. CORR-RP4 results justify targeting actual contribution INSERT join shape; they do not identify a specific PostgreSQL wait event or full execution plan for the slow concurrent statements. Hourly upserts are the next measured target, especially W8 off. Do not change durability.
+
+### CORR-RP5 bounded relationship resolution
+
+Replace unrestricted contribution join with a correlated LATERAL subquery (OFFSET 0) over the exact full relationship key, after existing relationship insertion has completed in a prior SQL command in the same READ COMMITTED transaction. This avoids flattening into a whole-table join; actual access path remains PostgreSQL's choice. Preserve deterministic output order, affected-row completeness gate, exact digest, original locks, rollback and restart semantics. Added scope regression with same name/kind and different VLAN/IP. No schema or index changes. Select `CORRELATION_PROFILE=rp5` and a fresh run ID (rp5); use identical RP2 mixed fixture and all five worker counts, stage analysis disabled, instrumentation off. This is a candidate comparison against CORR-RP2/3 and instrumented CORR-RP4, not a permanent default selection. No claim of speedup until native measurement. Preserve prior test databases. If bounded lookup improves contribution performance, investigate remaining hourly update contention separately.
