@@ -42,6 +42,7 @@ type LiveOptions struct {
 type LiveProgress struct {
  Side string
  Completed, Records, Deferred int64
+ ControlPending int64 // missing sparse protocol partitions requested by A
  RetentionBlocked int64 // retained READY originals blocked by the admission floor
  ExpiredBatches,ExpiredRecords int64
  MixedBatches,MixedRetainedRecords,MixedExpiredRecords int64
@@ -262,6 +263,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
    done,e=w.process(ctx,key,r);if e!=nil{
+    if o.Side=="a"&&o.V7Admission&&errors.Is(e,errLiveControlPending){mu.Lock();progress.Deferred++;progress.ControlPending++;mu.Unlock();return}
     var mixed *liveMixedOutcome
     if o.MixedAdmission&&errors.As(e,&mixed){
      if mixed.Retained<1||mixed.Retained>=r.RecordCount{pool.cancel(errors.New("C1 live: invalid mixed outcome"));return}
