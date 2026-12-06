@@ -62,7 +62,8 @@ SELECT provider_key,collection_key,ready,approved FROM optic_runtime.provider_st
 EOF
 su -m pathfinder_optic -c "/usr/local/bin/psql -X -v ON_ERROR_STOP=1 -h $sock -d pathfinder_optic -c 'SELECT optic_runtime.runtime_revision()'"
 sh install-files.sh jail "$1"
-/usr/local/bin/pathfinder-optic -foundation /usr/local/etc/pathfinder-optic/foundation.json -runtime /usr/local/etc/pathfinder-optic/runtime.json -check-config
+su -m pathfinder_optic -c "/usr/local/bin/pathfinder-optic -foundation /usr/local/etc/pathfinder-optic/foundation.json -runtime /usr/local/etc/pathfinder-optic/runtime.json -check-config"
+su -m pathfinder_optic -c "test -r /var/db/optic/resource/sample.json || test -x /var/db/optic/resource"
 su -m postgres -c "/usr/local/bin/pg_ctl -D $data -m fast -w stop"
 trap - EXIT
 echo "OPTIC_DATABASE_PROVISIONED revision=12 services_disabled=true"
