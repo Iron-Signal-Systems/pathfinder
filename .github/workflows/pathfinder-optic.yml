@@ -58,8 +58,11 @@ jobs:
           pg < 0006-schedule-recovery.sql
           pg < tests/0006-recovery.sql
           pg < 0007-runtime-identity.sql
+          pg < 0008-processing-stage.sql
+          pg < tests/0008-stage.sql
+          pg < tests/0008-driver-fixture.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 7
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 8
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu
@@ -74,7 +77,7 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDedicatedSocketIntegration$'
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration)$'
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true

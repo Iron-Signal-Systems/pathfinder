@@ -176,7 +176,7 @@ func (c Config) Validate() error {
 		if w.Min < 1 || w.Max < w.Min || w.Max > 16 { return fmt.Errorf("invalid worker range") }
 	}
 	p := c.Processing
-	if !validBatch(p.MaxBatchRecords, p.MaxBatchMiB, p.OperationTimeoutSeconds) {
+	if p.MaxBatchMiB > 64 || !validBatch(p.MaxBatchRecords, p.MaxBatchMiB, p.OperationTimeoutSeconds) {
 		return fmt.Errorf("invalid processing batch bounds")
 	}
 	for _, n := range []int{c.ValidityDays.IPAddress,c.ValidityDays.Endpoint,c.ValidityDays.NetworkRange,c.ValidityDays.Domain,c.ValidityDays.URL,c.ValidityDays.FileHash,c.ValidityDays.Certificate} {

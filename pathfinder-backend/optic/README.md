@@ -17,7 +17,7 @@ GOWORK=off go vet ./...
 GOWORK=off CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build ./...
 ```
 
-The independent branch workflow tests migrations 0001–0007 in disposable PostgreSQL 18. Run the revision 2 constraint fixture before migration 0003 and the revision 5 journal fixture after migration 0005; run the recovery fixture after migration 0006. No C220 or SoR access. Two runtime executables are available in source; deployment packages remain pending. Service identity/lock-directory provisioning, orphan reconciliation, provider provisioning and full acceptance remain pending. The recovery pass restores approved schedules and replays exact receipts; completed local receipts retire only after registration acknowledgement.
+The independent branch workflow tests migrations 0001–0008 in disposable PostgreSQL 18. Run the revision 2 constraint fixture before migration 0003 and the revision 5 journal fixture after migration 0005; run the recovery fixture after migration 0006. No C220 or SoR access. Two runtime executables are available in source; deployment packages remain pending. Service identity/lock-directory provisioning, orphan reconciliation, provider provisioning and full acceptance remain pending. The recovery pass restores approved schedules and replays exact receipts; completed local receipts retire only after registration acknowledgement.
 
 ## Acquisition engine
 
@@ -35,4 +35,6 @@ Do not deploy yet: compiled provider/parser code, service provisioning, hard res
 
 `go/internal/observable` implements `optic-native-v1` canonical identities for ten typed families. It rejects ambiguous network prefixes, zone-scoped and mapped IPv6, unsupported URL forms, unvalidated IDNA, wildcard domains and unsupported mailbox syntax. It preserves URL path/query/fragment spelling and local mailbox case; digests remain algorithm-qualified. No DNS, HTTP, database operation or threat classification is performed. Source evidence is retained separately. Record parsing and transactional assertion persistence remain pending.
 
-`go/internal/processing` supplies collection-scoped assertion identity, semantic revision comparison, bounded line framing and deterministic private staging batches. A final stream proof requires the original acquired artifact length and digest. No database staging writer, snapshot acceptance or withdrawal authority is implemented yet.
+`go/internal/processing` supplies collection-scoped assertion identity, semantic revision comparison, bounded line framing and deterministic private staging batches. A final stream proof requires the original acquired artifact length and digest. Revision 8 adds a private PostgreSQL staging writer and seal, with exact replay and contiguous framing validation. Typed assertion publication, source ordering, snapshot acceptance and withdrawal authority remain pending.
+
+The private staging wire payload is capped at 64 MiB per batch (default processing configuration remains 16 MiB). A seal verifies the original artifact digest/length and contiguous staged counts; it does not publish accepted intelligence. CI exercises the restricted database role through the real Go driver.

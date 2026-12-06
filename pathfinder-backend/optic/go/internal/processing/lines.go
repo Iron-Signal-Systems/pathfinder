@@ -122,3 +122,13 @@ func ProcessLines(ctx context.Context,j Job,l Limits,r io.Reader,parse Parser,si
  if e=sink.Seal(ctx,proof);e!=nil{return proof,e}
  return proof,nil
 }
+
+// EncodeBatch returns the exact deterministic wire body only when the
+// recorded size and digest agree. The database independently verifies
+// lineage, order, framing and exact replay.
+func EncodeBatch(b Batch)([]byte,error){
+ if b.Ordinal<0||len(b.Records)<1||len(b.Records)>1000000||b.PayloadBytes<1||b.PayloadBytes>64<<20{return nil,errors.New("invalid staging batch bounds")}
+ data,e:=body(b);if e!=nil{return nil,e}
+ if len(data)!=b.PayloadBytes||sha256.Sum256(data)!=b.SHA256{return nil,errors.New("batch identity mismatch")}
+ return data,nil
+}
