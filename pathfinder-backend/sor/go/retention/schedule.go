@@ -106,22 +106,7 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  out.ExpirationDue=due
  out.Blocked=append(out.Blocked,blocked...)
  for _,name:=range inv.Unclassified{out.Blocked=append(out.Blocked,name+": unclassified partition")}
- if s.MaxExpirationsPerPass>0&&c.ExpirationEnabled{
-  requests,e:=expirationRequests(ctx,conn,c,inv);if e!=nil{return out,e}
-  for i,r:=range requests{
-   if i>=s.MaxExpirationsPerPass{break}
-   if e=ctx.Err();e!=nil{return out,e}
-   switch r.Family{
-   case "identity","health":
-    var report SnapshotExpiryReport
-    report,e=ExpireSnapshots(ctx,conn,ready,s.Policy,r,s.BatchLimit,100000)
-    if e==nil{out.ExpiredSnapshots=append(out.ExpiredSnapshots,report)}
-   default:e=Expire(ctx,conn,ready,s.Policy,spaces,r,s.BatchLimit)
-   }
-   if e!=nil{out.Blocked=append(out.Blocked,fmt.Sprintf("expire %s %s: %v",r.Family,r.Start.Format(time.RFC3339),e));return out,e}
-   out.Expired=append(out.Expired,r)
-  }
- }
+ if e=runScheduledExpirations(ctx,conn,ready,s,spaces,c,inv,&out,time.Time{});e!=nil{return out,e}
  // Bound attempts, not just successful moves. Leave time for ingestion.
  for i,r:=range moves{
   if i>=s.MaxMovesPerPass{break}
@@ -168,4 +153,26 @@ func expirationRequests(ctx context.Context,conn *pgx.Conn,c Cutoffs,inv Invento
  }
  sortExpirationRequests(out)
  return out,nil
+}
+
+// runScheduledExpirations uses the same locked executors as manual expiry.
+// fixtureNow is only used in disposable database tests; live uses DB time.
+func runScheduledExpirations(ctx context.Context,conn *pgx.Conn,ready string,s MaintenanceSettings,spaces map[string]Tier,c Cutoffs,inv Inventory,out *MaintenanceReport,fixtureNow time.Time)error{
+ if s.MaxExpirationsPerPass==0||!c.ExpirationEnabled{return nil}
+ if s.MaxExpirationsPerPass<0||s.MaxExpirationsPerPass>16{return errors.New("invalid expiration work limit")}
+ requests,e:=expirationRequests(ctx,conn,c,inv);if e!=nil{return e}
+ for i,r:=range requests{
+  if i>=s.MaxExpirationsPerPass{break}
+  if e=ctx.Err();e!=nil{return e}
+  switch r.Family{
+  case "identity","health":
+   var report SnapshotExpiryReport
+   report,e=expireSnapshotsAt(ctx,conn,ready,s.Policy,r,s.BatchLimit,100000,fixtureNow)
+   if e==nil{out.ExpiredSnapshots=append(out.ExpiredSnapshots,report)}
+  default:e=expireAt(ctx,conn,ready,s.Policy,spaces,r,s.BatchLimit,fixtureNow)
+  }
+  if e!=nil{out.Blocked=append(out.Blocked,fmt.Sprintf("expire %s %s: %v",r.Family,r.Start.Format(time.RFC3339),e));return e}
+  out.Expired=append(out.Expired,r)
+ }
+ return nil
 }
