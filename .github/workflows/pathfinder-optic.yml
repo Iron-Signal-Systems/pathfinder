@@ -61,8 +61,10 @@ jobs:
           pg < 0008-processing-stage.sql
           pg < tests/0008-stage.sql
           pg < tests/0008-driver-fixture.sql
+          pg < 0009-typed-publication.sql
+          pg < tests/0009-driver-fixture.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 8
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 9
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu
@@ -77,7 +79,9 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration)$'
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration|PublicationSocketIntegration)$'
+      - name: Verify native publication and rollback as database owner
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0009-publication-proof.sql
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
