@@ -13,7 +13,7 @@ DOC = ROOT / "pathfinder-backend/sor" / "docs" / "DB-DATA-DICTIONARY.md"
 
 TABLE = re.compile(
     r"CREATE TABLE pathfinder\.([a-z_][a-z_0-9]*) \((.*?)\n\)"
-    r"(?: PARTITION BY RANGE \(observed_at\))?;",
+    r"(?: PARTITION BY RANGE \((?:observed_at|observation_at)\))?;",
     re.S,
 )
 COLUMN = re.compile(

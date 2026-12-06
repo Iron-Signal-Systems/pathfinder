@@ -30,7 +30,7 @@ CREATE TABLE pathfinder.sensor_observation_dhcp_v6 (
     CHECK ((message_ordinal = 0 AND parent_message_ordinal IS NULL AND parent_option_ordinal IS NULL) OR (message_ordinal > 0 AND parent_message_ordinal IS NOT NULL AND parent_message_ordinal < message_ordinal AND parent_option_ordinal IS NOT NULL)),
     CHECK ((relay_present AND relay_hop_count IS NOT NULL AND relay_link_address IS NOT NULL AND relay_peer_address IS NOT NULL) OR (NOT relay_present AND relay_hop_count IS NULL AND relay_link_address IS NULL AND relay_peer_address IS NULL)),
     CHECK (NOT relay_present OR (message_type IS NOT NULL AND message_type IN (12,13) AND transaction_id IS NULL))
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_dhcp_v6_option (
     observation_at timestamptz NOT NULL,
@@ -59,7 +59,7 @@ CREATE TABLE pathfinder.sensor_observation_dhcp_v6_option (
     FOREIGN KEY (observation_at, observation_id, message_ordinal, parent_option_ordinal) REFERENCES pathfinder.sensor_observation_dhcp_v6_option(observation_at, observation_id, message_ordinal, option_ordinal) ON DELETE RESTRICT,
     CHECK (parent_option_ordinal IS NULL OR parent_option_ordinal < option_ordinal),
     CHECK (NOT relay_message_present OR (code = 9 AND child_count = 0))
-);
+) PARTITION BY RANGE (observation_at);
 
 -- Messages are bulk inserted before options. Only the relay back-reference
 -- needs a deferred existence check. A/B independently prove exact sibling

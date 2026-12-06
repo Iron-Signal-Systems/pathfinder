@@ -359,6 +359,32 @@ oracle. Parity, malformed-prefix, fuzz and allocation/throughput benchmark
 tests are committed; results have not been measured. No live READY admission,
 schema version gate or deployed sensor configuration is changed.
 
+## Retention integration boundary
+
+The separate retention branch (reviewed at 4d0bca9) defines a single
+PostgreSQL SoR with cumulative UTC ages (FAST 0–2, WARM 2–7,
+COLD 7–90 days by current policy), daily cohorts and an admission floor.
+Candidate protocol parents now partition by observation_at and require
+the base retention cutover, admission fence and removal of shadow/rollback
+schemas before creation. Provision aligned FAST children using the explicit
+candidate SQL script, never an independent expiration clock or default
+partition. No historical conversion or automatic execution is included.
+
+The parent-first cohort roster contains 38 observation relations; reverse
+order is only a proposed expiration plan, not a runnable deletion path.
+DHCPv6 has a cyclic relay FK: retain the constraint pending a tested
+partition retirement solution; do not weaken referential integrity based
+on an untested assumption. The retention branch recognizes only four
+observation parents and has a 2048-leaf inventory limit. At 90 fully
+provisioned days the expanded observation roster requires 3420 leaves
+(3510 with 90 conntrack leaves), before future-day margin. Catalog/lock
+costs need measurement; do not blindly raise the limit or create historical
+empty partitions. A merge must define the V7 activation cohort boundary,
+legacy versus expanded roster handling, extend inventory/move/expiry and
+prove FK/index/TOAST handling and the admission floor. Do not run old
+retention executors against V7 evidence. No expiration or tier movement
+is authorized or performed here.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

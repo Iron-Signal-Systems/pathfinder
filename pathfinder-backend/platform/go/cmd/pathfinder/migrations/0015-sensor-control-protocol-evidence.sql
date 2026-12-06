@@ -6,6 +6,10 @@ BEGIN
  IF current_database() <> 'pathfinder_c1_clone' THEN
   RAISE EXCEPTION 'isolated development clone required';
  END IF;
+ IF (SELECT relkind FROM pg_class WHERE oid='pathfinder.sensor_observation'::regclass)<>'p'
+ OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN ('O','A'))
+ OR EXISTS(SELECT 1 FROM pg_namespace WHERE nspname IN ('pathfinder_retention_previous','pathfinder_retention_stage'))
+ THEN RAISE EXCEPTION 'observation retention cutover and admission fence required'; END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='pathfinder.sensor_observation'::regclass AND attname='wire_blocks' AND NOT attisdropped)
  OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='pathfinder.sensor_observation'::regclass AND attname='raw_record' AND NOT attisdropped)
  THEN RAISE EXCEPTION 'relational observation base required'; END IF;
@@ -21,7 +25,7 @@ CREATE TABLE pathfinder.sensor_observation_control (
     protocol_kind text CHECK (protocol_kind IN ('stp','cdp','lldp','dhcp_v4','dhcp_v6','nd','eapol','radius','llmnr','nbns','eigrp','ospf','igmp','lacp')),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation(observed_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_vlan_tag (
     observation_at timestamptz NOT NULL,
@@ -31,7 +35,7 @@ CREATE TABLE pathfinder.sensor_observation_vlan_tag (
     tci integer NOT NULL CHECK (tci BETWEEN 0 AND 65535),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_fragment (
     observation_at timestamptz NOT NULL,
@@ -41,7 +45,7 @@ CREATE TABLE pathfinder.sensor_observation_fragment (
     identification bigint NOT NULL CHECK (identification BETWEEN 0 AND 4294967295),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_stp (
     observation_at timestamptz NOT NULL,
@@ -79,7 +83,7 @@ CREATE TABLE pathfinder.sensor_observation_stp (
     originating_vlan integer CHECK (originating_vlan BETWEEN 0 AND 65535),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_stp_mstp_instances (
     observation_at timestamptz NOT NULL,
@@ -94,7 +98,7 @@ CREATE TABLE pathfinder.sensor_observation_stp_mstp_instances (
     remaining_hops integer NOT NULL CHECK (remaining_hops BETWEEN 0 AND 255),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_stp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_cdp (
     observation_at timestamptz NOT NULL,
@@ -107,7 +111,7 @@ CREATE TABLE pathfinder.sensor_observation_cdp (
     tlvs_count integer CHECK (tlvs_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_cdp_tlvs (
     observation_at timestamptz NOT NULL,
@@ -126,7 +130,7 @@ CREATE TABLE pathfinder.sensor_observation_cdp_tlvs (
     addresses_count integer NOT NULL CHECK (addresses_count >= 0),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_cdp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_cdp_tlvs_addresses (
     observation_at timestamptz NOT NULL,
@@ -140,7 +144,7 @@ CREATE TABLE pathfinder.sensor_observation_cdp_tlvs_addresses (
     state text NOT NULL CHECK (state IN ('complete','truncated','malformed','unsupported')),
     PRIMARY KEY (observation_at, observation_id, ordinal_1, ordinal_2),
     FOREIGN KEY (observation_at, observation_id, ordinal_1) REFERENCES pathfinder.sensor_observation_cdp_tlvs(observation_at, observation_id, ordinal_1) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_lldp (
     observation_at timestamptz NOT NULL,
@@ -149,7 +153,7 @@ CREATE TABLE pathfinder.sensor_observation_lldp (
     tlvs_count integer CHECK (tlvs_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_lldp_tlvs (
     observation_at timestamptz NOT NULL,
@@ -193,7 +197,7 @@ CREATE TABLE pathfinder.sensor_observation_lldp_tlvs (
     organization_med_policy_dscp integer CHECK (organization_med_policy_dscp BETWEEN 0 AND 255),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_lldp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_dhcp_v4 (
     observation_at timestamptz NOT NULL,
@@ -215,7 +219,7 @@ CREATE TABLE pathfinder.sensor_observation_dhcp_v4 (
     options_count integer CHECK (options_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_dhcp_v4_options (
     observation_at timestamptz NOT NULL,
@@ -233,7 +237,7 @@ CREATE TABLE pathfinder.sensor_observation_dhcp_v4_options (
     requested_options bytea,
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_dhcp_v4(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nd (
     observation_at timestamptz NOT NULL,
@@ -255,7 +259,7 @@ CREATE TABLE pathfinder.sensor_observation_nd (
     options_count integer CHECK (options_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nd_options (
     observation_at timestamptz NOT NULL,
@@ -276,7 +280,7 @@ CREATE TABLE pathfinder.sensor_observation_nd_options (
     names bytea[],
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_nd(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_eapol (
     observation_at timestamptz NOT NULL,
@@ -296,7 +300,7 @@ CREATE TABLE pathfinder.sensor_observation_eapol (
     key_descriptor_type integer CHECK (key_descriptor_type BETWEEN 0 AND 255),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_radius (
     observation_at timestamptz NOT NULL,
@@ -309,7 +313,7 @@ CREATE TABLE pathfinder.sensor_observation_radius (
     attributes_count integer CHECK (attributes_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_radius_attributes (
     observation_at timestamptz NOT NULL,
@@ -325,7 +329,7 @@ CREATE TABLE pathfinder.sensor_observation_radius_attributes (
     vendor_id bigint CHECK (vendor_id BETWEEN 0 AND 4294967295),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_radius(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_llmnr (
     observation_at timestamptz NOT NULL,
@@ -343,7 +347,7 @@ CREATE TABLE pathfinder.sensor_observation_llmnr (
     records_count integer NOT NULL CHECK (records_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_llmnr_questions (
     observation_at timestamptz NOT NULL,
@@ -354,7 +358,7 @@ CREATE TABLE pathfinder.sensor_observation_llmnr_questions (
     class integer NOT NULL CHECK (class BETWEEN 0 AND 65535),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_llmnr(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_llmnr_records (
     observation_at timestamptz NOT NULL,
@@ -372,7 +376,7 @@ CREATE TABLE pathfinder.sensor_observation_llmnr_records (
     nb_addresses_count integer NOT NULL CHECK (nb_addresses_count >= 0),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_llmnr(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_llmnr_records_nb_addresses (
     observation_at timestamptz NOT NULL,
@@ -383,7 +387,7 @@ CREATE TABLE pathfinder.sensor_observation_llmnr_records_nb_addresses (
     ip inet NOT NULL,
     PRIMARY KEY (observation_at, observation_id, ordinal_1, ordinal_2),
     FOREIGN KEY (observation_at, observation_id, ordinal_1) REFERENCES pathfinder.sensor_observation_llmnr_records(observation_at, observation_id, ordinal_1) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nbns (
     observation_at timestamptz NOT NULL,
@@ -401,7 +405,7 @@ CREATE TABLE pathfinder.sensor_observation_nbns (
     records_count integer NOT NULL CHECK (records_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nbns_questions (
     observation_at timestamptz NOT NULL,
@@ -412,7 +416,7 @@ CREATE TABLE pathfinder.sensor_observation_nbns_questions (
     class integer NOT NULL CHECK (class BETWEEN 0 AND 65535),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_nbns(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nbns_records (
     observation_at timestamptz NOT NULL,
@@ -430,7 +434,7 @@ CREATE TABLE pathfinder.sensor_observation_nbns_records (
     nb_addresses_count integer NOT NULL CHECK (nb_addresses_count >= 0),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_nbns(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_nbns_records_nb_addresses (
     observation_at timestamptz NOT NULL,
@@ -441,7 +445,7 @@ CREATE TABLE pathfinder.sensor_observation_nbns_records_nb_addresses (
     ip inet NOT NULL,
     PRIMARY KEY (observation_at, observation_id, ordinal_1, ordinal_2),
     FOREIGN KEY (observation_at, observation_id, ordinal_1) REFERENCES pathfinder.sensor_observation_nbns_records(observation_at, observation_id, ordinal_1) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_eigrp (
     observation_at timestamptz NOT NULL,
@@ -459,7 +463,7 @@ CREATE TABLE pathfinder.sensor_observation_eigrp (
     tlvs_count integer CHECK (tlvs_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_eigrp_tlvs (
     observation_at timestamptz NOT NULL,
@@ -474,7 +478,7 @@ CREATE TABLE pathfinder.sensor_observation_eigrp_tlvs (
     multicast_sequence bigint CHECK (multicast_sequence BETWEEN 0 AND 4294967295),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_eigrp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_ospf (
     observation_at timestamptz NOT NULL,
@@ -501,7 +505,7 @@ CREATE TABLE pathfinder.sensor_observation_ospf (
     hello_neighbors inet[],
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_igmp (
     observation_at timestamptz NOT NULL,
@@ -517,7 +521,7 @@ CREATE TABLE pathfinder.sensor_observation_igmp (
     groups_count integer NOT NULL CHECK (groups_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_igmp_groups (
     observation_at timestamptz NOT NULL,
@@ -529,7 +533,7 @@ CREATE TABLE pathfinder.sensor_observation_igmp_groups (
     sources inet[],
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_igmp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_lacp (
     observation_at timestamptz NOT NULL,
@@ -540,7 +544,7 @@ CREATE TABLE pathfinder.sensor_observation_lacp (
     tlvs_count integer NOT NULL CHECK (tlvs_count >= 0),
     PRIMARY KEY (observation_at, observation_id),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_control(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 CREATE TABLE pathfinder.sensor_observation_lacp_tlvs (
     observation_at timestamptz NOT NULL,
@@ -559,7 +563,7 @@ CREATE TABLE pathfinder.sensor_observation_lacp_tlvs (
     collector_max_delay integer CHECK (collector_max_delay BETWEEN 0 AND 65535),
     PRIMARY KEY (observation_at, observation_id, ordinal_1),
     FOREIGN KEY (observation_at, observation_id) REFERENCES pathfinder.sensor_observation_lacp(observation_at, observation_id) ON DELETE RESTRICT
-);
+) PARTITION BY RANGE (observation_at);
 
 -- Runtime grants are intentionally deferred to the reviewed A/B deployment
 -- contract. No reporting indexes, trigger-based fanout or extra workers.
