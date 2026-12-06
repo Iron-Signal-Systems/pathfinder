@@ -50,3 +50,5 @@ Revision 10 adds bounded durable dispatch leases, retry ceilings and token-bound
 ## Public providers
 
 See [provider readiness and licensing](docs/PUBLIC-PROVIDERS.md). IPv4/IPv6 DROP candidate parsers and per-artifact validation sessions are implemented; the executable allowlists remain empty until live-format and policy binding acceptance. Stale/deprecated feeds are not enabled.
+
+CISA KEV CSV candidate parsing now supports bounded logical multiline records, exact original record provenance, strict 12-column schema and categorical ransomware/forensic-triage mapping. Candidate binding checks provider, collection, endpoint, adapter, parser profile and minimum cadence. Freshness classification separates retrieval age from release age. Runtime policy binding, persistent freshness reporting and live provider acceptance remain pending; no provider is enabled.

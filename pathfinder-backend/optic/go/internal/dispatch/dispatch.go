@@ -37,6 +37,7 @@ type Dispatcher struct{
  Journal Journal
  Parsers map[string]processing.Parser
  Factories map[string]SessionFactory
+ Framers map[string]processing.Framer
 }
 type Result struct{JobID int64;State string}
 type deferredSeal struct{processing.Sink;proof *processing.Proof}
@@ -54,6 +55,7 @@ func(d Dispatcher)Step(ctx context.Context)(Result,bool,error){
  if len(d.Parsers)+len(d.Factories)==0{return Result{},false,nil}
  profiles:=make([]string,0,len(d.Parsers)+len(d.Factories));for k,v:=range d.Parsers{if k==""||v==nil{return Result{},false,errors.New("invalid parser registry")};profiles=append(profiles,k)}
  for k,v:=range d.Factories{if k==""||v==nil||d.Parsers[k]!=nil{return Result{},false,errors.New("invalid or duplicate stateful parser profile")};profiles=append(profiles,k)}
+ for k,v:=range d.Framers{if v==nil||(d.Parsers[k]==nil&&d.Factories[k]==nil){return Result{},false,errors.New("unbound record framer")}}
  q,stop:=context.WithTimeout(ctx,c.JournalTimeout)
  w,ok,e:=d.Journal.Claim(q,profiles,c.Timeout+c.JournalTimeout+time.Minute,c.Retry,c.MaxAttempts);stop()
  if e!=nil||!ok{return Result{},false,e}
@@ -79,7 +81,8 @@ func(d Dispatcher)process(ctx context.Context,w Work)error{
   sink:=&deferredSeal{Sink:stage}
   receipt:=custody.Receipt{SHA256:w.Job.ArtifactSHA256,OriginalBytes:w.Job.OriginalBytes,StoredBytes:w.StoredBytes}
   e:=d.Store.ReadVerified(ctx,receipt,func(r io.Reader)error{
-   _,err:=processing.ProcessLines(ctx,w.Job,c.Limits,r,parse,sink);return err
+   frame:=d.Framers[w.Job.ParserProfile];if frame==nil{frame=processing.LineFrame}
+   _,err:=processing.ProcessRecords(ctx,w.Job,c.Limits,r,frame,parse,sink);return err
   })
   if e!=nil{return e};if sink.proof==nil{return errors.New("missing verified stream proof")}
   if finish!=nil{if e=finish();e!=nil{return e}}

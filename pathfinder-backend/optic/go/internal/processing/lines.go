@@ -69,8 +69,22 @@ func body(b Batch)([]byte,error){return json.Marshal(batchBody{b.Job,b.Ordinal,b
 // the original delimiter. No arbitrary skip on parser error is allowed.
 // A sink must not publish claims before a separate acceptance transaction.
 func ProcessLines(ctx context.Context,j Job,l Limits,r io.Reader,parse Parser,sink Sink)(Proof,error){
+ return ProcessRecords(ctx,j,l,r,LineFrame,parse,sink)
+}
+
+// Framer returns one complete original logical record including its delimiter.
+// It must enforce the supplied byte limit and return EOF only after final bytes.
+type Framer func(*bufio.Reader,int)([]byte,error)
+func LineFrame(r *bufio.Reader,max int)([]byte,error){
+ b,e:=r.ReadSlice('\n');if len(b)>max{return nil,errors.New("record exceeds byte bound")};return b,e
+}
+
+// ProcessRecords shares the exact batch and original byte proof across
+// framing contracts. Record.Line is a logical record ordinal, not a physical
+// line number for multiline formats.
+func ProcessRecords(ctx context.Context,j Job,l Limits,r io.Reader,frame Framer,parse Parser,sink Sink)(Proof,error){
  proof:=Proof{Job:j}
- if !l.valid()||!validJob(j,l)||r==nil||parse==nil||sink==nil{return proof,errors.New("invalid processing configuration")}
+ if !l.valid()||!validJob(j,l)||r==nil||frame==nil||parse==nil||sink==nil{return proof,errors.New("invalid processing configuration")}
  // LimitReader includes a one-byte probe for excess data.
  br:=bufio.NewReaderSize(io.LimitReader(r,j.OriginalBytes+1),l.MaxRecordBytes+1)
  stream:=sha256.New()
@@ -89,7 +103,7 @@ func ProcessLines(ctx context.Context,j Job,l Limits,r io.Reader,parse Parser,si
  }
  for{
   if e=ctx.Err();e!=nil{return proof,e}
-  raw,readErr:=br.ReadSlice('\n')
+  raw,readErr:=frame(br,l.MaxRecordBytes)
   if readErr!=nil&&readErr!=io.EOF{return proof,errors.New("record read failed or line exceeds bound")}
   if len(raw)==0&&readErr==io.EOF{break}
   if len(raw)>l.MaxRecordBytes||proof.Records>=l.MaxRecords||int64(len(raw))>j.OriginalBytes-proof.Bytes{return proof,errors.New("source record or artifact bound exceeded")}
