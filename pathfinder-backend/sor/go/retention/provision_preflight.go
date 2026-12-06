@@ -17,6 +17,14 @@ func provisionedHorizon(ctx context.Context,conn *pgx.Conn,spaces map[string]Tie
  var db string;var exists bool
  if e=tx.QueryRow(ctx,"SELECT current_database(), EXISTS(SELECT 1 FROM pg_tablespace WHERE spcname=$1)",fastSpace).Scan(&db,&exists);e!=nil{return false,e}
  if db!="pathfinder_c1_clone"||!exists{return false,errors.New("authorized development clone and configured FAST tablespace required")}
+ // Match the locked provisioner's topology guards on the no-op path.
+ parents:=[]string{"sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
+ if family=="conntrack"{parents=[]string{"sensor_conntrack_event"}}
+ var unsafe bool
+ if e=tx.QueryRow(ctx,`SELECT
+ (SELECT count(*) FROM pg_class p JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname='pathfinder' AND p.relname::text=ANY($1::text[]) AND p.relkind='p')<>cardinality($1::text[])
+ OR EXISTS(SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=p.relnamespace WHERE n.nspname='pathfinder' AND p.relname::text=ANY($1::text[]) AND (c.relkind<>'r' OR c.relnamespace<>p.relnamespace OR i.inhdetachpending OR (pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$ AND NOT ($2='conntrack' AND pg_get_expr(c.relpartbound,c.oid)='DEFAULT'))))`,parents,family).Scan(&unsafe);e!=nil{return false,e}
+ if unsafe{return false,errors.New("unsupported partition topology")}
  inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
  var offset time.Duration
  if family=="conntrack"{

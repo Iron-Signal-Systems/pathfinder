@@ -53,6 +53,7 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  root:="sensor_observation"
  parents:=[]string{root,"sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
  if stream==sensoringest.Conntrack{root="sensor_conntrack_event";parents=[]string{root}}
+ if stream==sensoringest.Observations{if e=lockObservationMaintenance(ctx,tx);e!=nil{return e}}
  var lockedStream string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream=$1 FOR UPDATE",r.Family).Scan(&lockedStream);e!=nil{return e}
  if stream==sensoringest.Observations{

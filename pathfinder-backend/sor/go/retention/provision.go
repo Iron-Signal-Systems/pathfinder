@@ -46,6 +46,7 @@ func provisionObservationDay(ctx context.Context,conn *pgx.Conn,spaces map[strin
  var exists bool
  if e=tx.QueryRow(ctx,"SELECT current_database(), EXISTS(SELECT 1 FROM pg_tablespace WHERE spcname=$1)",fastSpace).Scan(&db,&exists);e!=nil{return false,e}
  if db!="pathfinder_c1_clone"||!exists{return false,errors.New("authorized development clone and configured FAST tablespace required")}
+ if e=lockObservationMaintenance(ctx,tx);e!=nil{return false,e}
  var admitted bool
  if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE",day).Scan(&admitted);e!=nil{return false,e}
  if !admitted{return false,errors.New("refusing to provision below observation admission floor")}

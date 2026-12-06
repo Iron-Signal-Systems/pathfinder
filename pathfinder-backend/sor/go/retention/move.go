@@ -59,6 +59,7 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  // Fence A's original-batch inserts before inspecting current metadata.
  // READ COMMITTED ensures batches committed while waiting for the fence
  // become visible. A shares this lock until its batch transaction commits.
+ if stream==sensoringest.Observations{if e=lockObservationMaintenance(ctx,tx);e!=nil{return e}}
  var lockedStream string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream=$1 FOR UPDATE",string(stream)).Scan(&lockedStream);e!=nil{return e}
  if stream==sensoringest.Observations{

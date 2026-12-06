@@ -7,7 +7,6 @@ import(
  "time"
 
  "github.com/jackc/pgx/v5"
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
 // Service the oldest requested control cohort per maintenance pass.
@@ -26,9 +25,7 @@ func processControlDemand(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  for _,q:=range []string{"SET LOCAL timezone='UTC'","SET LOCAL datestyle='ISO, YMD'","SET LOCAL search_path=pg_catalog,pg_temp","SET LOCAL lock_timeout='2s'","SET LOCAL statement_timeout='60s'"}{if _,e=tx.Exec(ctx,q);e!=nil{return false,e}}
  // Pending demand prevents fresh A/B observation transactions. Give
  // existing workers time to finish, before taking any floor/DDL locks.
- if _,e=tx.Exec(ctx,"SET LOCAL lock_timeout='35s'");e!=nil{return false,e}
- if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock($1)",sensorsor.ObservationMaintenanceLock);e!=nil{return false,fmt.Errorf("drain observation workers: %w",e)}
- if _,e=tx.Exec(ctx,"SET LOCAL lock_timeout='10s'");e!=nil{return false,e}
+ if e=lockObservationMaintenance(ctx,tx);e!=nil{return false,e}
  var locked string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&locked);e!=nil{return false,e}
  var day time.Time
