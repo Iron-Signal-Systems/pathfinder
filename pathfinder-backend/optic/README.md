@@ -30,3 +30,7 @@ The independent branch workflow tests migrations 0001–0007 in disposable Postg
 - [Role grants](deploy/sql/runtime-grants.sql) require a separately provisioned `pathfinder_optic` login and PostgreSQL 18 dedicated local Unix socket with peer authentication. The service refuses TCP, arbitrary DSNs, ambient PG settings, privileged/member roles and unexpected schema revision. Connection count comes from foundation database worker maximum. The CI socket uses disposable trust authentication only for integration testing, never as the deployment profile.
 
 Do not deploy yet: compiled provider/parser code, service provisioning, hard resource enforcement, peer-authentication acceptance and live C220 gates remain open.
+
+## Observable normalization
+
+`go/internal/observable` implements `optic-native-v1` canonical identities for ten typed families. It rejects ambiguous network prefixes, zone-scoped and mapped IPv6, unsupported URL forms, unvalidated IDNA, wildcard domains and unsupported mailbox syntax. It preserves URL path/query/fragment spelling and local mailbox case; digests remain algorithm-qualified. No DNS, HTTP, database operation or threat classification is performed. Source evidence is retained separately. Record parsing and transactional assertion persistence remain pending.
