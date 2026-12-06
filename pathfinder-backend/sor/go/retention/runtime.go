@@ -24,6 +24,7 @@ type RuntimeConfig struct {
  AheadDays *int `json:"ahead_days"`
  MaxMoves *int `json:"max_moves_per_pass"`
  BatchLimit *int `json:"batch_limit"`
+ CorrelationBatches *int `json:"correlation_batches_per_pass"`
  Interval string `json:"interval"`
  PassTimeout string `json:"pass_timeout"`
 }
@@ -50,14 +51,15 @@ func ParseRuntime(data []byte)(RuntimeConfig,MaintenanceSettings,time.Duration,t
  if _,e=d.Token();e!=io.EOF{return fail(errors.New("trailing maintenance configuration"))}
  d=json.NewDecoder(bytes.NewReader(data));d.DisallowUnknownFields()
  if e=d.Decode(&r);e!=nil{return fail(e)}
- if len(seen)!=12||r.AheadDays==nil||r.MaxMoves==nil||r.BatchLimit==nil{return fail(errors.New("all maintenance fields required"))}
+ if len(seen)!=13||r.AheadDays==nil||r.MaxMoves==nil||r.BatchLimit==nil||r.CorrelationBatches==nil{return fail(errors.New("all maintenance fields required"))}
  for _,p:=range []string{r.ReadyDir,r.Socket}{
   if !filepath.IsAbs(p)||filepath.Clean(p)!=p||p=="/"{return fail(errors.New("canonical absolute maintenance paths required"))}
  }
  if !rolePattern.MatchString(r.Role){return fail(errors.New("invalid local database role"))}
  p,e:=Parse(r.Retention);if e!=nil{return fail(e)}
- s=MaintenanceSettings{Policy:p,FastSpace:r.FastSpace,WarmSpace:r.WarmSpace,ColdSpace:r.ColdSpace,AheadDays:*r.AheadDays,MaxMovesPerPass:*r.MaxMoves,BatchLimit:*r.BatchLimit}
+ s=MaintenanceSettings{Policy:p,FastSpace:r.FastSpace,WarmSpace:r.WarmSpace,ColdSpace:r.ColdSpace,AheadDays:*r.AheadDays,MaxMovesPerPass:*r.MaxMoves,BatchLimit:*r.BatchLimit,CorrelationBatchesPerPass:*r.CorrelationBatches}
  if _,e=s.spaces();e!=nil{return fail(e)}
+ if s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return fail(errors.New("invalid correlation work limit"))}
  interval,e:=time.ParseDuration(r.Interval);if e!=nil||interval<time.Minute||interval>24*time.Hour{return fail(errors.New("maintenance interval must be 1m..24h"))}
  timeout,e:=time.ParseDuration(r.PassTimeout);if e!=nil||timeout<time.Second||timeout>30*time.Minute||timeout>=interval{return fail(errors.New("pass timeout must be 1s..30m and shorter than interval"))}
  return r,s,interval,timeout,nil
