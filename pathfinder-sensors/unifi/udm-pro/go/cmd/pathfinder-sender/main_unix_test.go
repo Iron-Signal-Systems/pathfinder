@@ -39,6 +39,10 @@ func TestSenderConfigGates(t *testing.T){
  delete(c.ReleaseBytes,"health")
  if err:=c.validate();err==nil{t.Fatal("missing health accepted")}
  c.ReleaseBytes["health"]=1<<20
+ c.ObservationSchema="7";if err:=c.validate();err==nil{t.Fatal("V7 without bulk accepted")}
+ c.BulkBytes=8<<20;c.Workers=1;if err:=c.validate();err!=nil{t.Fatal(err)}
+ c.ObservationSchema="8";if err:=c.validate();err==nil{t.Fatal("unknown observation version accepted")}
+ c.ObservationSchema="";c.BulkBytes=0
  c.Workers=17;if err:=c.validate();err==nil{t.Fatal("worker bound ignored")}
  c.Workers=4;c.Endpoint="http://receiver.iss.local/v1/sensor/batches";if err:=c.validate();err==nil{t.Fatal("HTTP allowed")}
 }

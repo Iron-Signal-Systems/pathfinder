@@ -5,7 +5,7 @@ decoder or sender. These are source-controlled templates, not a released
 package and not permission to install. V6 is for end-to-end transport
 tests against an explicitly approved receiver; V7 is local-only. Do not
 run both capture services, or any existing overlapping collector, at
-the same time. V7 has no sender unit. The static units are not boot-enabled.
+the same time. V7 has an explicitly gated bulk sender candidate. Do not activate it until the receiver and SoR support V7. The static units are not boot-enabled.
 
 ## Starting resource profile
 
@@ -71,7 +71,7 @@ Offline checks (no capture, network or custody activation):
 
 Use systemd-analyze verify on the selected staged units after binaries
 exist. Register and start only under separate explicit authorization.
-Do not start a V7 sender or change shared receiver admission.
+Do not start a V7 sender against a V6-only receiver or change shared receiver admission from this branch. The V7 sender requires matching observation_schema 7, --enable-v7-bulk, --producer-config and --expected-root. Offline --check-config may be used with these arguments. Its version-independent PKI directory is /var/lib/pathfinder-pi-pki; create the private state subdirectory for the CRL checkpoint before activation. Use the approved receiver maximum (256 MiB in this template).
 
 ## Acceptance measurements
 

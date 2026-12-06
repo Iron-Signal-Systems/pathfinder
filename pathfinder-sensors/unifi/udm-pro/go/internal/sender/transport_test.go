@@ -12,6 +12,7 @@ import (
     "net/http/httptest"
     "testing"
     "time"
+    "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 
 func TestSealAndArtifactProof(t *testing.T){
@@ -96,3 +97,34 @@ func TestCandidateReleaseMetadataDoesNotAuthorizeTransport(t *testing.T){
 }
 type roundTripCandidate func(*http.Request)(*http.Response,error)
 func(f roundTripCandidate)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
+
+func TestExplicitV7BulkDelivery(t *testing.T){
+ raw:=[]byte("{}\n")
+ d:=bulk.Descriptor{SensorID:"pi-zero2",Stream:"observations",SchemaVersion:"7",BatchID:"candidate",PayloadBytes:len(raw),PayloadSHA256:digest(raw),RecordCount:1,Encoding:"identity",EncodedBytes:len(raw),EncodedSHA256:digest(raw)}
+ p,err:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if err!=nil{t.Fatal(err)}
+ var framed bytes.Buffer
+ openMember:=func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(raw)),nil}
+ if _,err=bulk.Write(&framed,p.Manifest,bulk.MaxWireBytes,openMember);err!=nil{t.Fatal(err)}
+ open:=func()(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(framed.Bytes())),nil}
+ calls:=0;status:=201;bad:=false
+ client:=&Client{endpoint:"https://receiver.invalid"+BatchPath,http:&http.Client{Transport:roundTripCandidate(func(r *http.Request)(*http.Response,error){
+  calls++
+  if r.URL.Path!=bulk.Path||r.ContentLength!=p.WireBytes||r.Header.Get("X-Pathfinder-Sensor-ID")!=d.SensorID||r.Header.Get("X-Pathfinder-Manifest-SHA256")!=p.ID{t.Fatal("wrong bulk request")}
+  b,e:=io.ReadAll(r.Body);if e!=nil||!bytes.Equal(b,framed.Bytes()){t.Fatal("changed wire bytes",e)}
+  receipt:=bulk.Receipt{SensorID:d.SensorID,Stream:d.Stream,BatchID:d.BatchID,SHA256:d.PayloadSHA256,RecordCount:d.RecordCount}
+  if bad{receipt.RecordCount++}
+  body,e:=json.Marshal(bulk.Response{Status:"preserved",ManifestSHA256:p.ID,Receipts:[]bulk.Receipt{receipt}});if e!=nil{t.Fatal(e)}
+  return &http.Response{StatusCode:status,Header:make(http.Header),Body:io.NopCloser(bytes.NewReader(body))},nil
+ })}}
+ if _,err=client.DeliverBulkBody(context.Background(),p,open);err==nil||calls!=0{t.Fatal("default client sent V7")}
+ client.bulkObservationVersion="6"
+ if _,err=client.DeliverBulkBody(context.Background(),p,open);err==nil||calls!=0{t.Fatal("V6 client sent V7")}
+ client.bulkObservationVersion="7"
+ status=400
+ if _,err=client.DeliverBulkBody(context.Background(),p,open);err==nil{t.Fatal("receiver rejection accepted")}
+ status=201;bad=true
+ if _,err=client.DeliverBulkBody(context.Background(),p,open);!errors.Is(err,ErrReceipt){t.Fatal("wrong receipt accepted",err)}
+ bad=false
+ if _,err=client.DeliverBulkBody(context.Background(),p,open);err!=nil||calls!=3{t.Fatal(calls,err)}
+ if _,err=client.Deliver(context.Background(),Descriptor(d),raw);err==nil||calls!=3{t.Fatal("single-batch V7 allowed")}
+}

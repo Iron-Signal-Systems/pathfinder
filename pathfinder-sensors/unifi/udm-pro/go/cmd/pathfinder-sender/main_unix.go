@@ -54,10 +54,13 @@ func run(args []string)error{
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
  check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
  migrate:=flags.Bool("migrate-container-pool",false,"offline resumable legacy pool conversion; no network or producer stop")
+ enableV7:=flags.Bool("enable-v7-bulk",false,"explicitly authorize V7 bulk delivery to a compatible receiver")
  producerPath:=flags.String("producer-config","","compare shared settings with managed producer configuration")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
+ if (c.observationVersion()==sender.CandidateObservationVersion)!=*enableV7{return errors.New("V7 requires explicit --enable-v7-bulk; V6 must not use it")}
+ if *enableV7&&(*producerPath==""||*expectedRoot==""||*migrate){return errors.New("V7 requires explicit producer configuration and expected root; no legacy migration")}
  if *migrate&&(*check||c.BulkBytes==0){return errors.New("migration requires bulk configuration and excludes check-config")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
@@ -85,7 +88,7 @@ func run(args []string)error{
   release:=filepath.Join(c.Root,"release",stream);active:=filepath.Join(c.Root,"active",stream)
   if err=privateDirectory(release);err!=nil{return err}
   if err=privateDirectory(active);err!=nil{return err}
-  v:="1";if stream=="observations"{v=sender.ManagedObservationVersion}else if stream=="health"{v="2"}
+  v:="1";if stream=="observations"{v=c.observationVersion()}else if stream=="health"{v="2"}
   s,err:=sender.OpenReleaseSpoolWithBudget(release,c.SensorID,stream,v,c.ReleaseBytes[stream],budget);if err!=nil{return err}
   if err=s.VerifyManagedOrigin(active);err!=nil{return err}
   lanes=append(lanes,s)
@@ -106,7 +109,7 @@ func run(args []string)error{
  var containers *sender.ContainerPool
  if c.BulkBytes!=0{
   fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_RECOVERY_START mode=durable_container")
-  containers,err=sender.OpenContainerPool(poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID)
+  containers,err=sender.OpenVersionedContainerPool(poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID,c.observationVersion())
   if err!=nil{return err}
   fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_RECOVERY_PASS mode=durable_container elapsed_ms=%d pending_payload_reads=0\n",time.Since(recoveryStarted).Milliseconds())
  }else{

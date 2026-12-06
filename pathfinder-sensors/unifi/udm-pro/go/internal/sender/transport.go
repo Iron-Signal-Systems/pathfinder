@@ -77,7 +77,7 @@ func validDigest(s string) bool {
 // ManagedObservationVersion is the first managed deployment profile.
 // Historical V5 remains supported by the transport for offline replay.
 const ManagedObservationVersion = "6"
-// Local candidate custody only. Operational sender configuration remains V6.
+// V7 requires explicit versioned bulk transport; legacy single-batch delivery remains disabled.
 const CandidateObservationVersion = "7"
 
 func supported(stream,version string) bool {
@@ -166,6 +166,7 @@ type Client struct{
     endpoint string
     http *http.Client
     expires time.Time
+    bulkObservationVersion string
 }
 // NewClient has no system trust fallback, no proxy and no redirect. The
 // receiver's certificate must match the explicitly configured server name.
@@ -189,6 +190,15 @@ func NewClientWithRevocationAndEgress(endpoint,serverName string,roots *x509.Cer
     if policy==nil{return nil,ErrRevocation}
     dialer,err:=NewEgressDialer(egress);if err!=nil{return nil,err}
     return newClientWithDialer(endpoint,serverName,roots,certificate,timeout,policy,dialer)
+}
+// NewVersionedBulkClient requires revocation validation and a selected managed
+// observation version. V7 is never enabled on the legacy single-batch path.
+func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string)(*Client,error){
+    if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,errors.New("sender: unsupported managed bulk observation version")}
+    c,err:=NewClientWithRevocationAndEgress(endpoint,serverName,roots,certificate,timeout,policy,egress)
+    if err!=nil{return nil,err}
+    c.bulkObservationVersion=version
+    return c,nil
 }
 func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dialer *net.Dialer)(*Client,error){
     u,e:=url.Parse(endpoint)

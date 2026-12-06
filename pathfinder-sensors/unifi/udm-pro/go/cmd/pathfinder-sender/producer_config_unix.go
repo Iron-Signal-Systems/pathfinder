@@ -29,7 +29,8 @@ func verifyProducerConfig(c Config,path string)error{
  if err=dec.Decode(&producer);err!=nil{return err}
  var extra any
  if err=dec.Decode(&extra);err!=io.EOF{return errors.New("trailing producer configuration")}
- if producer.ObservationSchema!=""&&producer.ObservationSchema!="6"{return errors.New("operational sender refuses candidate observation schema")}
+ version:=producer.ObservationSchema;if version==""{version="6"}
+ if version!=c.observationVersion(){return errors.New("producer/sender observation schemas differ")}
  if producer.SensorID!=c.SensorID||producer.Root!=c.Root||producer.MinFreeBytes!=c.MinFreeBytes||producer.SettlementReserveBytes!=c.SettlementReserveBytes||len(producer.Lanes)!=len(c.ReleaseBytes){
   return errors.New("producer/sender shared identity, root or volume policy differs")
  }

@@ -17,7 +17,8 @@ func TestProducerSenderSharedConfigAgreement(t *testing.T){
  write:=func(){t.Helper();b,err:=json.Marshal(data);if err!=nil{t.Fatal(err)};if err=os.WriteFile(path,b,0600);err!=nil{t.Fatal(err)}}
  write();if err:=verifyProducerConfig(c,path);err!=nil{t.Fatal(err)}
  data["observation_schema"]="7";write();if err:=verifyProducerConfig(c,path);err==nil{t.Fatal("V7 network sender allowed")}
- data["observation_schema"]="6";write();if err:=verifyProducerConfig(c,path);err!=nil{t.Fatal(err)}
+ c.ObservationSchema="7";if err:=verifyProducerConfig(c,path);err!=nil{t.Fatal(err)}
+ c.ObservationSchema="6";data["observation_schema"]="6";write();if err:=verifyProducerConfig(c,path);err!=nil{t.Fatal(err)}
  lanes["health"]["release_bytes"]++
  write();if err:=verifyProducerConfig(c,path);err==nil{t.Fatal("divergent release limit accepted")}
  lanes["health"]["release_bytes"]--

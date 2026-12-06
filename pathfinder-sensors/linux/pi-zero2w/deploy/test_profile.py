@@ -22,5 +22,15 @@ assert s["pool_bytes"]>=s["bulk_bytes"]+(4<<20)
 for unit in p.glob("*.service"):
     assert "[Install]" not in unit.read_text().replace("# Candidate static unit: intentionally no Install section.","")
 assert "--candidate-local-only" in (p/"pathfinder-pi-v7-sensor.service").read_text()
-assert not (p/"pathfinder-pi-v7-sender.service").exists()
+s7=json.loads((p/"sender-v7.example.json").read_text())
+for k in ("sensor_id","root","min_free_bytes","settlement_reserve_bytes","observation_schema"):
+    assert v7[k]==s7[k], k
+assert s7["egress_interface"]=="wlan0" and s7["bulk_bytes"]==256<<20
+assert set(s7["release_bytes"])==set(v7["lanes"])
+for n,l in v7["lanes"].items():
+    assert l["release_bytes"]==s7["release_bytes"][n]
+    assert s7["bulk_bytes"]>=l["batch_safety_bytes"]+(4<<20)+12
+unit7=(p/"pathfinder-pi-v7-sender.service").read_text()
+assert "--enable-v7-bulk" in unit7 and "--producer-config" in unit7
+assert "Conflicts=pathfinder-pi-v6-sensor.service" in unit7
 print("PI PROFILE STATIC PASS")

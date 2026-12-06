@@ -18,6 +18,7 @@ import(
 )
 type Config struct{
  SensorID string `json:"sensor_id"`
+ ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
@@ -57,7 +58,10 @@ func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!=
 func validInterval(n int64)bool{return n>=1&&n<=86400}
 func secs(n int64)time.Duration{return time.Duration(n)*time.Second}
 func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer}}
+func(c Config) observationVersion()string{if c.ObservationSchema==""{return sender.ManagedObservationVersion};return c.ObservationSchema}
 func(c Config) validate()error{
+ if c.observationVersion()!=sender.ManagedObservationVersion&&c.observationVersion()!=sender.CandidateObservationVersion{return errors.New("invalid managed sender observation schema")}
+ if c.observationVersion()==sender.CandidateObservationVersion&&c.BulkBytes==0{return errors.New("V7 sender requires durable bulk mode")}
  if err:=c.egress().Validate();err!=nil{return err}
  if !sensorIDPattern.MatchString(c.SensorID)||c.SensorID=="no_record"||c.SensorID=="not_known"||!validPath(c.Root)||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
