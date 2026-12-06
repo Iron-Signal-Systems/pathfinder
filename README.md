@@ -62,39 +62,37 @@ new intelligence != rewritten history
 
 ## The Operational Intelligence Loop
 
+### 1. Collect and verify — implemented
+
 ```mermaid
-flowchart LR
-  subgraph S["Integrated managed sensor"]
-    C["Four independent producer lanes"] --> L["Durable raw releases"]
-    L --> X["Independent sender: compressed custody"]
-  end
-  subgraph E["Integrated evidence backend"]
-    R["mTLS receiver"] --> Q["Durable READY"]
-    Q --> A["A: atomic relational ingest"]
-    Q --> B["B: independent verification"]
+flowchart TB
+    S["Managed sensor"] --> X["Independent sender"]
+    X -->|mTLS| R["Receiver / durable READY"]
+    R --> A["A: atomic ingest"]
     A --> DB[("Evidence SoR")]
-    DB -->|"Read-only exact comparison"| B
-    B --> V["Durable verification proof"]
-    V --> R
-    R --> T["Retired replay identity"]
-  end
-  X -->|"Authenticated original delivery"| R
-  R -->|"Durable custody receipt"| X
-  subgraph F["Downstream: not deployed"]
-    P["Governed verified projection"]
-    O["OPTIC: independent development"]
-    I["Correlation and assessment"]
-    U["Query and reporting"]
-    P --> I
-    O --> I
-    I --> U
-    P --> U
-  end
-  DB -. "Verified evidence only" .-> P
-  V -. "Verification lineage" .-> P
+    R --> B["B: independent verifier"]
+    DB --> B
+    B --> V["Verified evidence"]
 ```
 
-The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
+The four producer lanes seal independent releases. The sender compresses them and retains custody until the receiver returns an authenticated durable receipt. B reads the original independently from READY and compares it with a read-only SQL snapshot. The receiver retires its original only after matching B's durable proof; replay identity remains.
+
+### 2. Interpret and report — downstream development
+
+```mermaid
+flowchart TB
+    V["Verified evidence"] -.-> P["Governed projection"]
+    P --> I["Correlation / assessment"]
+    O["OPTIC intelligence"] --> I
+    I --> U["Query / reporting"]
+    P --> U
+```
+
+Only independently verified evidence and its verification lineage may enter the planned projection. OPTIC supplies intelligence, not authoritative sensor evidence. Neither OPTIC nor reporting directly queries the ingest SoR.
+
+See the [detailed evidence backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for the complete custody, receipt and verification paths.
+
+The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connection denotes a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
 
 A sensor can tell Pathfinder:
 
