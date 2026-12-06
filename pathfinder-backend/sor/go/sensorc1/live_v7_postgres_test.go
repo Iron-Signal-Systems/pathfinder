@@ -1,0 +1,71 @@
+package sensorc1
+
+import (
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "errors"
+ "fmt"
+ "os"
+ "testing"
+ "time"
+
+ "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
+ v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
+ protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+)
+
+func TestLiveV7Postgres(t *testing.T){
+ dsn:=os.Getenv("PF_RETENTION_FIXTURE_DSN");if dsn==""{t.Skip("disposable PostgreSQL fixture not configured")}
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
+ admin,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer admin.Close(context.Background())
+ var fixture bool
+ if e=admin.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND (SELECT count(*) FROM pathfinder.sensor)=1 AND EXISTS(SELECT 1 FROM pathfinder.sensor WHERE sensor_key='retention-test')").Scan(&fixture);e!=nil||!fixture{t.Fatal("disposable fixture required",e)}
+ sensor:=LiveSensor{SensorID:"retention-test"}
+ if e=admin.QueryRow(ctx,"SELECT sensor_id::text FROM pathfinder.sensor WHERE sensor_key=$1",sensor.SensorID).Scan(&sensor.SensorUUID);e!=nil{t.Fatal(e)}
+ // Use dedicated fixture roles and actual runtime privilege checks.
+ // The server is reached over TCP in CI, so the socket-only service
+ // connection guard is tested separately; never relax that guard.
+ connect:=func(role string)*pgx.Conn{
+  c,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)}
+  if _,e=c.Exec(ctx,"SET ROLE "+pgx.Identifier{role}.Sanitize());e!=nil{c.Close(ctx);t.Fatal(e)}
+  return c
+ }
+ a:=connect("pf_v7_fixture_a");defer a.Close(context.Background())
+ b:=connect("pf_v7_fixture_b");defer b.Close(context.Background())
+ at,e:=localCatalogTypes(ctx,a,true);if e!=nil{t.Fatal(e)}
+ bt,e:=localCatalogTypes(ctx,b,true);if e!=nil{t.Fatal(e)}
+ writer:=&LocalPGWriter{conn:a,types:at,relational:true}
+ verifier:=&LocalPGVerifier{conn:b,types:bt,relational:true,role:"pf_v7_fixture_b"}
+ day:=time.Date(2026,12,7,12,0,0,0,time.UTC)
+ var raw []byte
+ for i:=0;i<3;i++{
+  rec:=v6.Record{SchemaVersion:v6.Version,SensorID:sensor.SensorID,Kind:"other_l2",Ethernet:v5.Ethernet{EtherType:"lldp"}}
+  data,e:=v7.AppendNative(nil,&rec,protocol.FrameProtocols{State:protocol.Complete,LLDP:&protocol.LLDP{State:protocol.Truncated,TLVs:[]protocol.LLDPTLV{}}},day.Add(time.Duration(i)*time.Second));if e!=nil{t.Fatal(e)}
+  raw=append(raw,data...);raw=append(raw,'\n')
+ }
+ ready:=t.TempDir();if e=os.Chmod(ready,0750);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV7(ready);if e!=nil{t.Fatal(e)}
+ hash:=sha256.Sum256(raw);sum:=hex.EncodeToString(hash[:])
+ d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"observations",SchemaVersion:"7",BatchID:"v7-live-fixture",PayloadSHA256:sum,PayloadBytes:len(raw),RecordCount:3,Encoding:"identity",EncodedSHA256:sum,EncodedBytes:len(raw)}
+ bp,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+ if _,e=store.PreserveBulk(ctx,bytes.NewReader(raw),bp);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,d.BatchID);if e!=nil{t.Fatal(e)}
+ meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
+ plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{t.Fatal(e)}
+ // The fixture has LLDP membership, so the first write must commit.
+ for i:=0;i<2;i++{r,e:=writer.commitLiveRelational(ctx,ready,key,sensor,2,4096);if e!=nil{t.Fatal("write",i,e)};if i==0&&r.NewRecords!=3||i==1&&r.ReplayedRecords!=3{t.Fatal(r)}}
+ // Real B checks all projected fields and empty child tables. The socket
+ // guard is not bypassed in production; test only the SQL/readback core.
+ if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096);e!=nil{t.Fatal("verify",e)}
+ var n int
+ if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_observation_lldp d JOIN pathfinder.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
+ _=fmt.Sprint(sensorsor.CandidateControlCopyOrder)
+ _=errors.Is
+}
