@@ -110,12 +110,12 @@ BEGIN
  OR pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$)
  ) THEN RAISE EXCEPTION 'unclassified control partition blocks provisioning'; END IF;
  WITH leaves AS (
- SELECT p.relname::text parent,c.relname::text leaf,
+ SELECT p.relname::text parent,c.relname::text leaf_name,
  regexp_match(pg_get_expr(c.relpartbound,c.oid),$re$^FOR VALUES FROM \('([^']+)'\) TO \('([^']+)'\)$re$) b
  FROM pg_inherits h JOIN pg_class p ON p.oid=h.inhparent JOIN pg_class c ON c.oid=h.inhrelid
  WHERE p.relnamespace='pathfinder'::regnamespace AND p.relname::text=ANY(table_roster)
  ), overlapping_leaves AS (
- SELECT parent,leaf,b FROM leaves WHERE b[1]::timestamptz<hi AND b[2]::timestamptz>lo
+ SELECT parent,leaf_name,b FROM leaves WHERE b[1]::timestamptz<hi AND b[2]::timestamptz>lo
  )
  SELECT coalesce(array_agg(parent ORDER BY array_position(table_roster,parent)),ARRAY[]::text[])
  INTO actual FROM overlapping_leaves;
