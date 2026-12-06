@@ -28,12 +28,18 @@ type Sample struct {
 
 // Request reserves raw staging and compressed publication space plus a
 // configured conservative allowance for metadata/allocation overhead.
+// Availability captures actual allocatable bytes per dataset, including
+// inherited quotas, reservations and pool constraints. It is separate from
+// used/quota accounting; neither measurement may substitute for the other.
+type Availability struct { Parent, Staging, Artifacts int64 }
+
 type Request struct { RawBytes, CompressedBytes, OverheadBytes int64 }
 type Lease struct { id uint64; owner *Budget }
 type Budget struct {
  mu sync.Mutex
  limits Limits
  sample Sample
+ available *Availability
  active map[uint64]Request
  serial uint64
  // Held reservations and settled conservative debits share these totals.
@@ -51,10 +57,19 @@ func New(l Limits) (*Budget,error) {
 // The caller must take the storage sample while acquisition is quiescent and
 // reconcile orphan/staging files before claiming their space is available.
 func(b *Budget)Refresh(s Sample)error{
+ return b.refresh(s,nil)
+}
+// RefreshMeasured is required for live admission. Refresh remains available
+// for deterministic legacy fixtures. Both require quiescent acquisition.
+func(b *Budget)RefreshMeasured(s Sample,a Availability)error{
+ for _,n:=range []int64{a.Parent,a.Staging,a.Artifacts}{if n<0||n>maxBytes{return errors.New("invalid dataset availability")}}
+ return b.refresh(s,&a)
+}
+func(b *Budget)refresh(s Sample,a *Availability)error{
  b.mu.Lock();defer b.mu.Unlock()
  if len(b.active)!=0{return errors.New("cannot refresh with active storage leases")}
  if s.At.IsZero() || (!b.sample.At.IsZero()&&!s.At.After(b.sample.At)) || s.ParentUsed<0 || s.ParentUsed>maxBytes || s.StagingUsed<0 || s.ArtifactUsed<0 || s.StagingUsed>s.ParentUsed || s.ArtifactUsed>s.ParentUsed-s.StagingUsed || s.PoolFree<0 || s.PoolFree>maxBytes{return errors.New("invalid or stale storage sample")}
- b.sample=s;b.raw=0;b.compressed=0;b.overhead=0;return nil
+ b.sample=s;b.available=a;b.raw=0;b.compressed=0;b.overhead=0;return nil
 }
 
 // Pause prevents new reservations without revoking already admitted work.
@@ -69,6 +84,7 @@ func(b *Budget)Reserve(now time.Time,r Request)(Lease,error){
  // rounding leaves at most one extra byte unavailable.
  ceiling:=(l.ParentBytes/100)*int64(l.CriticalPercent)+(l.ParentBytes%100)*int64(l.CriticalPercent)/100
  if !fits(l.StagingBytes,s.StagingUsed,b.raw,r.RawBytes)||!fits(l.ArtifactBytes,s.ArtifactUsed,b.compressed,r.CompressedBytes)||!fits(ceiling,s.ParentUsed,b.raw,b.compressed,b.overhead,r.RawBytes,r.CompressedBytes,r.OverheadBytes)||!fits(s.PoolFree,l.PoolReserveBytes,b.raw,b.compressed,b.overhead,r.RawBytes,r.CompressedBytes,r.OverheadBytes){return Lease{},errors.New("insufficient reserved storage capacity")}
+ if a:=b.available;a!=nil&&(!fits(a.Staging,b.raw,r.RawBytes)||!fits(a.Artifacts,b.compressed,r.CompressedBytes)||!fits(a.Parent,b.raw,b.compressed,b.overhead,r.RawBytes,r.CompressedBytes,r.OverheadBytes)){return Lease{},errors.New("insufficient measured dataset availability")}
  if b.serial==^uint64(0){return Lease{},errors.New("storage lease identity exhausted")}
  b.serial++;b.active[b.serial]=r;b.raw+=r.RawBytes;b.compressed+=r.CompressedBytes;b.overhead+=r.OverheadBytes
  return Lease{b.serial,b},nil
