@@ -182,7 +182,11 @@ JSON
  while :; do
   kill -0 "$supervisor" 2>/dev/null || fail "correlation exited before completion"
   count=$(psql_test -d "$target" -Atqc 'SELECT count(*) FROM correlation.projected_original')
-  [ "$count" -lt "$expected" ] || break
+  # Completion is committed before the dispatcher reports its final event.
+  # Wait for both to avoid canceling away the last timing observation.
+  reported=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{n++} END{print n+0}' "$warm/correlation-w$workers.log")
+  if [ "$count" -eq "$expected" ] && [ "$reported" -eq "$expected" ]; then break; fi
+  [ "$count" -le "$expected" ] && [ "$reported" -le "$expected" ] || fail "unexpected projection cardinality"
   now=$(date +%s)
   [ "$((now-start))" -lt 300 ] || fail "correlation trial timed out"
   if [ -f "$runpid" ]; then
@@ -199,7 +203,6 @@ JSON
  jexec "$jname" /bin/kill -TERM "$pid"
  wait "$supervisor" || fail "correlation did not stop cleanly"
  supervisor=''
- psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
  after=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
  wal_after=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
  echo "CORRELATION_WAL cluster_wal_bytes_delta=$((wal_after-wal_before))"
@@ -210,6 +213,8 @@ JSON
  [ "$ns" -gt 0 ] || fail "missing monotonic completion time"
  awk -v n="$total" -v ns="$ns" 'BEGIN{printf "CORRELATION_MONOTONIC records=%d elapsed_ns=%.0f records_per_second=%.2f\\n",n,ns,n*1e9/ns}'
  tail -n 25 "$warm/correlation-w$workers.log"
+ # Oracle runs outside the measured projection interval.
+ psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
  # A second startup against the already projected DB must not change counts.
  rm -f "$runpid"
  jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-restart-w$workers.log" 2>&1 &
