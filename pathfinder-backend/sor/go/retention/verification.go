@@ -40,6 +40,9 @@ func VerifyRetiredBatch(ready string,p BatchPin)(bool,error){
  if e!=nil||!ok{return false,e}
  r,e:=sensoringest.ReadRetiredReceipt(ready,key)
  if e!=nil{return false,e}
+ expired,e:=sensoringest.ReadExpiredDisposition(ready,key,r)
+ if e!=nil{return false,e}
+ if expired{return false,errors.New("expired disposition cannot verify an admitted relational batch")}
  if r.SensorID!=p.SensorKey||r.Stream!=p.Stream||r.BatchID!=p.WireBatchID||
  r.SchemaVersion!=p.SchemaVersion||r.SHA256!=p.PayloadSHA256||
  int64(r.PayloadBytes)!=p.PayloadBytes||int64(r.RecordCount)!=p.RecordCount{
