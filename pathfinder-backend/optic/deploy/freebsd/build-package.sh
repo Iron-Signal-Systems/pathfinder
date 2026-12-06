@@ -26,5 +26,5 @@ cp "$base/deploy/freebsd/INSTALL.md" "$base/deploy/freebsd/"*.sh "$out/"
 rm "$out/build-package.sh"
 chmod 0555 "$out/bin/"* "$out/rc.d/"* "$out/"*.sh
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSCHEMA_REVISION=12\nACTIVATION=false\n' "$want" > "$out/BUILD-INFO"
-(cd "$out"; LC_ALL=C sha256sum BUILD-INFO INSTALL.md *.sh bin/* rc.d/* sql/* examples/* > SHA256SUMS; sha256sum -c SHA256SUMS)
+(cd "$out"; sh package-manifest.sh > SHA256SUMS; sh verify-package.sh "$want")
 echo "OPTIC_PACKAGE_PASS source=$want activation=false"

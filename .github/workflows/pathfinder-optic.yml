@@ -38,6 +38,22 @@ jobs:
           done
           sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/optic-package"
           sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
+          # Exercise the native FreeBSD sha256 -q command contract on Linux.
+          mkdir "$RUNNER_TEMP/optic-native-sha"
+          cat > "$RUNNER_TEMP/optic-native-sha/sha256" <<'EOF'
+          #!/bin/sh
+          set -eu
+          test "$#" = 2
+          test "$1" = -q
+          result=$(sha256sum "$2")
+          printf '%s\n' "${result%% *}"
+          EOF
+          chmod +x "$RUNNER_TEMP/optic-native-sha/sha256"
+          PATH="$RUNNER_TEMP/optic-native-sha:$PATH" sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
+          printf '\ntampered\n' >> "$RUNNER_TEMP/optic-package/INSTALL.md"
+          if sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"; then
+            echo "tampered package was accepted"; exit 1
+          fi
   optic-postgres18:
     runs-on: ubuntu-24.04
     steps:
