@@ -13,6 +13,7 @@ import(
 )
 
 // A missing completion is ordinary scheduling deferral, never acceptance.
+var errLiveMixedPending=errors.New("C1 live B: mixed batch committed during discovery")
 var errLiveOriginalNotCommitted=errors.New("C1 live B: original not committed in snapshot")
 
 // The B worker opens one read-only snapshot and one ordered cursor per
@@ -35,7 +36,10 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  if len(mixed)>1{return errors.New("C1 live B: multiple mixed pins")}
  if len(mixed)==1{
   actual,ok,e:=readMixedPin(ctx,tx,initial.BatchUUID);if e!=nil{return e}
-  if !ok||actual!=mixed[0]{return errors.New("C1 live B: mixed metadata changed")}
+  if mixed[0].Floor.IsZero(){
+   if ok{return errLiveMixedPending}
+   mixed=nil
+  }else if !ok||actual!=mixed[0]{return errors.New("C1 live B: mixed metadata changed")}
  }
  cursors:=make(map[string]string,len(names))
  for _,name:=range names{
