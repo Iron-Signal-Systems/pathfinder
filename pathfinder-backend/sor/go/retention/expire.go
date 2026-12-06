@@ -101,6 +101,7 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
    if nonempty{return errors.New("nonempty cohort lacks verified batch metadata")}
   }
  }else if !batch.Verified{return errors.New("cohort batch verification incomplete")}
+ if stream==sensoringest.Observations{if e=expireCorrelationDay(ctx,tx,r.Start.UTC(),r.End.UTC());e!=nil{return e}}
  // Parent-level foreign keys are retained. Drop children first, then
  // detach the parent using PostgreSQL's FK-aware partition machinery.
  var observation string
