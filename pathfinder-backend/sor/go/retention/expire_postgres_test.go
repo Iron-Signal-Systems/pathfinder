@@ -58,7 +58,15 @@ func TestExpirePostgres(t *testing.T){
  if _,e=conn.Exec(ctx,"CREATE TEMP TABLE saved_coverage AS SELECT * FROM pathfinder_correlation.batch_coverage; DELETE FROM pathfinder_correlation.batch_coverage");e!=nil{t.Fatal(e)}
  fail("correlation coverage incomplete")
  if _,e=conn.Exec(ctx,"INSERT INTO pathfinder_correlation.batch_coverage SELECT * FROM saved_coverage");e!=nil{t.Fatal(e)}
- if e=expireAt(ctx,conn,ready,p,spaces,req,100,now);e!=nil{t.Fatal(e)}
+ // Exercise the scheduler's actual dispatch, first report-only and then
+ // explicitly activated. Other families are tested independently.
+ c,e:=p.At(now);if e!=nil{t.Fatal(e)}
+ inv:=Inventory{Candidates:[]Candidate{{Family:req.Family,Start:req.Start,End:req.End,Tier:Cold,PlacementOK:true}}}
+ settings:=MaintenanceSettings{Policy:p,BatchLimit:100}
+ var report MaintenanceReport
+ if e=runScheduledExpirations(ctx,conn,ready,settings,spaces,c,inv,&report,now);e!=nil||len(report.Expired)!=0{t.Fatalf("disabled scheduler: %+v %v",report,e)}
+ settings.MaxExpirationsPerPass=1
+ if e=runScheduledExpirations(ctx,conn,ready,settings,spaces,c,inv,&report,now);e!=nil||len(report.Expired)!=1||report.Expired[0]!=req{t.Fatalf("scheduled expiration: %+v %v",report,e)}
  var aggregateExists bool
  if e=conn.QueryRow(ctx,"SELECT to_regclass('pathfinder_correlation.hourly_relationship_20261206') IS NOT NULL").Scan(&aggregateExists);e!=nil||aggregateExists{t.Fatalf("aggregate partition retained: %v %v",aggregateExists,e)}
  var n,q,a int
