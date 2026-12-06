@@ -37,7 +37,7 @@ func TestAtomicMergeIntegration(t *testing.T){
   if stageOID==""{stageOID=oid}else if oid!=stageOID{t.Fatal("worker stage recreated",oid,stageOID)}
  }
  for i,r:=range []Result{first,second}{
-  if changed,e:=Merge(ctx,db,int64(i+1),pins[i],r);e!=nil||!changed{t.Fatal(changed,e)}
+  if changed,e:=MergeWithStageAnalysis(ctx,db,int64(i+1),pins[i],r,i==0);e!=nil||!changed{t.Fatal(changed,e)}
   assertStage()
   if changed,e:=Merge(ctx,db,int64(i+1),pins[i],r);e!=nil||changed{t.Fatal("replay",changed,e)}
  }
@@ -53,7 +53,7 @@ func TestAtomicMergeIntegration(t *testing.T){
  // Retry the failed original with a distinct key. No stale staged rows
  // may survive rollback or leak from the previous successful original.
  retry:=first;retry.Rows=append([]Row(nil),first.Rows...);retry.Rows[0].Name="different.example"
- if changed,e:=Merge(ctx,db,3,pins[2],retry);e!=nil||!changed{t.Fatal(changed,e)}
+ if changed,e:=MergeWithStageAnalysis(ctx,db,3,pins[2],retry,false);e!=nil||!changed{t.Fatal(changed,e)}
  assertStage()
  if e=db.QueryRow(ctx,"SELECT count(*) FROM correlation.original_contribution WHERE discovery_id=3").Scan(&contrib);e!=nil||contrib!=1{t.Fatal(contrib,e)}
  // Zero matches are covered observations, not missing evidence.
