@@ -17,6 +17,7 @@ case "$profile" in
  rp4) fixture_profile=rp2; originals=200; records=5000; trials="4_on 4_off 6_off 6_on 8_on 8_off"; mixed=true; instrument=auto;;
  rp5) fixture_profile=rp2; originals=200; records=5000; trials="1_off 2_off 4_off 6_off 8_off"; mixed=true;;
  rp6) fixture_profile=rp2; originals=200; records=5000; trials="4_full 6_full 8_full 6_off 8_off 4_off"; mixed=true;;
+ rp7) fixture_profile=rp2; originals=200; records=5000; trials="6_full 4_report 6_report 8_report"; mixed=true;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
@@ -167,6 +168,16 @@ for trial in $trials; do
   *_full)
    psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner; DROP INDEX correlation.relationship_name_lookup, correlation.relationship_ip_lookup'
    ;;
+  *_report)
+   # Fresh fixture database only. Preserve full identity uniqueness, with
+   # IP-leading identity and name-leading full-key reporting access paths.
+   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -c '
+    DROP INDEX correlation.relationship_name_lookup, correlation.relationship_ip_lookup;
+    ALTER TABLE correlation.relationship DROP CONSTRAINT relationship_sensor_id_interface_name_interface_index_vlan__key,
+      ADD CONSTRAINT relationship_identity_key UNIQUE(ip,kind,name,sensor_id,interface_name,interface_index,vlan);
+    CREATE INDEX relationship_name_full_lookup ON correlation.relationship(name,kind,ip,sensor_id,interface_name,interface_index,vlan);
+   '
+   ;;
  esac
  if [ "$instrument" = logs ]; then
   psql_test -d postgres -c "ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_min_duration_statement=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_temp_files=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_parameter_max_length=0;"
@@ -206,7 +217,7 @@ for trial in $trials; do
  workers=${trial%%_*}
  target="pathfinder_correlation_test_${id}_w$trial"
  disable=false
- case "$trial" in *_off|*_full) disable=true;; esac
+ case "$trial" in *_off|*_full|*_report) disable=true;; esac
  cat > "$jr$config" <<JSON
 {"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers,"disable_stage_analysis":$disable}
 JSON
@@ -277,12 +288,16 @@ JSON
   echo "===== TEMPORARY FILE COUNT (logged) ====="
   awk '/temporary file:/{n++} END{print n+0}' "$warm/correlation-w$trial.statements"
  fi
- if [ "$profile" = rp6 ]; then
+ if [ "$profile" = rp6 ] || [ "$profile" = rp7 ]; then
   echo "===== PRE-ORACLE RELATION AND INDEX COUNTERS $trial ====="
   psql_test -d "$target" -P pager=off -c "SELECT relname,heap_blks_hit,heap_blks_read,idx_blks_hit,idx_blks_read FROM pg_statio_user_tables WHERE schemaname='correlation' ORDER BY heap_blks_hit DESC; SELECT relname,indexrelname,idx_scan,idx_tup_read,idx_tup_fetch FROM pg_stat_user_indexes WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC; SELECT relname,seq_scan,seq_tup_read,idx_scan,idx_tup_fetch,n_tup_upd,n_tup_hot_upd FROM pg_stat_user_tables WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC;"
  fi
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
+ if [ "$profile" = rp7 ]; then
+  echo "===== REPORTING QUERY PLANS $trial ====="
+  psql_test -d "$target" -P pager=off -c "SET jit=off; ANALYZE correlation.relationship; EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) SELECT relationship_id FROM correlation.relationship WHERE ip='192.0.2.1'::inet AND kind='sni_destination'; EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) SELECT relationship_id FROM correlation.relationship WHERE name='s00.fixture.example' AND kind='sni_destination';"
+ fi
  # A second startup against the already projected DB must not change counts.
  rm -f "$runpid"
  jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-restart-w$trial.log" 2>&1 &
