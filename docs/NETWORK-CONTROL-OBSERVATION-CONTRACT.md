@@ -302,6 +302,21 @@ catalog checks, completion counts or retention; keep V7 admission closed.
 On any projection error discard the entire candidate window, as with
 existing native projection failures. SQL and Go acceptance remain open.
 
+## Candidate transactional COPY integration
+
+A clone-only candidate writer extends the existing bounded native COPY loop,
+using the separate candidate table catalog and per-worker types. Binary
+bytea, bytea[], inet[] and integer[] codecs and their byte estimates are
+included. An explicit candidate transaction locks/registers the original,
+streams LF-delimited source through bounded projection windows, proves the
+whole original SHA256, size, count and observed range, checks COPY counts
+and deferred constraints, inserts candidate completion and commits once.
+Any late failure rolls back earlier windows. No live service calls this
+entry point; the existing schema-7 batch constraint remains closed and
+candidate completions do not notify the running V6 verifier. Replays are
+deliberately rejected in this candidate entry until independent proof is
+available. Compilation, SQL execution and B integration remain open.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

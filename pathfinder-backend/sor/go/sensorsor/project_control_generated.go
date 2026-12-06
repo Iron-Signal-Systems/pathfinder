@@ -567,3 +567,8 @@ func(p *controlProjector) project_lacp_tlvs(v protocol.LACPTLV, o1 int){
  p.add("sensor_observation_lacp_tlvs",row)
 
 }
+
+// CandidateControlColumns returns a defensive copy for catalog checks.
+func CandidateControlColumns()map[string][]string{
+ m:=make(map[string][]string,len(candidateControlSchema));for k,v:=range candidateControlSchema{m[k]=append([]string(nil),v...)};return m
+}

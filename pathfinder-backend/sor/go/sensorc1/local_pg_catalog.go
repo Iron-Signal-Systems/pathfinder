@@ -44,7 +44,12 @@ func localCatalogPrivileges(ctx context.Context,conn *pgx.Conn,tables []string,w
 // closed for missing or unsupported columns, just as per-table reads did.
 func localCatalogTypes(ctx context.Context,conn *pgx.Conn,mode ...bool)(map[string][]uint32,error){
     relational:=len(mode)==1&&mode[0]
-    order,schema:=localOrder(relational),localSchema(relational)
+    return localCatalogTypesFor(ctx,conn,localOrder(relational),localSchema(relational),relational,false)
+}
+
+// Candidate callers require the exact physical column roster for their
+// new tables, not a permissive subset of the actual catalog.
+func localCatalogTypesFor(ctx context.Context,conn *pgx.Conn,order []string,schema map[string][]string,relational,exact bool)(map[string][]uint32,error){
     rows,err:=conn.Query(ctx,`
         SELECT c.relname,a.attname,a.atttypid
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
@@ -64,6 +69,7 @@ func localCatalogTypes(ctx context.Context,conn *pgx.Conn,mode ...bool)(map[stri
     if err=rows.Err();err!=nil{return nil,err}
     types:=make(map[string][]uint32,len(order))
     for _,table:=range order{
+        if exact&&len(catalog[table])!=len(schema[table]){return nil,fmt.Errorf("C1 SQL: unexpected column roster for %s",table)}
         if relational {
             for col,oid:=range catalog[table]{
                 if col=="raw_record"||col=="raw_endpoint"||oid==114||oid==3802{return nil,fmt.Errorf("C1 relational SQL: forbidden JSON column %s.%s",table,col)}
