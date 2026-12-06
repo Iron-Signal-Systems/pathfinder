@@ -126,7 +126,15 @@ func run()error{
    if did{_ = log.Encode(map[string]any{"State":"EVIDENCE_ASSESSED","Records":count})}else{nextAssessment=time.Now().Add(time.Duration(fc.Assessment.RefreshSeconds)*time.Second)}
    return did,nil
   }
-  work:=[]func()(bool,error){project,provider,correlate,historical,assess}
+  findings:=func()(bool,error){
+   if rc.Projection==nil{return false,nil}
+   v:=rc.Projection
+   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
+   result,did,e:=(pgjournal.AssessmentJournal{DB:db}).Aggregate(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096),fc.Assessment.GroupingHours)
+   if did{_ = log.Encode(map[string]any{"State":"FINDINGS_AGGREGATED","Receipt":result})}
+   return did,e
+  }
+  work:=[]func()(bool,error){project,provider,correlate,historical,assess,findings}
   for i:=0;i<len(work);i++{
    index:=(nextWork+i)%len(work)
    did,e:=work[index]()

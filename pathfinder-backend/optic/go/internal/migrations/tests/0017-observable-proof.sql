@@ -70,6 +70,27 @@ BEGIN
  IF EXISTS(SELECT 1 FROM optic_runtime.assess_next_evidence('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096)) OR EXISTS(SELECT 1 FROM optic_assessment.evidence WHERE NOT authorized OR membership<>'LISTED' OR validity_basis<>'UNKNOWN' OR event_validity<>'UNKNOWN' OR release_freshness<>'UNVERIFIED' OR disposition NOT IN ('SOURCE_FRESHNESS_UNVERIFIED','SOURCE_STALE')) THEN RAISE EXCEPTION 'assessment replay or unsupported inference'; END IF;
  IF NOT has_function_privilege('pathfinder_optic','optic_runtime.assess_next_evidence(text,text,uuid,integer)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.evidence','INSERT') THEN RAISE EXCEPTION 'assessment role authority'; END IF;
  RAISE NOTICE 'OPTIC bounded evidence assessment, unknown validity, exact work and replay: PASS';
+ IF (SELECT count(*) FROM optic_assessment.finding_pending)<>7 THEN RAISE EXCEPTION 'finding queue coverage'; END IF;
+ FOR i IN 1..7 LOOP
+  SELECT * INTO STRICT result FROM optic_runtime.aggregate_next_findings('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,24);
+  IF result.assigned<>1 OR result.findings<>1 OR result.new_observations NOT BETWEEN 0 AND 1 THEN RAISE EXCEPTION 'finding bounded receipt'; END IF;
+ END LOOP;
+ IF EXISTS(SELECT 1 FROM optic_assessment.finding_pending) OR (SELECT count(*) FROM optic_assessment.finding_evidence)<>7
+ OR (SELECT count(*) FROM optic_assessment.finding)<>3
+ OR (SELECT sum(evidence_count) FROM optic_assessment.finding)<>7
+ OR (SELECT sum(observation_count) FROM optic_assessment.finding)<>3
+ OR EXISTS(SELECT 1 FROM optic_assessment.finding WHERE first_seen_ns<>1796570000000000001 OR last_seen_ns<>first_seen_ns OR investigation_status<>'NEW')
+ OR EXISTS(SELECT 1 FROM optic_assessment.finding_sources WHERE provider_count<>1 OR collection_count<>1 OR independent_source_count IS NOT NULL)
+ THEN RAISE EXCEPTION 'finding attribution or unique observation count'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.aggregate_next_findings('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,24)) THEN RAISE EXCEPTION 'finding replay'; END IF;
+ BEGIN
+  PERFORM optic_runtime.aggregate_next_findings('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,12);
+  RAISE EXCEPTION 'finding grouping change accepted' USING ERRCODE='XX000';
+ EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM NOT LIKE 'finding grouping policy changed%' THEN RAISE; END IF;
+ END;
+ IF NOT has_function_privilege('pathfinder_optic','optic_runtime.aggregate_next_findings(text,text,uuid,integer,integer)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.finding','UPDATE') THEN RAISE EXCEPTION 'finding runtime role authority'; END IF;
+ RAISE NOTICE 'OPTIC finding aggregation, distinct observation counts, provider attribution and replay: PASS';
 END
 $test$;
 ROLLBACK;
