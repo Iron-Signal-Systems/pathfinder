@@ -134,3 +134,17 @@ Durations sum across concurrent sessions, including waits, and exclude parse/bin
 ### CORR-RP5 bounded relationship resolution
 
 Replace unrestricted contribution join with a correlated LATERAL subquery (OFFSET 0) over the exact full relationship key, after existing relationship insertion has completed in a prior SQL command in the same READ COMMITTED transaction. This avoids flattening into a whole-table join; actual access path remains PostgreSQL's choice. Preserve deterministic output order, affected-row completeness gate, exact digest, original locks, rollback and restart semantics. Added scope regression with same name/kind and different VLAN/IP. No schema or index changes. Select `CORRELATION_PROFILE=rp5` and a fresh run ID (rp5); use identical RP2 mixed fixture and all five worker counts, stage analysis disabled, instrumentation off. This is a candidate comparison against CORR-RP2/3 and instrumented CORR-RP4, not a permanent default selection. No claim of speedup until native measurement. Preserve prior test databases. If bounded lookup improves contribution performance, investigate remaining hourly update contention separately.
+
+### CORR-RP5 native result (2026-12-06, C220)
+
+Source `747cfbdb3079deeadc5ab70953c1769ab931d32f`; manifest `c9aa1997e2928f148cd5c9bb7430e4abc94666d4768569e771302e408e91ff76`. All five uninstrumented trials, exact oracle and restart checks passed. No temporary files or deadlocks at any worker count. Not accepted as performance replacement: severe higher-concurrency buffer hit regression.
+
+| Workers | Monotonic rec/s | Completion sec | Process CPU sec | Buffer hits | Cluster WAL bytes | DB growth bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+|1|11921.88|83.879|39.00|17579966|462529255|240295936|
+|2|23557.35|42.450|39.57|17628323|464536089|244162560|
+|4|18153.18|55.087|40.15|109622310|492282335|241369088|
+|6|29408.11|34.004|42.27|89215237|504797638|243523584|
+|8|27508.66|36.352|45.51|120535659|499734819|244301824|
+
+Bounded lateral lookup alone did not resolve concurrency amplification. The cumulative SQL timing in CORR-RP4 includes FK checks and waits, not just lookup execution. Before further query rewrites, inspect per-relation heap/index access, scan counts, row churn, and cluster SLRU counters (including MultiXact) in retained RP5 vs RP2. Post-oracle stats are cumulative and include oracle/restart activity; they are diagnostic rather than exact measured-interval attribution. Shared relationship keys, foreign-key parent locks, index access and rollup updates are hypotheses, not established causes. Next actual workload diagnostic should sample wait events and relation-counter deltas under the original and candidate paths. Do not remove constraints or change durability for performance. CORR-RP2 remains the accepted performance reference; keep RP5 candidate out of production.
