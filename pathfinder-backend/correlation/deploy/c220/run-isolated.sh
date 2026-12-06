@@ -111,7 +111,11 @@ pg_stat_statements.track = 'all'
 pg_stat_statements.track_utility = on
 PGSTAT
 elif [ "$instrument" = logs ]; then
- printf "log_line_prefix = '%%m [%%p] %%d %%u '\n" >> "$warm/pgdata/postgresql.conf"
+ cat >> "$warm/pgdata/postgresql.conf" <<'PGLOG'
+log_destination = 'stderr'
+logging_collector = off
+log_line_prefix = '%m [%p] %d %u '
+PGLOG
 fi
 cat > "$warm/pgdata/pg_hba.conf" <<PGHBA
 local all postgres peer
