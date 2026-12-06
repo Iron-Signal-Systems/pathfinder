@@ -1,0 +1,128 @@
+package retention
+
+import (
+ "context"
+ "errors"
+ "fmt"
+ "strings"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/jackc/pgx/v5"
+)
+
+// ExpireRequest identifies the oldest observation cohort by its actual
+// bounds. Conntrack default partitions and low-volume identity/health
+// families require their own accepted retention layout before expiration.
+type ExpireRequest struct {
+ Family string
+ Start,End time.Time
+}
+
+// Expire removes one verified oldest observation cohort and advances its
+// durable admission floor in the same transaction. This development
+// operation is not scheduled or enabled by installation. Receiver handling
+// of rejected late batches, rollback retirement and native acceptance must
+// be complete before operational activation.
+func Expire(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[string]Tier,r ExpireRequest,batchLimit int)error{
+ return expireAt(ctx,conn,ready,p,spaces,r,batchLimit,time.Time{})
+}
+
+func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[string]Tier,r ExpireRequest,batchLimit int,fixtureNow time.Time)error{
+ if ctx==nil||conn==nil||r.Family!="observations"||r.Start.IsZero()||!r.Start.Before(r.End)||batchLimit<1||batchLimit>10000{
+  return errors.New("invalid observation expiration request")
+ }
+ if _,ok:=ctx.Deadline();!ok{return errors.New("bounded maintenance context required")}
+ if e:=p.Validate();e!=nil{return e}
+ if !p.ColdExpirationEnabled{return errors.New("expiration disabled")}
+ tx,e:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return e}
+ defer tx.Rollback(context.Background())
+ for _,q:=range []string{"SET LOCAL timezone='UTC'","SET LOCAL datestyle='ISO, YMD'","SET LOCAL search_path=pg_catalog,pg_temp","SET LOCAL lock_timeout='2s'","SET LOCAL statement_timeout='5min'"}{
+  if _,e=tx.Exec(ctx,q);e!=nil{return e}
+ }
+ var db string
+ var guard,previous bool
+ if e=tx.QueryRow(ctx,`SELECT current_database(),
+ EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN ('O','A') AND tgfoid='pathfinder.check_sensor_retention_admission()'::regprocedure),
+ EXISTS(SELECT 1 FROM pg_namespace WHERE nspname IN ('pathfinder_retention_previous','pathfinder_retention_stage'))`).Scan(&db,&guard,&previous);e!=nil{return e}
+ if db!="pathfinder_c1_clone"||!guard{return errors.New("authorized development clone and admission fence required")}
+ if previous{return errors.New("retire migration rollback and staging copies before enabling expiration")}
+ // Do not advance past any still retained earlier cohort. Hold A's stream
+ // fence first, then the same canonical relation locks through commit.
+ var floor pgxTime
+ if e=tx.QueryRow(ctx,"SELECT admitted_from::text FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&floor.text);e!=nil{return e}
+ parents:=[]string{"sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
+ for _,parent:=range parents{
+  if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",parent}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
+ }
+ var now time.Time
+ if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
+ if !fixtureNow.IsZero(){now=fixtureNow}
+ c,e:=p.At(now);if e!=nil{return e}
+ dest,e:=c.ClosedCohortTier(r.Start,r.End,true);if e!=nil{return e}
+ if dest!=Expired{return errors.New("cohort has not reached expiration cutoff")}
+ var unsafe bool
+ // Reject DEFAULT, nested, detached-pending and noncanonical partitions
+ // rather than accidentally omitting them from the oldest-cohort check.
+ if e=tx.QueryRow(ctx,`SELECT EXISTS(
+ SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent
+ JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=p.relnamespace
+ WHERE n.nspname='pathfinder' AND p.relname::text=ANY($1::text[])
+ AND (c.relkind<>'r' OR c.relnamespace<>p.relnamespace OR i.inhdetachpending
+ OR pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$))`,parents).Scan(&unsafe);e!=nil{return e}
+ if unsafe{return errors.New("unclassified observation partition blocks expiration")}
+ inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
+ var g *Candidate
+ for i:=range inv.Candidates{
+  v:=&inv.Candidates[i]
+  if v.Family!="observations"{continue}
+  if v.Start.Before(r.Start){return errors.New("older observation cohort must expire first")}
+  if v.Start.Equal(r.Start)&&v.End.Equal(r.End){g=v}
+ }
+ if g==nil{return errors.New("expiration cohort not found")}
+ if !g.PlacementOK{return errors.New("incomplete observation cohort")}
+ var advances bool
+ if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream='observations'",r.Start.UTC()).Scan(&advances);e!=nil{return e}
+ if !advances{return errors.New("cohort is below or overlaps current admission floor")}
+ for _,name:=range g.Members{
+  if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",name}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
+ }
+ batch,e:=CheckRangeBatches(ctx,tx,ready,sensoringest.Observations,r.Start,r.End,batchLimit);if e!=nil{return e}
+ if !batch.Complete||batch.Pending!=0{return errors.New("cohort batch verification incomplete")}
+ // No intersecting batch is not itself proof of emptiness. Prove all
+ // four actual leaves empty in this special case, with locks held.
+ if batch.Checked==0{
+  for _,name:=range g.Members{
+   var nonempty bool
+   if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM ONLY "+pgx.Identifier{"pathfinder",name}.Sanitize()+")").Scan(&nonempty);e!=nil{return e}
+   if nonempty{return errors.New("nonempty cohort lacks verified batch metadata")}
+  }
+ }else if !batch.Verified{return errors.New("cohort batch verification incomplete")}
+ // Parent-level foreign keys are retained. Drop children first, then
+ // detach the parent using PostgreSQL's FK-aware partition machinery.
+ var observation string
+ for _,name:=range g.Members{
+  if strings.HasPrefix(name,"sensor_observation_"){
+   if observation!=""{return errors.New("ambiguous observation leaf")}
+   observation=name
+  }
+ }
+ if observation==""{return errors.New("observation leaf missing")}
+ for _,name:=range g.Members{
+  if name==observation{continue}
+  if _,e=tx.Exec(ctx,"DROP TABLE "+pgx.Identifier{"pathfinder",name}.Sanitize()+" RESTRICT");e!=nil{return fmt.Errorf("expire child %s: %w",name,e)}
+ }
+ leaf:=pgx.Identifier{"pathfinder",observation}.Sanitize()
+ if _,e=tx.Exec(ctx,"ALTER TABLE pathfinder.sensor_observation DETACH PARTITION "+leaf);e!=nil{return fmt.Errorf("detach expired observation: %w",e)}
+ if _,e=tx.Exec(ctx,"DROP TABLE "+leaf+" RESTRICT");e!=nil{return e}
+ tag,e:=tx.Exec(ctx,"UPDATE pathfinder.sensor_retention_floor SET admitted_from=$1 WHERE stream='observations' AND admitted_from <= $2",r.End.UTC(),r.Start.UTC());if e!=nil{return e}
+ if tag.RowsAffected()!=1{return errors.New("admission floor update failed")}
+ after,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
+ for _,v:=range after.Candidates{
+  if v.Family=="observations"&&v.Start.Before(r.End){return errors.New("expired cohort still present")}
+ }
+ return tx.Commit(ctx)
+}
+
+// Keep the infinity sentinel as text; time.Time cannot represent it.
+type pgxTime struct{text string}
