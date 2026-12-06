@@ -1,0 +1,14 @@
+# Archive runtime service foundations
+
+One native Go executable, pathfinder-archive, launched independently as writer, verifier, catalog. One worker per role initially; independent processes overlap across originals and with A/B. No root execution. Dedicated 0700 role-state directory with exclusive lock, role-owned 0750 output roots and read-only input mounts. Provision separate identities and root ownership; the program checks canonical paths, modes and directory aliases, not actual mount flags or jail identities. Do not deploy until provisioning and durability are validated.
+
+Writer scans pending READY names, uses configurable ZSTD level (8 default) and required free-space reserve. Verifier and catalog scan the pending completion feed. Each skips completed or already-published work. Already-published checks validate metadata, not repeated decompression or SQL commits. Uncertain publication uses existing idempotent APIs. One-second default discovery; bounded per-original deadline (5m default); errors reported per original and retried on later passes. Private proof/ack temp recovery under role lock. No archive history enumeration or automatic expiration.
+
+Example flags (illustrative paths, not live installation):
+writer: --role writer --ready /mnt/ready --cold /mnt/cold --completion /var/db/archive-completion --state /var/db/archive-writer-state --compression-level 8 --min-free-bytes 8589934592
+verifier: --role verifier --ready /mnt/ready --cold /mnt/cold --completion /mnt/archive-completion --proof /var/db/archive-proof --state /var/db/archive-verifier-state
+catalog: --role catalog --ready /mnt/ready --cold /mnt/cold --completion /mnt/archive-completion --proof /mnt/archive-proof --ack /var/db/archive-catalog-ack --state /var/db/archive-catalog-state --database pathfinder_archive_catalog
+
+Catalog uses existing pgx driver and PostgreSQL environment configuration, expected database must match explicitly. No password command-line flags. Database durability, role privileges, reconnect testing, restoration reconciliation, credentials and mount security are deployment gates. --once runs one pass and reports failures via nonzero exit, not full acceptance.
+
+Automatic runtime proof reclamation intentionally disabled: receiver completion marker can become visible before its parent directory fsync; if external proof cleanup occurs then power is lost, the completion marker might disappear. Resolve this with durable receiver recovery intent before enabling automatic cleanup. Pending markers therefore accumulate in this intermediate development build. Remaining: complete that recovery protocol, FreeBSD rc.d and jail provisioning, isolated runtime acceptance with distinct service identities, actual cold I/O, shutdown/restart and failure injection. Initial single workers intentional; measure before adding concurrency. No C220 changes.
