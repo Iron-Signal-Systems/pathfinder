@@ -11,6 +11,7 @@ import(
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/capture"
 )
 
 type managedLaneConfig struct{
@@ -32,6 +33,7 @@ type managedConfig struct{
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
  Interfaces []string `json:"interfaces"`
+ SelfExclusions []capture.SelfExclusion `json:"self_exclusions,omitempty"`
  Promiscuous bool `json:"promiscuous,omitempty"`
  ObservationQueue int `json:"observation_queue"`
  ObservationWriteBytes int `json:"observation_write_bytes,omitempty"`
@@ -60,6 +62,7 @@ func(c managedConfig) validate()error{
  !managedDuration(c.HealthIntervalSeconds){
   return errors.New("invalid managed sensor configuration")
  }
+ if _,err:=capture.CompileSelfExclusions(c.SelfExclusions,c.Interfaces);err!=nil{return err}
  if err:=managedprofile.Validate(c.Lanes);err!=nil{return err}
  if _,ok:=c.Lanes["conntrack"];ok{if c.ConntrackSocketBytes<1||c.ConntrackSocketBytes>128<<20{return errors.New("invalid conntrack socket buffer")}}else if c.ConntrackSocketBytes!=0{return errors.New("disabled conntrack lane has socket configuration")}
  if _,ok:=c.Lanes["identity"];ok{if !managedDuration(c.IdentityIntervalSeconds)||!filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath){return errors.New("invalid identity source configuration")}}else if c.IdentityIntervalSeconds!=0||c.LeasePath!=""||c.HostsPath!=""{return errors.New("disabled identity lane has source configuration")}

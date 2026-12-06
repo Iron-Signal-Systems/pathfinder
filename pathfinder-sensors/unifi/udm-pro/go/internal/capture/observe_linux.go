@@ -92,6 +92,8 @@ func Observe(parent context.Context, options Options) error {
 		options.SocketBufferBytes = 8 * 1024 * 1024
 	}
 	options.Metrics.configureObservationQueue(options.ObservationQueue)
+ exclusions, err := CompileSelfExclusions(options.SelfExclusions, options.Interfaces)
+ if err != nil { return err }
 
 	discovered, err := interfaces.Discover()
 	if err != nil {
@@ -144,7 +146,7 @@ func Observe(parent context.Context, options Options) error {
 				sensorID,
 				options.Metrics,
 				options.SocketBufferBytes,
-                native,candidate,options.Promiscuous,
+                native,candidate,options.Promiscuous,exclusions,
 				observations,
 				errorsCh,
 			)
@@ -276,6 +278,7 @@ func captureInterface(
 	metrics *Metrics,
 	socketBufferBytes int,
     native,candidate,promiscuous bool,
+    exclusions []SelfExclusion,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
 ) {
@@ -457,6 +460,23 @@ func captureInterface(
         }
         if !ok{
             metrics.addRejected(networkInterface.Name)
+            pollPacketStatisticsIfDue(fd,networkInterface.Name,metrics,&statisticsAvailable,&nextStatisticsPoll)
+            continue
+        }
+        // Keep exclusions out of the writer queue and account for them
+        // separately from decode failures and storage pressure.
+        excluded := false
+        if len(exclusions)>0 {
+            if native||candidate {
+                r := &captured.Native
+                if r.TCP!=nil { excluded=excludedTCP(exclusions,networkInterface.Name,r.Ethernet,r.Network,r.TCP.Source,r.TCP.Destination) }
+            } else {
+                o := &captured.Observation.Observed
+                excluded=excludedTCP(exclusions,networkInterface.Name,o.Ethernet,&o.Network,o.Transport.SourcePort,o.Transport.DestinationPort)
+            }
+        }
+        if excluded {
+            metrics.addSelfExcluded()
             pollPacketStatisticsIfDue(fd,networkInterface.Name,metrics,&statisticsAvailable,&nextStatisticsPoll)
             continue
         }

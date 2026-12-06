@@ -148,7 +148,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }()
  }
  launch("observations",func(cctx context.Context)error{
-  return capture.Observe(cctx,capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+  return capture.Observe(cctx,capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,SelfExclusions:c.SelfExclusions,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
  })
  if conn!=nil{launch("conntrack",conn.Run)}
  if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}
@@ -162,6 +162,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   if ident!=nil{identityStats=ident.Stats()}
   q:=metrics.QueueDiagnostics()
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_QUEUE depth=%d capacity=%d high_water=%d blocked_sends=%d blocked_total_us=%d blocked_max_us=%d writer_max_us=%d\n",q.Depth,q.Capacity,q.HighWater,q.Blocked,q.BlockedTime.Microseconds(),q.BlockedMax.Microseconds(),q.WriterMax.Microseconds())
+  fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_SELF_EXCLUSION frames=%d rules=%d\n",metrics.SelfExcluded(),len(c.SelfExclusions))
   active:=lanes["observations"].writer.Stats()
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_WRITES records=%d payload_write_calls=%d coalesce_bytes=%d\n",active.Written,active.PayloadWrites,c.ObservationWriteBytes)
   states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
