@@ -16,7 +16,7 @@ for name in sensor-receiver sensor-c1-live sensor-retention; do
  case "$name" in sensor-receiver) module=pathfinder-backend/receiver/go;; *) module=pathfinder-backend/sor/go;; esac
  (cd "$module" && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$out/bin/$name" "./cmd/$name")
 done
-for name in inventory prepare-observations prepare-cohorts copy-observation-day cutover-observations admission-fence correlation-schema; do
+for name in inventory prepare-observations prepare-cohorts copy-observation-day cutover-observations admission-fence correlation-schema mixed-admission; do
  cp "pathfinder-backend/sor/sql/retention-$name.sql" "$out/sql/"
 done
 cp pathfinder-backend/dev/deploy/c220/RETENTION-UPGRADE.md "$out/"
