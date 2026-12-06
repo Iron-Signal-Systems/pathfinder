@@ -2,10 +2,10 @@ name: Pathfinder cold archive development gates
 on:
   push:
     branches: [dev/tiered-storage-20261205, main]
-    paths: ['pathfinder-backend/archive/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
+    paths: ['pathfinder-backend/archive/**', 'pathfinder-backend/correlation/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
   pull_request:
     branches: [main]
-    paths: ['pathfinder-backend/archive/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
+    paths: ['pathfinder-backend/archive/**', 'pathfinder-backend/correlation/**', 'pathfinder-framework/go/archivecodec/**', 'pathfinder-backend/receiver/go/**', '.github/workflows/pathfinder-archive.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -100,6 +100,15 @@ jobs:
           docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -Atqc "SELECT string_agg(discovery_id::text,',' ORDER BY discovery_id)||':'||sum(record_count) FROM archive_catalog.correlation_discovery" | grep -qx '1,2,3,4:6'
           if docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'SELECT * FROM archive_catalog.archive_original'; then exit 1; fi
           if docker exec -e PGPASSWORD=reader-fixture pathfinder-archive-catalog psql -X -h 127.0.0.1 -U pathfinder_archive_correlation_reader -d pathfinder_archive_test_ci -v ON_ERROR_STOP=1 -c 'DELETE FROM archive_catalog.correlation_discovery_entry'; then exit 1; fi
+      - name: Correlation durable checkpoint and productive dispatch
+        run: |
+          set -eu
+          docker exec pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_correlation_test_ci'
+          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_test_ci --single-transaction < pathfinder-backend/correlation/sql/0001-discovery.sql
+          cd pathfinder-backend/correlation/go
+          PATHFINDER_CORRELATION_TEST_SOURCE='postgres://pathfinder_archive_correlation_reader:reader-fixture@127.0.0.1:55432/pathfinder_archive_test_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_TARGET='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_test_ci?sslmode=disable' GOWORK=off go test -count=1 -v ./...
+          GOWORK=off go vet ./...
+          GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
       - name: Destroy disposable catalog
         if: always()
         run: docker rm -fv pathfinder-archive-catalog || true
