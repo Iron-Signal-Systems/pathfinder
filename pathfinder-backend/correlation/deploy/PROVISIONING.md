@@ -46,3 +46,17 @@ Provision trusted CA files and matching certificate names or an explicitly appro
 - Test actual service start/stop/restart, process identity, and log permissions.
 - Run a native end-to-end fixture and independently compare relationships, hourly counts and evidence lineage.
 - Measure WORK capacity, COLD read rate, CPU, memory, backlog and ingestion impact with one and two workers before increasing concurrency.
+
+## Isolated C220 native acceptance package
+
+The CI workflow publishes `pathfinder-correlation-test-<source SHA>` with exact file hashes and an independent manifest digest. The package contains the archive executable, synthetic-only fixture, correlation executable, migrations, reference oracle and isolated host driver. Use the exact source pin and manifest digest from successful CI; the driver itself must come from that trusted source. On the FreeBSD host, the invocation is:
+
+```sh
+sh /absolute/trusted/source/pathfinder-backend/correlation/deploy/c220/run-isolated.sh /absolute/verified/package SOURCE_SHA MANIFEST_SHA RUN_ID
+```
+
+The driver requires new isolated test namespaces, online fast/work/cold pools with at least 12 GiB free each, and the existing FreeBSD template and PostgreSQL runtime directories. It creates quota-limited test datasets and a network-disabled jail, uses only read-only mounts of the existing PostgreSQL runtime binaries/libraries, and never mounts live PGDATA, credentials, or evidence. The disposable PostgreSQL instance contains the fixture archive catalog and two separate projection databases. This deliberately tests database separation in a single fixture jail, not the eventual multi-jail network/TLS topology. The driver does not install or enable any live service and retains the test jail/datasets for inspection.
+
+Sixteen V6 observation originals of 5,000 records each plus one unsupported identity original produce 80,001 records. The fixture uses the actual receiver single-batch byte/count limits and deterministic SNI/DNS evidence. Each observation supplies one SNI and two distinct DNS answer relationships, with a duplicate DNS A answer that must not inflate counts. The independent SQL oracle requires 3 unique relationships, 6 hourly rows, 96 contribution rows, 17 projected originals, 1 unsupported-stream completion, 0 pending originals, exact first/last nanoseconds, and 240,000 total relationship observations. B is simulated for the synthetic fixture only.
+
+Each worker trial starts with a fresh projection database and processes the same originals. The driver records one-second sampled completion time, approximate records/s, process CPU and RSS samples, time(1) resource usage, database size delta, cluster WAL delta, buffer/temp/deadlock counters and ZFS usage. It stops the executable and restarts against each completed database to verify unchanged results. The second trial may benefit from ARC cache; this low-cardinality fixture is an initial correctness and throughput baseline, not a sustained capacity or production contention benchmark. Native high-cardinality and real-workload acceptance, cross-jail least privilege, service boot recovery, and production deployment remain open. Do not scale workers based on this fixture alone.
