@@ -26,12 +26,18 @@ func Open(archiveRoot,readyRoot,zstd string)(*Reader,error){
 // returns false,nil. An error never authorizes contribution publication.
 // The caller owns disposal of all provisional output on error.
 func(r *Reader)Read(ctx context.Context,discoveryID int64,pin []byte,dst io.Writer)(bool,error){
- if r==nil||r.custody==nil||discoveryID<1||len(pin)==0||len(pin)>8192{return false,errors.New("invalid correlation candidate")}
+ if r==nil||r.custody==nil{return false,errors.New("invalid correlation reader")}
+ p,e:=parseCandidate(discoveryID,pin);if e!=nil{return false,e}
+ return r.custody.Read(ctx,p,dst)
+}
+
+func parseCandidate(discoveryID int64,pin []byte)(custody.CorrelationCandidate,error){
  var p custody.CorrelationCandidate
+ if discoveryID<1||len(pin)==0||len(pin)>8192{return p,errors.New("invalid correlation candidate")}
  d:=json.NewDecoder(bytes.NewReader(pin))
  d.DisallowUnknownFields()
- if e:=d.Decode(&p);e!=nil{return false,e}
+ if e:=d.Decode(&p);e!=nil{return p,e}
  var extra any
- if e:=d.Decode(&extra);e!=io.EOF||p.DiscoveryID!=discoveryID{return false,errors.New("candidate identity conflict")}
- return r.custody.Read(ctx,p,dst)
+ if e:=d.Decode(&extra);e!=io.EOF||p.DiscoveryID!=discoveryID{return p,errors.New("candidate identity conflict")}
+ return p,nil
 }
