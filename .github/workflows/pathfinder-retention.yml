@@ -124,6 +124,7 @@ jobs:
           pg -c "CREATE TABLESPACE pf_retention_fixture_cold LOCATION '/retention-cold'"
           pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence.sql
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestMovePostgres$' -v ./retention)
+          (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestCorrelatePostgres$' -v ./retention)
           for target in pf_retention_fixture_warm pf_retention_fixture_cold; do
             pg -1 -v day=2026-12-06 -v target="$target" -f - < pathfinder-backend/sor/sql/retention-move-fixture.sql
             pg -c "DO \$\$ BEGIN IF (SELECT count(*) FROM pathfinder.sensor_observation)<>2 OR (SELECT count(*) FROM pathfinder.sensor_dns_question)<>1 OR (SELECT count(*) FROM pathfinder.sensor_dns_record)<>1 THEN RAISE EXCEPTION 'movement row count mismatch'; END IF; END \$\$;"
