@@ -1,0 +1,74 @@
+package projection
+
+import (
+ "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "time"
+
+ "github.com/jackc/pgx/v5"
+)
+
+// Merge publishes only a completely verified, locally aggregated original.
+// Caller must not call it after a failed or pending source read. One
+// dedicated database connection per writer; no database work during decode.
+func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(bool,error){
+ if ctx==nil||db==nil||id<1||!json.Valid(pin)||result.Records<1||result.Records>1000000||len(result.Rows)>1000000{return false,errors.New("invalid projection merge")}
+ if result.Coverage!="supported"&&(result.Coverage!="unsupported_stream"||len(result.Rows)!=0){return false,errors.New("invalid projection coverage")}
+ payload,e:=json.Marshal(result);if e!=nil{return false,e}
+ digest:=sha256.Sum256(payload);hash:=hex.EncodeToString(digest[:])
+ tx,e:=db.Begin(ctx);if e!=nil{return false,e}
+ defer func(){c,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_ = tx.Rollback(c)}()
+ if _,e=tx.Exec(ctx,"SET LOCAL synchronous_commit=on");e!=nil{return false,e}
+ var same bool
+ var sensor,stream string
+ var records int64
+ if e=tx.QueryRow(ctx,`SELECT source_pin=$2::text::jsonb,source_pin->>'sensor_id',source_pin->>'stream',(source_pin->>'record_count')::bigint FROM correlation.original_candidate WHERE discovery_id=$1 FOR UPDATE`,id,string(pin)).Scan(&same,&sensor,&stream,&records);e!=nil{return false,e}
+ if !same||records!=result.Records||(stream=="observations")!=(result.Coverage=="supported"){return false,errors.New("projection source or coverage conflict")}
+ var prior string
+ e=tx.QueryRow(ctx,"SELECT result_sha256 FROM correlation.projected_original WHERE discovery_id=$1",id).Scan(&prior)
+ if e==nil{
+  if prior!=hash{return false,errors.New("conflicting projection replay")}
+  return false,tx.Commit(ctx)
+ }
+ if !errors.Is(e,pgx.ErrNoRows){return false,e}
+ var pending bool
+ if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM correlation.pending_original WHERE discovery_id=$1)",id).Scan(&pending);e!=nil{return false,e}
+ if !pending{return false,errors.New("missing pending original")}
+ if _,e=tx.Exec(ctx,`INSERT INTO correlation.projected_original(discovery_id,projection_version,result_sha256,source_records,coverage,contribution_rows) VALUES($1,$2,$3,$4,$5,$6)`,id,Version,hash,result.Records,result.Coverage,len(result.Rows));e!=nil{return false,e}
+ if len(result.Rows)>0{
+  if _,e=tx.Exec(ctx,`CREATE TEMP TABLE correlation_stage (
+   sensor_id text NOT NULL,interface_name text NOT NULL,interface_index integer NOT NULL,vlan integer NOT NULL,
+   kind text NOT NULL,name text NOT NULL,ip text NOT NULL,utc_hour bigint NOT NULL,
+   observation_count bigint NOT NULL,first_ns bigint NOT NULL,last_ns bigint NOT NULL
+  ) ON COMMIT DROP`);e!=nil{return false,e}
+  n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pg_temp","correlation_stage"},[]string{"sensor_id","interface_name","interface_index","vlan","kind","name","ip","utc_hour","observation_count","first_ns","last_ns"},
+   pgx.CopyFromSlice(len(result.Rows),func(i int)([]any,error){
+    r:=result.Rows[i]
+    if r.Sensor!=sensor||r.Count<1||r.Count>records{return nil,errors.New("invalid scoped contribution")}
+    return []any{r.Sensor,r.Interface,int32(r.InterfaceIndex),int32(r.VLAN),r.Kind,r.Name,r.IP,r.Hour,r.Count,r.FirstNS,r.LastNS},nil
+   }))
+  if e!=nil{return false,e};if n!=int64(len(result.Rows)){return false,errors.New("incomplete COPY")}
+  if _,e=tx.Exec(ctx,`INSERT INTO correlation.relationship(sensor_id,interface_name,interface_index,vlan,kind,name,ip)
+   SELECT DISTINCT sensor_id,interface_name,interface_index,vlan,kind,name,ip::inet FROM pg_temp.correlation_stage
+   ORDER BY 1,2,3,4,5,6,7 ON CONFLICT(sensor_id,interface_name,interface_index,vlan,kind,name,ip) DO NOTHING`);e!=nil{return false,e}
+  tag,e:=tx.Exec(ctx,`INSERT INTO correlation.original_contribution(discovery_id,relationship_id,utc_hour,observation_count,first_ns,last_ns)
+   SELECT $1,r.relationship_id,s.utc_hour,s.observation_count,s.first_ns,s.last_ns
+   FROM pg_temp.correlation_stage s JOIN correlation.relationship r
+    ON (r.sensor_id,r.interface_name,r.interface_index,r.vlan,r.kind,r.name,r.ip)=(s.sensor_id,s.interface_name,s.interface_index,s.vlan,s.kind,s.name,s.ip::inet)
+   ORDER BY r.relationship_id,s.utc_hour`,id)
+  if e!=nil{return false,e};if tag.RowsAffected()!=n{return false,errors.New("incomplete contribution merge")}
+  if _,e=tx.Exec(ctx,`INSERT INTO correlation.hourly_activity AS h(relationship_id,utc_hour,observation_count,first_ns,last_ns)
+   SELECT relationship_id,utc_hour,observation_count,first_ns,last_ns FROM correlation.original_contribution WHERE discovery_id=$1
+   ORDER BY relationship_id,utc_hour
+   ON CONFLICT(relationship_id,utc_hour) DO UPDATE SET observation_count=h.observation_count+excluded.observation_count,
+   first_ns=least(h.first_ns,excluded.first_ns),last_ns=greatest(h.last_ns,excluded.last_ns)`,id);e!=nil{return false,e}
+ }
+ tag,e:=tx.Exec(ctx,"DELETE FROM correlation.pending_original WHERE discovery_id=$1",id)
+ if e!=nil{return false,e};if tag.RowsAffected()!=1{return false,errors.New("pending removal conflict")}
+ if e=tx.Commit(ctx);e!=nil{return false,fmt.Errorf("projection commit: %w",e)}
+ return true,nil
+}
