@@ -15,7 +15,7 @@ for name in pathfinder-correlation pathfinder-correlation-fixture; do
  (cd pathfinder-backend/correlation/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$out/bin/$name" "./cmd/$name")
 done
 for f in pathfinder-backend/archive/sql/000[1-4]-*.sql; do cp "$f" "$out/sql/archive-$(basename "$f")"; done
-for f in pathfinder-backend/correlation/sql/000[1-4]-*.sql; do cp "$f" "$out/sql/correlation-$(basename "$f")"; done
+for f in pathfinder-backend/correlation/sql/000[1-5]-*.sql; do cp "$f" "$out/sql/correlation-$(basename "$f")"; done
 base=pathfinder-backend/correlation/deploy
 cp "$base/c220/seed-archive.sh" "$base/c220/run-isolated.sh" "$base/c220/verify-test-package.sh" "$base/c220/reference.sql" "$base/PROVISIONING.md" "$out/"
 cp "$base/rc.d/pathfinder_correlation" "$out/rc.d/"
