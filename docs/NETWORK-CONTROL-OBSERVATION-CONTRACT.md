@@ -22,6 +22,10 @@ are aligned under a versioned contract. Do not reinterpret earlier evidence.
 | STP, RSTP, PVST | BPDU protocol/version/type, raw flags, root and bridge identifiers, path cost, port ID, exact timer values, independently asserted PVST PVID |
 | CDP | Version, TTL, device/port ID, platform, capability bits, address TLVs |
 | LLDP | Chassis/port ID and subtype, TTL, system name, capability bits, management addresses |
+| EAPOL / 802.1X | EAPOL version/type, EAP code/type/identifier and observable non-secret identity; no credential material |
+| RADIUS | Observable message code/identifier and selected non-secret attributes; no authentication secrets or authenticators retained |
+| DHCPv6 | Transaction ID, client/server DUID, IA addresses, lifetimes and selected non-secret options |
+| LLMNR / NBNS | Observed name questions and response metadata |
 | DHCP | Message type, transaction ID, observed hardware address, offered/requested/client/server addresses, lease duration, hostname and selected non-secret options |
 | IPv6 ND | ICMPv6 type/code, target address, link-layer options, router and prefix advertisements |
 | EIGRP | Version/opcode, autonomous system, sequence/acknowledgement, typed route TLVs |
@@ -48,6 +52,21 @@ model does not expose partially read individual fields inside an incomplete
 fixed configuration block. The caller must bound the LLC input to its declared
 IEEE 802.3 length rather than pass padding. Frame integration and versioned
 wire/SoR admission are subsequent work.
+
+## CDP implementation
+
+The standalone CDP decoder recognizes Cisco SNAP PID 0x2000, preserves
+version, TTL and the received checksum (not validated), and ordered TLVs
+including repeated claims. Typed values cover device/port identifiers,
+software/platform, VTP domain, system name, external port ID, capability
+bits, native VLAN, duplex, MTU and ordinary/management IPv4 and IPv6
+address lists. Address protocol descriptors remain visible when unsupported.
+Unknown TLV types and lengths are retained without copying unknown values.
+Invalid UTF-8 in selected text identifiers uses reversible hex representation.
+Malformed and truncated framing are explicit; no advertised count controls
+allocation. Additional TLVs and checksum verification remain open.
+CDP assertions do not establish authoritative identity or native VLAN.
+Frame integration and wire/SoR admission remain pending.
 
 ## Acceptance
 
