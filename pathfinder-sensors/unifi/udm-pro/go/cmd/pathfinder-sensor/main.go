@@ -104,7 +104,8 @@ func observe(args []string) error {
 	var names stringList
 	flags.Var(&names, "interface", "interface to observe; may be repeated")
 
-	schema := flags.String("observation-schema", "5", "observation format: 5 or experimental 6 (stdout only)")
+	schema := flags.String("observation-schema", "5", "observation format: 5, experimental 6 or candidate 7 (experimental formats stdout only)")
+	promiscuous := flags.Bool("promiscuous",false,"request socket-scoped promiscuous capture on selected interfaces")
 	count := flags.Int("count", 0, "stop after this many observations; 0 runs until interrupted")
 	outputDir := flags.String("output-dir", "", "rolling JSONL output directory; empty writes to stdout")
 	segmentSize := flags.String("segment-size", "1GiB", "maximum completed segment size")
@@ -286,6 +287,7 @@ func observe(args []string) error {
 
 	captureErr := capture.Observe(ctx, capture.Options{
 		ObservationSchema: *schema,
+        Promiscuous: *promiscuous,
 		Count:             *count,
 		Interfaces:        []string(names),
 		Metrics:           metrics,

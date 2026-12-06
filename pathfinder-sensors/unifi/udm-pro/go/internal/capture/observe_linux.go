@@ -18,6 +18,8 @@ import (
 	"github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/observation"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/storage"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/observationv6"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
+ protocolwire "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
 )
 
 const (
@@ -42,6 +44,7 @@ const nativeGroupRecords=64 // matches the bounded managed writer contract
 type capturedObservation struct {
 	Observation *observation.Observation
  Native v6.Record
+ Control *protocolwire.ControlEvidence
  At time.Time
 }
 
@@ -53,9 +56,16 @@ type tpacketStats struct {
 // Observe captures Ethernet frames from the requested interfaces, extracts
 // metadata, writes one JSON observation per line, and discards packet contents.
 func Observe(parent context.Context, options Options) error {
-	encode, err := observationAppendEncoder(options.ObservationSchema)
- native := options.ObservationSchema==v6.Version
-	if err != nil { return err }
+ candidate:=options.ObservationSchema==v7.Version
+ native:=options.ObservationSchema==v6.Version
+ // V7 is diagnostic-only; never pass it to a V6 managed writer.
+ var encode func([]byte,observation.Observation)([]byte,error)
+ var err error
+ if !candidate{encode,err=observationAppendEncoder(options.ObservationSchema);if err!=nil{return err}}
+ if candidate{
+  if _,ok:=options.Output.(nativeObservationWriter);ok{return fmt.Errorf("V7 candidate cannot write to managed V6 custody")}
+  if _,ok:=options.Output.(nativeObservationGroupWriter);ok{return fmt.Errorf("V7 candidate cannot write to managed V6 custody")}
+ }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
 	}
@@ -127,7 +137,7 @@ func Observe(parent context.Context, options Options) error {
 				sensorID,
 				options.Metrics,
 				options.SocketBufferBytes,
-                native,
+                native,candidate,options.Promiscuous,
 				observations,
 				errorsCh,
 			)
@@ -213,12 +223,14 @@ func Observe(parent context.Context, options Options) error {
             }else{
                 var data []byte
                 var err error
-                if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
+                if candidate{data,err=v7.AppendNativeControl(encodeBuffer[:0],&captured.Native,captured.Control,captured.At)}else if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
                 if err!=nil{
                     resultErr=fmt.Errorf("encode observation: %w",err);writeEnabled=false;cancel();options.Metrics.addDiscarded();continue
                 }
                 data=append(data,'\n');encodeBuffer=data
-                _,writeErr=options.Output.Write(data)
+                var written int
+                written,writeErr=options.Output.Write(data)
+                if writeErr==nil&&written!=len(data){writeErr=fmt.Errorf("short observation write: %d/%d",written,len(data))}
             }
             if err:=writeErr;err!=nil{
 				options.Metrics.addWriteFailure()
@@ -247,7 +259,7 @@ func captureInterface(
 	sensorID string,
 	metrics *Metrics,
 	socketBufferBytes int,
-    native bool,
+    native,candidate,promiscuous bool,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
 ) {
@@ -275,6 +287,11 @@ func captureInterface(
 		return
 	}
 
+ if promiscuous{
+  if err:=enablePacketPromiscuous(fd,networkInterface.Index);err!=nil{
+   sendError(ctx,errorsCh,fmt.Errorf("enable socket promiscuous membership on %s: %w",networkInterface.Name,err));return
+  }
+ }
 	timestampMode, kernelTimestampingEnabled := configureKernelTimestamping(fd)
 	metrics.setTimestampMode(networkInterface.Name, timestampMode)
 
@@ -394,14 +411,22 @@ func captureInterface(
 
         var captured capturedObservation
         var ok bool
-        if native{
+        if native||candidate{
             var r v6.Record
-            r,ok=decode.FrameV6(frame)
+            var control *protocolwire.ControlEvidence
+            if candidate{
+             var ext protocolwire.FrameProtocols
+             r,ext,ok=decode.FrameWithProtocols(frame)
+             // MSG_TRUNC means the kernel delivered more bytes than fit.
+             // Preserve available metadata but never claim complete framing.
+             if receiveFlags&syscall.MSG_TRUNC!=0&&ext.State==protocolwire.Complete{ext.State=protocolwire.Truncated}
+             if ok{control=protocolwire.ControlFromFrame(ext)}
+            }else{r,ok=decode.FrameV6(frame)}
             if ok{
                 r.SensorID=sensorID;r.TimestampSource=timestampSource
                 r.Interface=networkInterface.Name;r.InterfaceIndex=networkInterface.Index
                 r.Context=captureContext(networkInterface,topology,from,r.Network)
-                captured=capturedObservation{Native:r,At:observedAt}
+                captured=capturedObservation{Native:r,Control:control,At:observedAt}
             }
         }else{
             var observed observation.Observed
@@ -588,4 +613,21 @@ func restorePacketVLAN(frame []byte, messages []syscall.SocketControlMessage) ([
 		return frame, nil
 	}
 	return frame, nil
+}
+
+// Linux packet_mreq is a fixed 16-byte ABI. Membership belongs to this
+// socket and is released automatically when it closes. No ioctl or global
+// IFF_PROMISC change, no interface/VLAN configuration mutation.
+func packetPromiscuousRequest(index int)([16]byte,error){
+ var req [16]byte
+ if index<1||uint64(index)>2147483647{return req,fmt.Errorf("invalid interface index")}
+ binary.NativeEndian.PutUint32(req[:4],uint32(index))
+ binary.NativeEndian.PutUint16(req[4:6],1) // PACKET_MR_PROMISC
+ return req,nil
+}
+func enablePacketPromiscuous(fd,index int)error{
+ req,err:=packetPromiscuousRequest(index);if err!=nil{return err}
+ const packetAddMembership=1
+ _,_,errno:=syscall.Syscall6(syscall.SYS_SETSOCKOPT,uintptr(fd),uintptr(solPacket),uintptr(packetAddMembership),uintptr(unsafe.Pointer(&req[0])),uintptr(len(req)),0)
+ if errno!=0{return errno};return nil
 }

@@ -31,6 +31,7 @@ type managedConfig struct{
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
  Interfaces []string `json:"interfaces"`
+ Promiscuous bool `json:"promiscuous,omitempty"`
  ObservationQueue int `json:"observation_queue"`
  ObservationWriteBytes int `json:"observation_write_bytes,omitempty"`
  PacketSocketBytes int `json:"packet_socket_bytes"`

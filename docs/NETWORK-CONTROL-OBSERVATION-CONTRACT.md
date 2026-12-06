@@ -407,6 +407,22 @@ day after activation. The 3420 full-roster leaf count remains the
 worst-case planning figure; no actual savings are claimed until measured.
 No migration, DDL or live sensor admission has been executed.
 
+## Candidate Linux capture integration
+
+The existing AF_PACKET engine now selects V7 once for explicit diagnostic
+stdout capture. The restored VLAN frame is decoded once by FrameWithProtocols;
+only a sparse control pointer is queued, not the whole dispatch structure
+or raw packet bytes. The output reuses the native append buffer. V7 remains
+blocked from managed V6 custody and rolling V5 output. Existing V5/V6
+selection and managed grouping remain unchanged. A new opt-in
+--promiscuous diagnostic flag and managed promiscuous config field request
+socket-scoped PACKET_MR_PROMISC membership on selected interfaces; failure
+is visible, and socket close releases membership. No global NIC flags,
+trunk configuration, VLAN subinterfaces or routes are changed. Promiscuous
+capture does not make a switched trunk a SPAN port. Tests cover membership
+ABI, auxdata-restored stacked VLAN ownership and schema gates. Managed V7
+publication, Wi-Fi egress binding and ARM acceptance remain pending.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

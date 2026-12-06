@@ -28,7 +28,13 @@ func AppendCanonical(dst []byte,r Record)([]byte,error){
 // already decoded extension. The base is packed once; V6 admission is
 // unaffected. Callers must not retry with the mutated base on error.
 func AppendNative(dst []byte,base *v6.Record,ext protocol.FrameProtocols,at time.Time)([]byte,error){
+ return AppendNativeControl(dst,base,protocol.ControlFromFrame(ext),at)
+}
+
+// AppendNativeControl lets a capture queue own only the sparse extension,
+// rather than carrying the full dispatch structure on every packet.
+func AppendNativeControl(dst []byte,base *v6.Record,control *protocol.ControlEvidence,at time.Time)([]byte,error){
  if err:=v6.PrepareNative(base,at);err!=nil{return dst,err}
- r:=Record{Record:*base,Control:protocol.ControlFromFrame(ext)};r.SchemaVersion=Version
+ r:=Record{Record:*base,Control:control};r.SchemaVersion=Version
  return AppendCanonical(dst,r)
 }

@@ -10,6 +10,9 @@ func validateObservationOutput(schema,outputDir string)error{
  case "6":
   if outputDir!=""{return fmt.Errorf("experimental V6 requires stdout; existing rolling storage is V5-only")}
   return nil
+ case "7":
+  if outputDir!=""{return fmt.Errorf("candidate V7 requires stdout; managed V6 custody remains closed")}
+  return nil
  default:return fmt.Errorf("unsupported --observation-schema %q",schema)
  }
 }
