@@ -118,6 +118,8 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
+**Approved development target (not deployed):** [sensor observation retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) governs the revised single-SoR, 2/7/90-day tiered observation architecture. Sensor transport originals are temporary custody until independently verified recording; indefinite sensor-original retention and archive-dependent correlation are superseded on this branch. External intelligence-source preservation remains separately governed.
+
 The implemented backend in main is the evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
 
 The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
