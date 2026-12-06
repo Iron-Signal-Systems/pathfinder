@@ -211,6 +211,7 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
         var cancel context.CancelFunc
         ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
     }
+    if d.SchemaVersion==CandidateObservationVersion&&d.Stream=="observations"{return zero,errors.New("sender: V7 network delivery not enabled")}
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}
     req,e:=http.NewRequestWithContext(ctx,http.MethodPost,c.endpoint,bytes.NewReader(encoded))
