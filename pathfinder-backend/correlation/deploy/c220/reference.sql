@@ -16,7 +16,7 @@ WITH params AS (
  CROSS JOIN generate_series(0,1) hr CROSS JOIN generate_series(0,99) k
  WHERE k%10<>9
  UNION ALL
- SELECT i,j/(r/2),format('u%s.fixture.example',lpad((i*r+j)::text,7,'0')),i*r+j,
+ SELECT i,j/(r/2),format('u%s.fixture.example',lpad((i*r+j)::text,greatest(7,length((i*r+j)::text)),'0')),i*r+j,
  1,j%(r/2),j%(r/2),h
  FROM params CROSS JOIN LATERAL generate_series(0,n-1) i
  CROSS JOIN LATERAL generate_series(9,r-1,10) j
