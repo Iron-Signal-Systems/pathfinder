@@ -34,9 +34,10 @@ func ReadRetiredReceipt(directory,key string)(ReadyReceipt,error){
 // cleanup only after the receiver's durable receipt is visible and all
 // temporary names have been removed.
 func RetiredComplete(directory,key string)(bool,error){
- if _,e:=ReadRetiredReceipt(directory,key);e!=nil{
+ r,e:=ReadRetiredReceipt(directory,key);if e!=nil{
   if errors.Is(e,os.ErrNotExist){return false,nil};return false,e
  }
+ if _,e=ReadExpiredDisposition(directory,key,r);e!=nil{return false,e}
  for _,suffix:=range []string{".ready.json",".ndjson",".receipt.json"}{
   if _,e:=os.Lstat(filepath.Join(directory,key+suffix));e==nil{return false,nil}else if !errors.Is(e,os.ErrNotExist){return false,e}
  }
@@ -99,6 +100,9 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,expired bool)(bool,
  // Publish the distinct disposition before a replay tombstone. A crash
  // before the tombstone leaves READY intact and requires the B proof again.
  if expired{
+  if retired{
+   existing,x:=ReadExpiredDisposition(s.directory,key,r);if x!=nil{return false,x};if !existing{return false,ErrCustodyCorrupt}
+  }
   if e=s.persistExpiredDisposition(key,r,proof);e!=nil{return false,e}
  }else if _,e=os.Lstat(filepath.Join(root,key+ExpiredSuffix));e==nil{return false,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return false,e}
  if !retired{
@@ -155,6 +159,8 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
    if expired{suffix=ExpiredSuffix}else if !strings.HasSuffix(entry.Name(),VerifiedSuffix){continue}
    key:=strings.TrimSuffix(entry.Name(),suffix)
    if !validRetirementKey(key){return n,ErrCustodyCorrupt}
+   other:=ExpiredSuffix;if expired{other=VerifiedSuffix}
+   if _,e:=os.Lstat(filepath.Join(proofRoot,key+other));e==nil{return n,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return n,e}
    proof,e:=readReadyFile(filepath.Join(proofRoot,entry.Name()),65)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return n,e}
    already,e:=RetiredComplete(s.directory,key);if e!=nil{return n,e}
