@@ -4,6 +4,7 @@ package capture
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +22,10 @@ import (
 
 const (
 	packetStatistics       = 6
+	packetAuxdata          = 8
+	packetVLANValid        = 1 << 4
+	packetVLANTPIDValid    = 1 << 6
+	packetAuxdataSize      = 20
 	solPacket              = 263
 	statisticsPollInterval = 5 * time.Second
 )
@@ -254,6 +259,13 @@ func captureInterface(
 	}
 	defer syscall.Close(fd)
 
+	// Recover hardware-stripped VLAN headers before decoding. Do not claim
+	// complete capture when the socket cannot expose the required metadata.
+	if err := syscall.SetsockoptInt(fd, solPacket, packetAuxdata, 1); err != nil {
+		sendError(ctx, errorsCh, fmt.Errorf("enable PACKET_AUXDATA on %s: %w", networkInterface.Name, err))
+		return
+	}
+
 	address := &syscall.SockaddrLinklayer{
 		Protocol: hostToNetworkShort(syscall.ETH_P_ALL),
 		Ifindex:  networkInterface.Index,
@@ -302,7 +314,7 @@ func captureInterface(
 	// MTU. Keep enough receive space to preserve the kernel-delivered metadata
 	// so those observations can be identified rather than silently truncated.
 	buffer := make([]byte, 65536+256)
-	control := make([]byte, syscall.CmsgSpace(16))
+	control := make([]byte, syscall.CmsgSpace(16)+syscall.CmsgSpace(packetAuxdataSize))
 
 	for {
 		select {
@@ -313,7 +325,7 @@ func captureInterface(
 
 		n, controlLength, receiveFlags, from, err := syscall.Recvmsg(
 			fd,
-			buffer,
+			buffer[:len(buffer)-4], // reserve space for one stripped VLAN header
 			control,
 			0,
 		)
@@ -339,6 +351,22 @@ func captureInterface(
 			continue
 		}
 
+		if receiveFlags&syscall.MSG_CTRUNC != 0 {
+			metrics.addTimestampControlFailure(networkInterface.Name)
+			sendError(ctx, errorsCh, fmt.Errorf("truncated ancillary capture metadata on %s", networkInterface.Name))
+			return
+		}
+		messages, err := syscall.ParseSocketControlMessage(control[:controlLength])
+		if err != nil {
+			sendError(ctx, errorsCh, fmt.Errorf("parse ancillary metadata on %s: %w", networkInterface.Name, err))
+			return
+		}
+		frame, err := restorePacketVLAN(buffer[:n], messages)
+		if err != nil {
+			sendError(ctx, errorsCh, fmt.Errorf("restore VLAN on %s: %w", networkInterface.Name, err))
+			return
+		}
+
 		observedAt := receivedAt
 		timestampSource := observation.TimestampSourceUserspaceFallback
 
@@ -346,8 +374,8 @@ func captureInterface(
 			if receiveFlags&syscall.MSG_CTRUNC != 0 {
 				metrics.addTimestampControlFailure(networkInterface.Name)
 			} else {
-				kernelObservedAt, ok, timestampErr := kernelTimestampFromControl(
-					control[:controlLength],
+				kernelObservedAt, ok, timestampErr := kernelTimestampFromMessages(
+					messages,
 				)
 				if timestampErr != nil {
 					metrics.addTimestampControlFailure(networkInterface.Name)
@@ -368,7 +396,7 @@ func captureInterface(
         var ok bool
         if native{
             var r v6.Record
-            r,ok=decode.FrameV6(buffer[:n])
+            r,ok=decode.FrameV6(frame)
             if ok{
                 r.SensorID=sensorID;r.TimestampSource=timestampSource
                 r.Interface=networkInterface.Name;r.InterfaceIndex=networkInterface.Index
@@ -377,7 +405,7 @@ func captureInterface(
             }
         }else{
             var observed observation.Observed
-            observed,ok=decode.Frame(buffer[:n])
+            observed,ok=decode.Frame(frame)
             if ok{
                 record:=observation.New()
                 record.ObservedAt=observedAt;record.SensorID=sensorID;record.TimestampSource=timestampSource
@@ -523,4 +551,41 @@ func captureContext(networkInterface interfaces.Interface,topology map[string]in
   if master,ok:=topology[networkInterface.Master];ok&&master.Kind=="bridge"{c.SVI=master.Name}
  }
  return c
+}
+
+
+// restorePacketVLAN reconstructs only a tag explicitly reported as stripped
+// by Linux tpacket_auxdata. TCI and TPID fields are native-endian in the
+// control message, but Ethernet headers are network-endian. A zero TCI
+// can be valid (priority tag), so only the status flag establishes presence.
+// An existing inline tag is retained: it can be the inner tag of a stack.
+// The current observation decoder represents the outer tag only.
+func restorePacketVLAN(frame []byte, messages []syscall.SocketControlMessage) ([]byte, error) {
+	for _, message := range messages {
+		if message.Header.Level != solPacket || message.Header.Type != packetAuxdata {
+			continue
+		}
+		if len(message.Data) < packetAuxdataSize {
+			return nil, fmt.Errorf("short PACKET_AUXDATA: %d bytes", len(message.Data))
+		}
+		status := binary.NativeEndian.Uint32(message.Data[:4])
+		if status&packetVLANValid == 0 {
+			continue
+		}
+		tci := binary.NativeEndian.Uint16(message.Data[16:18])
+		tpid := uint16(0x8100)
+		if status&packetVLANTPIDValid != 0 {
+			tpid = binary.NativeEndian.Uint16(message.Data[18:20])
+		}
+		if len(frame) < 14 || cap(frame)-len(frame) < 4 {
+			return nil, fmt.Errorf("insufficient Ethernet frame or VLAN restoration space")
+		}
+		originalLength := len(frame)
+		frame = frame[:originalLength+4]
+		copy(frame[16:], frame[12:originalLength])
+		binary.BigEndian.PutUint16(frame[12:14], tpid)
+		binary.BigEndian.PutUint16(frame[14:16], tci)
+		return frame, nil
+	}
+	return frame, nil
 }
