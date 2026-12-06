@@ -19,6 +19,15 @@ done
 for name in inventory prepare-observations prepare-cohorts copy-observation-day cutover-observations admission-fence correlation-schema mixed-admission; do
  cp "pathfinder-backend/sor/sql/retention-$name.sql" "$out/sql/"
 done
+# V7 candidate assets are staged only, never applied by packaging.
+if [ -f pathfinder-backend/sor/sql/retention-v7-admission.sql ]; then
+ cp pathfinder-backend/sor/sql/retention-v7-admission.sql "$out/sql/"
+ for version in 0015 0016 0017 0018; do
+  set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+  [ "$#" = 1 ] && [ -f "$1" ]
+  cp "$1" "$out/sql/"
+ done
+fi
 cp pathfinder-backend/dev/deploy/c220/RETENTION-UPGRADE.md "$out/"
 cp pathfinder-backend/sor/deploy/rc.d/pathfinder_retention "$out/"
 cp pathfinder-backend/dev/deploy/c220/retention-config.example.json "$out/"
