@@ -71,7 +71,7 @@ func provisionConntrackDay(ctx context.Context,conn *pgx.Conn,spaces map[string]
  (c.relkind<>'r' OR c.relnamespace<>'pathfinder'::regnamespace OR i.inhdetachpending OR
  (pg_get_expr(c.relpartbound,c.oid)<>'DEFAULT' AND pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$)))`).Scan(&unsafe);e!=nil{return false,e}
  if unsafe{return false,errors.New("unsupported conntrack partition topology")}
- inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return false,e}
+ inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
  var offset time.Duration
  found:=false
  for _,g:=range inv.Candidates{
@@ -101,7 +101,7 @@ func provisionConntrackDay(ctx context.Context,conn *pgx.Conn,spaces map[string]
  if e=tx.QueryRow(ctx,"SELECT format('FOR VALUES FROM (%L) TO (%L)',$1::timestamptz,$2::timestamptz)",day,end).Scan(&bounds);e!=nil{return false,e}
  leaf:=pgx.Identifier{"pathfinder","sensor_conntrack_event_"+day.Format("20060102")}.Sanitize()
  if _,e=tx.Exec(ctx,"CREATE TABLE "+leaf+" PARTITION OF pathfinder.sensor_conntrack_event "+bounds+" TABLESPACE "+pgx.Identifier{fastSpace}.Sanitize());e!=nil{return false,fmt.Errorf("create conntrack leaf: %w",e)}
- inv,e=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return false,e}
+ inv,e=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
  for _,g:=range inv.Candidates{
   if g.Family=="conntrack"&&g.Start.Equal(day)&&g.End.Equal(end)&&g.PlacementOK&&g.Tier==Fast{
    if e=tx.Commit(ctx);e!=nil{return false,e}
