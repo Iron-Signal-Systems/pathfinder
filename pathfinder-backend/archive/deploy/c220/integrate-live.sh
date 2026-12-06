@@ -39,8 +39,8 @@ case "$flags" in *archive-completion-dir*|*archive-proof-dir*|*archive-catalog-a
 [ -x "$rr$runtime/sensor-receiver" ] || fail "receiver binary missing"
 [ -d "$ready/retired" ] && [ -d "$b" ] && [ ! -e "$ready/.retirement-policy" ] || fail "unexpected custody policy"
 [ -f "$rfstab" ] && [ ! -L "$rfstab" ] || fail "receiver persistent fstab missing"
-grep -Fq "$b $rr/mnt/pathfinder-v6-verified" "$rfstab" || fail "receiver B mount not persistent"
-[ "$(stat -f '%Lp' "$ready")" = 750 ] && [ "$(stat -f '%Lp' "$ready/retired")" = 750 ] && [ "$(stat -f '%Lp' "$b")" = 750 ] || fail "unexpected custody modes"
+awk -v s="$b" -v d="$rr/mnt/pathfinder-v6-verified" '$1==s && $2==d && $3=="nullfs" && $4=="ro"{found=1} END{exit !found}' "$rfstab" || fail "receiver B mount not persistent"
+for d in "$ready" "$ready/retired" "$b"; do case "$(stat -f '%Lp' "$d")" in 750|2750) ;; *) fail "unexpected custody mode $d";; esac; done
 gid=$(stat -f '%g' "$ready")
 [ "$gid" -gt 0 ] && [ "$(jexec "$recv" id -g "$ruser")" = "$gid" ] || fail "receiver reader GID mismatch"
 [ "$(stat -f '%u' "$ready")" = "$(jexec "$recv" id -u "$ruser")" ] || fail "receiver custody ownership mismatch"
@@ -55,11 +55,6 @@ for pool in fast work cold; do
 done
 for path in "$ar" "$fast" "$warm" "$cold" "$fstab" "$jconf" "$rr/mnt/pathfinder-archive-completion" "$rr/mnt/pathfinder-archive-proof" "$rr/mnt/pathfinder-archive-ack"; do
  [ ! -e "$path" ] && [ ! -L "$path" ] || fail "already exists: $path"
-done
-for path in fast/data/pathfinder work/pathfinder cold/pathfinder; do
- # Existing parent dataset is optional; parent path must exist or be
- # created by zfs create -p below, without modifying existing properties.
- :
 done
 if jls -j "$arch" jid >/dev/null 2>&1; then fail "archive jail already exists"; fi
 pgsrc="$sr/usr/local"
@@ -86,7 +81,6 @@ $arch {
  host.hostname = "$arch";
  ip4 = disable;
  ip6 = disable;
- vnet = 0;
  sysvshm = new;
  sysvsem = new;
  sysvmsg = new;
@@ -98,9 +92,10 @@ $arch {
  persist;
 }
 EOF
-# Initial start does not run boot scripts; mount explicit fstab first.
-# jail(8) applies the fstab when creating from this dedicated config.
-jail -f "$jconf" -c "$arch" exec.start="/bin/true"
+# Initial start uses the same tested jail parameters as isolated acceptance.
+# Host fstab mounts are applied explicitly; no initial rc boot.
+while read -r src dst type opts dump pass; do mount -t "$type" -o "$opts" "$src" "$dst"; done < "$fstab"
+jail -c name="$arch" path="$ar" host.hostname="$arch" persist ip4=disable ip6=disable sysvshm=new sysvsem=new sysvmsg=new mount.devfs devfs_ruleset=4
 jexec "$arch" /sbin/ldconfig -m /usr/local/lib
 jexec "$arch" /usr/local/bin/initdb --version | grep -Eq 'PostgreSQL\) 18\.' || fail "PG18 required"
 jexec "$arch" /usr/bin/zstd --version
@@ -247,6 +242,8 @@ case "$newflags" in *"-archive-catalog-ack-dir /mnt/pathfinder-archive-ack") ;; 
 # READY originals can now be archived before the new receiver retires.
 for role in writer verifier catalog; do jexec "$arch" service "pathfinder_archive_$role" onestart; done
 jexec "$recv" service "$rsvc" onestart
+i=0
+while [ "$i" -lt 20 ] && [ ! -f "$ready/.retirement-policy" ]; do sleep 1; i=$((i+1)); done
 jexec "$recv" service "$rsvc" onestatus
 [ -f "$ready/.retirement-policy" ] || fail "tiered policy not established"
 for role in writer verifier catalog; do jexec "$arch" service "pathfinder_archive_$role" onestatus; done
