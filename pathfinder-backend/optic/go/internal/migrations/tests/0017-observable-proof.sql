@@ -1,0 +1,67 @@
+-- Rollback-only proof using the actual signed projection fixture.
+BEGIN;
+DO $test$
+DECLARE a bigint; v bigint; ip bigint; ep bigint; dn bigint; sr bigint; b bigint; i integer; result record;
+BEGIN
+ IF optic_correlation.observed_domain('Example.ORG.') IS DISTINCT FROM 'example.org'
+ OR optic_correlation.observed_domain('EXAMPLE.org') IS DISTINCT FROM 'example.org'
+ OR optic_correlation.observed_domain('example.org..') IS NOT NULL
+ OR optic_correlation.observed_domain('*.example.org') IS NOT NULL
+ OR optic_correlation.observed_domain('192.0.2.1') IS NOT NULL
+ OR optic_correlation.observed_domain('999.999.999.999') IS NOT NULL
+ OR optic_correlation.observed_domain('xn--test.org') IS NOT NULL
+ OR optic_correlation.observed_domain('a_b.example.org') IS NOT NULL
+ OR optic_correlation.observed_domain(repeat('a',64)||'.org') IS NOT NULL
+ OR optic_correlation.observed_transport('tcp') IS DISTINCT FROM 6::smallint
+ OR optic_correlation.observed_transport('udp') IS DISTINCT FROM 17::smallint
+ OR optic_correlation.observed_transport('not_known') IS NOT NULL THEN
+  RAISE EXCEPTION 'observed normalization mismatch';
+ END IF;
+ SELECT binding_id INTO STRICT b FROM optic_correlation.projection_binding WHERE authority='projection-fixture' AND scope='ci-optic';
+ SELECT source_record_id INTO STRICT sr FROM optic_source.source_record WHERE retrieval_id=9001 AND record_locator='line:2';
+ INSERT INTO optic_lifecycle.snapshot_receipt(job_id,collection_id,retrieval_id,retrieved_at,member_count,changed_count,absent_count)
+ SELECT 9001,9001,9001,completed_at,6,6,0 FROM optic_source.retrieval WHERE retrieval_id=9001;
+ INSERT INTO optic_intelligence.ip_address(normalization_profile,address) VALUES('optic-native-v1','2001:db8::1') ON CONFLICT DO NOTHING;
+ SELECT ip_address_id INTO STRICT ip FROM optic_intelligence.ip_address WHERE normalization_profile='optic-native-v1' AND address='2001:db8::1'::inet;
+ FOR i IN 1..8 LOOP
+  ep:=NULL;dn:=NULL;
+  IF i IN (1,2,7) THEN
+   INSERT INTO optic_intelligence.domain_name(normalization_profile,canonical_name)
+   VALUES('optic-native-v1',CASE WHEN i=2 THEN 'org' ELSE 'example.org' END) ON CONFLICT DO NOTHING;
+   SELECT domain_id INTO STRICT dn FROM optic_intelligence.domain_name WHERE normalization_profile='optic-native-v1' AND canonical_name=CASE WHEN i=2 THEN 'org' ELSE 'example.org' END;
+  ELSE
+   INSERT INTO optic_intelligence.endpoint(ip_address_id,port,protocol)
+   VALUES(ip,CASE WHEN i=6 THEN 444 ELSE 443 END,CASE WHEN i=4 THEN -1 WHEN i=5 THEN 17 ELSE 6 END) ON CONFLICT DO NOTHING;
+   SELECT endpoint_id INTO STRICT ep FROM optic_intelligence.endpoint WHERE ip_address_id=ip AND port=CASE WHEN i=6 THEN 444 ELSE 443 END AND protocol=CASE WHEN i=4 THEN -1 WHEN i=5 THEN 17 ELSE 6 END;
+  END IF;
+  INSERT INTO optic_intelligence.assertion(collection_id,source_assertion_key,identity_profile)
+  VALUES(9001,'observable-fixture-'||i,'test-observable-v1') RETURNING assertion_id INTO a;
+  INSERT INTO optic_intelligence.assertion_version(assertion_id,collection_id,source_record_id,revision,classification,mapping_profile,semantic_sha256,validity_basis,domain_id,endpoint_id,semantic_payload)
+  VALUES(a,9001,sr,1,'TEST_OBSERVABLE','test-observable-v1',sha256(convert_to('observable-fixture-'||i,'UTF8')),'UNKNOWN',dn,ep,'{}'::jsonb) RETURNING assertion_version_id INTO v;
+  INSERT INTO optic_lifecycle.snapshot_member(assertion_id,collection_id,assertion_version_id,first_listed_job,last_listed_job,evaluated_job,listed)
+  VALUES(a,9001,v,9001,9001,9001,true);
+  INSERT INTO optic_lifecycle.snapshot_transition(job_id,collection_id,assertion_id,current_version_id,transition_kind)
+  VALUES(9001,9001,a,v,'FIRST_LISTED');
+  -- A evaluates the first six indicators. The last two arrive after its
+  -- entire accepted observation horizon, so only B can add their matches.
+  IF i=6 THEN
+   SELECT * INTO STRICT result FROM optic_runtime.correlate_incremental_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100);
+   IF result.sequence<>1 OR result.matched<>4 OR result.inserted<>4 THEN RAISE EXCEPTION 'observable A receipt mismatch: %',result; END IF;
+   SELECT * INTO STRICT result FROM optic_runtime.correlate_incremental_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100);
+   IF result.sequence<>2 OR result.examined<>2 OR result.matched<>0 OR result.inserted<>0 THEN RAISE EXCEPTION 'observable A null coverage mismatch'; END IF;
+  END IF;
+ END LOOP;
+ IF (SELECT count(*) FROM optic_correlation.network_match WHERE observed_field='DNS_QUERY' AND rule_profile='DOMAIN_EXACT_V1')<>1
+ OR (SELECT count(*) FROM optic_correlation.network_match WHERE observed_field='TLS_SNI' AND rule_profile='DOMAIN_EXACT_V1')<>1
+ OR (SELECT count(*) FROM optic_correlation.network_match WHERE observed_field='DESTINATION_ENDPOINT' AND rule_profile='ENDPOINT_EXACT_V1')<>2
+ OR EXISTS(SELECT 1 FROM optic_correlation.network_match WHERE observed_field='SOURCE_ENDPOINT') THEN RAISE EXCEPTION 'observable A typed fields mismatch'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100,20,0);
+ IF result.sequence<>1 OR result.matched<>7 OR result.inserted<>3 OR result.finished THEN RAISE EXCEPTION 'observable B overlap mismatch: %',result; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100,20,0);
+ IF result.sequence<>2 OR result.examined<>2 OR result.matched<>0 OR NOT result.finished THEN RAISE EXCEPTION 'observable B completion mismatch'; END IF;
+ IF (SELECT count(*) FROM optic_correlation.network_match)<>7 OR (SELECT count(*) FROM optic_correlation.historical_run_work)<>8 THEN RAISE EXCEPTION 'observable A/B deduplication or grouped work mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_correlation.network_match m JOIN optic_intelligence.assertion_version av USING(assertion_version_id) JOIN optic_intelligence.assertion a USING(assertion_id,collection_id) WHERE a.source_assertion_key IN ('observable-fixture-2','observable-fixture-5','observable-fixture-6')) THEN RAISE EXCEPTION 'unsupported suffix, protocol or port matched'; END IF;
+ RAISE NOTICE 'OPTIC DNS/SNI/endpoint exact rules, negative cases, A/B overlap and late intelligence: PASS';
+END
+$test$;
+ROLLBACK;
