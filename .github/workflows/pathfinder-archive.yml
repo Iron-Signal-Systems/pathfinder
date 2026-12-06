@@ -117,7 +117,7 @@ jobs:
           done
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_correlation_merge_ci < pathfinder-backend/correlation/sql/tests/permissions.sql
           cd pathfinder-backend/correlation/go
-          PATHFINDER_CORRELATION_SCHEDULER_TEST_DSN='postgres://postgres:ci-only@127.0.0.1:55432/pathfinder_correlation_scheduler_ci?sslmode=disable' PATHFINDER_CORRELATION_MERGE_TEST_DSN='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_merge_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_SOURCE='postgres://pathfinder_archive_correlation_reader:reader-fixture@127.0.0.1:55432/pathfinder_archive_test_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_TARGET='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_test_ci?sslmode=disable' GOWORK=off go test -count=1 -v ./...
+          PATHFINDER_CORRELATION_SCHEDULER_TEST_DSN='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_scheduler_ci?sslmode=disable' PATHFINDER_CORRELATION_MERGE_TEST_DSN='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_merge_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_SOURCE='postgres://pathfinder_archive_correlation_reader:reader-fixture@127.0.0.1:55432/pathfinder_archive_test_ci?sslmode=disable' PATHFINDER_CORRELATION_TEST_TARGET='postgres://pathfinder_correlation_runtime:runtime-fixture@127.0.0.1:55432/pathfinder_correlation_test_ci?sslmode=disable' GOWORK=off go test -count=1 -v ./...
           GOWORK=off go vet ./...
           GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
       - name: Destroy disposable catalog
@@ -136,7 +136,7 @@ jobs:
       - name: Validate deployment shell syntax
         run: |
           set -eu
-          for f in pathfinder-backend/archive/deploy/c220/*.sh pathfinder-backend/archive/deploy/rc.d/*; do sh -n "$f"; done
+          for f in pathfinder-backend/archive/deploy/c220/*.sh pathfinder-backend/archive/deploy/rc.d/* pathfinder-backend/correlation/deploy/rc.d/*; do sh -n "$f"; done
       - name: Build source-pinned FreeBSD archive test package
         run: sh pathfinder-backend/archive/deploy/c220/build-test-package.sh "$GITHUB_SHA" /tmp/pathfinder-archive-test-package
       - uses: actions/upload-artifact@v4
