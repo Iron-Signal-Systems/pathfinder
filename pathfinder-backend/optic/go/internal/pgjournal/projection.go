@@ -8,6 +8,7 @@ import (
  "errors"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/projection"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/publisher"
 )
 
 type ProjectionJournal struct{ DB *sql.DB }
@@ -33,4 +34,11 @@ func(j ProjectionJournal)Accept(ctx context.Context,b ProjectionBinding,data []b
  if e=j.DB.QueryRowContext(ctx,"SELECT sequence,record_count,replayed FROM optic_runtime.accept_verified_projection($1,$2,$3)",[]byte(env.Message),env.Signature,key).Scan(&receipt.Sequence,&receipt.RecordCount,&receipt.Replayed);e!=nil{return receipt,e}
  if receipt.Sequence!=verified.Window.Sequence||receipt.RecordCount!=len(verified.Window.Records){return ProjectionReceipt{},errors.New("projection receipt mismatch")}
  return receipt,nil
+}
+
+// AcceptPending reads the single immutable handoff through an independently
+// provisioned read-only mount. It cannot delete or modify publisher files.
+func(j ProjectionJournal)AcceptPending(ctx context.Context,b ProjectionBinding,dir string)(ProjectionReceipt,error){
+ data,e:=publisher.ReadPending(dir);if e!=nil{return ProjectionReceipt{},e}
+ return j.Accept(ctx,b,data)
 }
