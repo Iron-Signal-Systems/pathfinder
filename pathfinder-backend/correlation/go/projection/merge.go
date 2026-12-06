@@ -16,6 +16,12 @@ import (
 // Caller must not call it after a failed or pending source read. One
 // dedicated database connection per writer; no database work during decode.
 func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(bool,error){
+ return MergeWithStageAnalysis(ctx,db,id,pin,result,true)
+}
+
+// MergeWithStageAnalysis retains identical publication and replay semantics.
+// The analysis switch changes only the temporary table planner statistics.
+func MergeWithStageAnalysis(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result,analyzeStage bool)(bool,error){
  if ctx==nil||db==nil||id<1||!json.Valid(pin)||result.Records<1||result.Records>1000000||len(result.Rows)>1000000{return false,errors.New("invalid projection merge")}
  if result.Coverage!="supported"&&(result.Coverage!="unsupported_stream"||len(result.Rows)!=0){return false,errors.New("invalid projection coverage")}
  payload,e:=json.Marshal(result);if e!=nil{return false,e}
@@ -62,9 +68,9 @@ func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(b
     return []any{r.Sensor,r.Interface,int32(r.InterfaceIndex),int32(r.VLAN),r.Kind,r.Name,r.IP,r.Hour,r.Count,r.FirstNS,r.LastNS},nil
    }))
   if e!=nil{return false,e};if n!=int64(len(result.Rows)){return false,errors.New("incomplete COPY")}
-  // Autovacuum cannot analyze another session\u0027s temporary table. Supply
+  // Autovacuum cannot analyze another session's temporary table. Supply
   // actual cardinality before planning the large permanent-table join.
-  if _,e=tx.Exec(ctx,"ANALYZE pg_temp.correlation_stage");e!=nil{return false,e}
+  if analyzeStage{if _,e=tx.Exec(ctx,"ANALYZE pg_temp.correlation_stage");e!=nil{return false,e}}
   if _,e=tx.Exec(ctx,`INSERT INTO correlation.relationship(sensor_id,interface_name,interface_index,vlan,kind,name,ip)
    SELECT DISTINCT sensor_id,interface_name,interface_index,vlan,kind,name,ip::inet FROM pg_temp.correlation_stage
    ORDER BY 1,2,3,4,5,6,7 ON CONFLICT(sensor_id,interface_name,interface_index,vlan,kind,name,ip) DO NOTHING`);e!=nil{return false,e}
