@@ -40,6 +40,12 @@ type nativeObservationWriter interface{
 type nativeObservationGroupWriter interface{
  WriteNativeObservations([]v6.Record,[]time.Time,[]byte,int)([]byte,int,int,error)
 }
+type nativeV7ObservationWriter interface{
+ WriteNativeV7Observation(*v6.Record,*protocolwire.ControlEvidence,time.Time,[]byte)([]byte,error)
+}
+type nativeV7ObservationGroupWriter interface{
+ WriteNativeV7Observations([]v6.Record,[]*protocolwire.ControlEvidence,[]time.Time,[]byte,int)([]byte,int,int,error)
+}
 const nativeGroupRecords=64 // matches the bounded managed writer contract
 type capturedObservation struct {
 	Observation *observation.Observation
@@ -58,13 +64,14 @@ type tpacketStats struct {
 func Observe(parent context.Context, options Options) error {
  candidate:=options.ObservationSchema==v7.Version
  native:=options.ObservationSchema==v6.Version
- // V7 is diagnostic-only; never pass it to a V6 managed writer.
+ // V7 uses its explicit native custody boundary or diagnostic output.
  var encode func([]byte,observation.Observation)([]byte,error)
  var err error
  if !candidate{encode,err=observationAppendEncoder(options.ObservationSchema);if err!=nil{return err}}
  if candidate{
-  if _,ok:=options.Output.(nativeObservationWriter);ok{return fmt.Errorf("V7 candidate cannot write to managed V6 custody")}
-  if _,ok:=options.Output.(nativeObservationGroupWriter);ok{return fmt.Errorf("V7 candidate cannot write to managed V6 custody")}
+  _,v7ok:=options.Output.(nativeV7ObservationWriter)
+  if _,ok:=options.Output.(nativeObservationWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
+  if _,ok:=options.Output.(nativeObservationGroupWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
  }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
@@ -156,6 +163,9 @@ func Observe(parent context.Context, options Options) error {
 	var encodeBuffer []byte
  nativeOutput,_:=options.Output.(nativeObservationWriter)
  groupedOutput,_:=options.Output.(nativeObservationGroupWriter)
+ candidateOutput,_:=options.Output.(nativeV7ObservationWriter)
+ candidateGrouped,_:=options.Output.(nativeV7ObservationGroupWriter)
+ var groupedControls [nativeGroupRecords]*protocolwire.ControlEvidence
  var groupedRecords [nativeGroupRecords]v6.Record
  var groupedTimes [nativeGroupRecords]time.Time
 
@@ -189,23 +199,27 @@ func Observe(parent context.Context, options Options) error {
 
             // Drain only already queued records; no timer, new channel
             // or waiting for a full group. Finite Count retains exact limits.
-            if native&&groupedOutput!=nil&&options.ObservationWriteBytes>0&&options.Count==0{
-                groupedRecords[0]=captured.Native;groupedTimes[0]=captured.At
+            if (native&&groupedOutput!=nil||candidate&&candidateGrouped!=nil)&&options.ObservationWriteBytes>0&&options.Count==0{
+                groupedRecords[0]=captured.Native;groupedTimes[0]=captured.At;groupedControls[0]=captured.Control
                 size:=1
                 drain:
                 for size<nativeGroupRecords{
                     select{
                     case next,open:=<-observations:
                         if !open{break drain}
-                        groupedRecords[size]=next.Native;groupedTimes[size]=next.At;size++
+                        groupedRecords[size]=next.Native;groupedTimes[size]=next.At;groupedControls[size]=next.Control;size++
                     default:break drain
                     }
                 }
                 started:=time.Now()
                 var written,expired int
                 var groupErr error
-                encodeBuffer,written,expired,groupErr=groupedOutput.WriteNativeObservations(groupedRecords[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
-                clear(groupedRecords[:size])
+                if candidate{
+                 encodeBuffer,written,expired,groupErr=candidateGrouped.WriteNativeV7Observations(groupedRecords[:size],groupedControls[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
+                }else{
+                 encodeBuffer,written,expired,groupErr=groupedOutput.WriteNativeObservations(groupedRecords[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
+                }
+                clear(groupedRecords[:size]);clear(groupedControls[:size])
                 if written>0{options.Metrics.addWrittenCount(written,time.Since(started));count+=written}
                 for i:=0;i<expired;i++{options.Metrics.addWriteFailure();options.Metrics.addDiscarded()}
                 if groupErr!=nil||written+expired!=size{
@@ -218,7 +232,9 @@ func Observe(parent context.Context, options Options) error {
             }
             writeStarted:=time.Now()
             var writeErr error
-            if native&&nativeOutput!=nil{
+            if candidate&&candidateOutput!=nil{
+                encodeBuffer,writeErr=candidateOutput.WriteNativeV7Observation(&captured.Native,captured.Control,captured.At,encodeBuffer)
+            }else if native&&nativeOutput!=nil{
                 encodeBuffer,writeErr=nativeOutput.WriteNativeObservation(&captured.Native,captured.At,encodeBuffer)
             }else{
                 var data []byte

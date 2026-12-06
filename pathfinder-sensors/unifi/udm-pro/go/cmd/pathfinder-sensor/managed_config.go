@@ -27,6 +27,7 @@ type managedLaneConfig struct{
 }
 type managedConfig struct{
  SensorID string `json:"sensor_id"`
+ ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
@@ -46,7 +47,13 @@ var managedStreams=managedprofile.Streams()
 func(c managedConfig) enabledStreams()[]string{return managedprofile.Enabled(c.Lanes)}
 var managedSensorID=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func managedDuration(n int64)bool{return n>=1&&n<=86400}
+func(c managedConfig) observationVersion()string{if c.ObservationSchema==""{return "6"};return c.ObservationSchema}
 func(c managedConfig) validate()error{
+ if c.observationVersion()!="6"&&c.observationVersion()!="7"{return errors.New("invalid managed observation schema")}
+ if c.observationVersion()=="7"{
+  l:=c.Lanes["observations"]
+  if l.BatchSafetyBytes==0||!l.LinkReleases||l.PipelineReleases{return errors.New("V7 candidate requires bounded linked serial custody")}
+ }
  if !managedSensorID.MatchString(c.SensorID)||c.SensorID=="not_known"||c.SensorID=="no_record"||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||c.Root=="/"||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
  len(c.Interfaces)==0||c.ObservationQueue<1||c.ObservationQueue>262144||c.PacketSocketBytes<1||c.PacketSocketBytes>128<<20||

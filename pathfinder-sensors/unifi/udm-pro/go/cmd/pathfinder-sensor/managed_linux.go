@@ -46,7 +46,7 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
   for _,l:=range lanes{err=errors.Join(err,l.writer.Close())};return nil,err
  }
  for _,stream:=range c.enabledStreams(){
-  version:="1";if stream=="observations"{version=sender.ManagedObservationVersion}else if stream=="health"{version="2"}
+  version:="1";if stream=="observations"{version=c.observationVersion()}else if stream=="health"{version="2"}
   l:=c.Lanes[stream]
   spool,err:=sender.OpenReleaseSpoolWithBudget(filepath.Join(c.Root,"release",stream),c.SensorID,stream,version,l.ReleaseBytes,budget)
   if err!=nil{return fail(err)}
@@ -61,10 +61,12 @@ func managedObserve(args []string)error{
  flags:=flag.NewFlagSet("observe-managed",flag.ContinueOnError)
  path:=flags.String("config","","managed producer JSON configuration")
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
+ candidateOnly:=flags.Bool("candidate-local-only",false,"explicit isolated V7 local custody; no network sender")
  check:=flags.Bool("check-config",false,"validate configuration and hostname without opening custody or capture sockets")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
  c,err:=loadManagedConfig(*path);if err!=nil{return err}
+ if (c.observationVersion()=="7")!=*candidateOnly{return errors.New("V7 requires explicit --candidate-local-only; V6 must not use it")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_PRODUCER_CONFIG_PASS capture=false custody=false");return nil}
@@ -146,7 +148,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }()
  }
  launch("observations",func(cctx context.Context)error{
-  return capture.Observe(cctx,capture.Options{ObservationSchema:sender.ManagedObservationVersion,Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+  return capture.Observe(cctx,capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
  })
  if conn!=nil{launch("conntrack",conn.Run)}
  if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}

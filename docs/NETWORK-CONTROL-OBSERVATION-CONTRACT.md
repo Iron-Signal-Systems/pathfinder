@@ -423,6 +423,22 @@ capture does not make a switched trunk a SPAN port. Tests cover membership
 ABI, auxdata-restored stacked VLAN ownership and schema gates. Managed V7
 publication, Wi-Fi egress binding and ARM acceptance remain pending.
 
+## Candidate managed local publication
+
+The V7 producer uses the existing active/release custody implementation,
+with observation_schema=7 and explicit --candidate-local-only. Its
+observation lane requires the bounded linked serial publication profile.
+Native single/group writes consume the same sparse extension already
+decoded by capture, reuse the coalesced writer and retain existing count,
+time, safety-byte, fsync, pressure and recovery boundaries. The active
+lane and origin bind sensor, stream and schema version; use a new private
+root, never relabel existing custody. Arbitrary JSON is refused by the
+V7 active writer. V6 remains the default. The operational sender rejects
+producer configuration specifying V7; network/container admission
+and receiver integration are not enabled by this change. No new worker,
+compression pass or queue. Actual local recovery and ARM acceptance
+remain required.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

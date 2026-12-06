@@ -76,10 +76,12 @@ func validDigest(s string) bool {
 // ManagedObservationVersion is the first managed deployment profile.
 // Historical V5 remains supported by the transport for offline replay.
 const ManagedObservationVersion = "6"
+// Local candidate custody only. Operational sender configuration remains V6.
+const CandidateObservationVersion = "7"
 
 func supported(stream,version string) bool {
     switch stream {
-    case "observations": return version=="5"||version==ManagedObservationVersion
+    case "observations": return version=="5"||version==ManagedObservationVersion||version==CandidateObservationVersion
     case "conntrack","identity": return version=="1"
     case "health": return version=="2"
     default:return false

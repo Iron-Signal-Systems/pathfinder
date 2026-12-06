@@ -19,6 +19,7 @@ func verifyProducerConfig(c Config,path string)error{
  if !info.Mode().IsRegular()||info.Size()<1||info.Size()>256<<10{return errors.New("invalid producer configuration file")}
  var producer struct{
   SensorID string `json:"sensor_id"`
+  ObservationSchema string `json:"observation_schema,omitempty"`
   Root string `json:"root"`
   MinFreeBytes uint64 `json:"min_free_bytes"`
   SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
@@ -28,6 +29,7 @@ func verifyProducerConfig(c Config,path string)error{
  if err=dec.Decode(&producer);err!=nil{return err}
  var extra any
  if err=dec.Decode(&extra);err!=io.EOF{return errors.New("trailing producer configuration")}
+ if producer.ObservationSchema!=""&&producer.ObservationSchema!="6"{return errors.New("operational sender refuses candidate observation schema")}
  if producer.SensorID!=c.SensorID||producer.Root!=c.Root||producer.MinFreeBytes!=c.MinFreeBytes||producer.SettlementReserveBytes!=c.SettlementReserveBytes||len(producer.Lanes)!=len(c.ReleaseBytes){
   return errors.New("producer/sender shared identity, root or volume policy differs")
  }
