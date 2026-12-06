@@ -446,3 +446,21 @@ fuzz lengths, verify canonical encoding and independently compare all fields
 and ordered child rows after SoR ingestion. Preserve original identity and
 custody proof; do not retire source batches on incomplete verification.
 Run existing Gateway regression and Pi ARM64 live acceptance before deployment.
+
+## Linux sender egress configuration
+
+The optional sender fields are `egress_interface` (e.g. `wlan0`) and
+`egress_dns_server` (optional numeric IP:port, e.g. the configured
+reachable DNS service). Linux binds each new TCP or DNS UDP/TCP socket
+using SO_BINDTODEVICE. Receiver delivery, including the custom verified
+TLS dialer and bulk delivery, and independent CRL acquisition share
+the same policy. Go DNS uses interface-bound sockets; a local
+resolv.conf stub may be unreachable under binding, so configure a
+reachable numeric DNS endpoint if needed. No proxy, route edits,
+static source IP or unbound fallback. Empty configuration retains
+existing UDM-Pro defaults. Interface disappearance/down state, missing
+route or bind permission causes failure and existing retry/custody
+handling applies. Pi deployment must validate actual Wi-Fi routes,
+DNS and kernel/service socket-binding permissions; no global
+capability change is made to the existing UDM unit. V7 network
+admission remains disabled. Tests are not yet executed.

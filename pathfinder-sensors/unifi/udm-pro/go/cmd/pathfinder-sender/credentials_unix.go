@@ -71,7 +71,7 @@ func loadGeneration(c Config,override []byte)(*credentialGeneration,error){
  var intermediate []byte
  if c.ReceiverIntermediates!=""{intermediate,err=readCredential(c.ReceiverIntermediates,false);if err!=nil{return nil,err}}
  if err=policy.VerifyIssuerChains(ca,intermediate);err!=nil{return nil,err}
- client,err:=sender.NewClientWithRevocation(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds),policy);if err!=nil{return nil,err}
+ client,err:=sender.NewClientWithRevocationAndEgress(c.Endpoint,c.ServerName,roots,cert,secs(c.TimeoutSeconds),policy,c.egress());if err!=nil{return nil,err}
  ctx,cancel:=context.WithCancel(context.Background())
  return &credentialGeneration{client:client,policy:policy,certHash:sha256.Sum256(certPEM),caHash:sha256.Sum256(ca),crlHash:sha256.Sum256(crl),expiry:leaf.NotAfter,ctx:ctx,cancel:cancel,caPEM:ca,crlPEM:crl,intermediatePEM:intermediate,intermediateHash:sha256.Sum256(intermediate)},nil
 }
