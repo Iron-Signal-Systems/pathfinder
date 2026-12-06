@@ -136,7 +136,7 @@ jobs:
       - name: Validate deployment shell syntax
         run: |
           set -eu
-          for f in pathfinder-backend/archive/deploy/c220/*.sh pathfinder-backend/archive/deploy/rc.d/* pathfinder-backend/correlation/deploy/rc.d/*; do sh -n "$f"; done
+          for f in pathfinder-backend/archive/deploy/c220/*.sh pathfinder-backend/archive/deploy/rc.d/* pathfinder-backend/correlation/deploy/rc.d/* pathfinder-backend/correlation/deploy/c220/*.sh; do sh -n "$f"; done
       - name: Build source-pinned FreeBSD archive test package
         run: sh pathfinder-backend/archive/deploy/c220/build-test-package.sh "$GITHUB_SHA" /tmp/pathfinder-archive-test-package
       - uses: actions/upload-artifact@v4
@@ -151,4 +151,12 @@ jobs:
         with:
           name: pathfinder-archive-live-${{ github.sha }}
           path: /tmp/pathfinder-archive-live-package/
+          if-no-files-found: error
+
+      - name: Build source-pinned native correlation acceptance package
+        run: sh pathfinder-backend/correlation/deploy/c220/build-test-package.sh "$GITHUB_SHA" /tmp/pathfinder-correlation-test-package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-correlation-test-${{ github.sha }}
+          path: /tmp/pathfinder-correlation-test-package/
           if-no-files-found: error
