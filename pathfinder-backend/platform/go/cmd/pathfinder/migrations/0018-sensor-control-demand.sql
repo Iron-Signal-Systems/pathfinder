@@ -23,6 +23,8 @@ DECLARE
  base_bound text;
  base_space text;
  leaf_oid oid;
+ message_leaf text;
+ option_leaf text;
  floor timestamptz;
  requested text[];
  declared text[];
@@ -191,6 +193,18 @@ BEGIN
   OR EXISTS(SELECT 1 FROM pg_index WHERE indrelid IN (leaf_oid,(SELECT reltoastrelid FROM pg_class WHERE oid=leaf_oid)) AND NOT indisvalid)
   THEN RAISE EXCEPTION 'control cohort index/TOAST placement mismatch %',leaf; END IF;
  END LOOP;
+ -- Recursive FKs are strictly local to the two UTC leaves. They must be
+ -- installed before any evidence enters either leaf.
+ IF 'sensor_observation_dhcp_v6'=ANY(desired) THEN
+  message_leaf:='sensor_observation_dhcp_v6_'||to_char(d,'YYYYMMDD');
+  option_leaf:='sensor_observation_dhcp_v6_option_'||to_char(d,'YYYYMMDD');
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=format('pathfinder.%I',option_leaf)::regclass AND conname='pf_dhcpv6_option_parent_local') THEN
+   EXECUTE format('ALTER TABLE pathfinder.%I ADD CONSTRAINT pf_dhcpv6_option_parent_local FOREIGN KEY (observation_at,observation_id,message_ordinal,parent_option_ordinal) REFERENCES pathfinder.%I(observation_at,observation_id,message_ordinal,option_ordinal) ON DELETE RESTRICT',option_leaf,option_leaf);
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=format('pathfinder.%I',message_leaf)::regclass AND conname='pf_dhcpv6_relay_parent_local') THEN
+   EXECUTE format('ALTER TABLE pathfinder.%I ADD CONSTRAINT pf_dhcpv6_relay_parent_local FOREIGN KEY (observation_at,observation_id,parent_message_ordinal,parent_option_ordinal) REFERENCES pathfinder.%I(observation_at,observation_id,message_ordinal,option_ordinal) DEFERRABLE INITIALLY DEFERRED',message_leaf,option_leaf);
+  END IF;
+ END IF;
  INSERT INTO pathfinder.sensor_control_cohort(cohort_day,members) VALUES (d,desired)
  ON CONFLICT (cohort_day) DO UPDATE SET members=excluded.members
  WHERE pathfinder.sensor_control_cohort.members IS DISTINCT FROM excluded.members;
