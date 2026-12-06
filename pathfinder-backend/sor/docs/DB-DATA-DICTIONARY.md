@@ -1,6 +1,6 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`, plus unregistered candidate migrations 0015–0016 (not deployed). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
+**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`, plus unregistered candidate migrations 0015–0017 (not deployed). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
 **Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0016 unregistered candidate steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
@@ -1255,3 +1255,12 @@ These tables are sparse typed children of the existing observation key. The cont
 | `requested_options` | `integer[]` | Nullable | Ordered requested option codes; NULL represents omitted list |
 | `child_count` | `integer` | Required | Number of immediate nested options; zero represents omitted list |
 | `relay_message_present` | `boolean` | Required | Nested relay message presence |
+
+### `pathfinder.sensor_control_cohort` — migration 0017
+
+Maintenance metadata, one row per provisioned UTC day; not an observation or writer target. Membership is changed atomically with partition provisioning.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `cohort_day` | `date` | Required | UTC observation cohort date |
+| `members` | `text[]` | Required | Ordered explicitly provisioned control parent names |

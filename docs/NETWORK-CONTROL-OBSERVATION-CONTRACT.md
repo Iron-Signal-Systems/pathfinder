@@ -385,6 +385,28 @@ prove FK/index/TOAST handling and the admission floor. Do not run old
 retention executors against V7 evidence. No expiration or tier movement
 is authorized or performed here.
 
+## Sparse control cohort provisioning
+
+The daily full-roster count is an upper bound, not a target. Migration
+0017 adds one maintenance-only membership row per explicitly provisioned
+UTC day. The candidate provisioning script accepts an explicit list of
+required typed tables, closes it under FK dependencies (including the
+DHCPv6 relay cycle), creates only missing requested partitions and
+updates membership atomically. Existing declared/catalog discrepancies
+fail closed; a lost leaf is never silently replaced. No default partition,
+per-packet DDL or independent policy is introduced. The Go helper can
+derive a bounded per-day demand hint from an already-projected window,
+using the same microsecond rounding as binary COPY. This is not a new
+mandatory hot-path scan. The future maintenance handoff must retain
+originals and retry whole transactions for missing partitions, and
+provision known common tables ahead of time to avoid avoidable rollback.
+The existing V6 inventory/move/expiry implementation still needs merged
+manifest-aware logic, a durable activation boundary and tested FK-safe
+retirement. A missing manifest must not be interpreted as an empty V7
+day after activation. The 3420 full-roster leaf count remains the
+worst-case planning figure; no actual savings are claimed until measured.
+No migration, DDL or live sensor admission has been executed.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

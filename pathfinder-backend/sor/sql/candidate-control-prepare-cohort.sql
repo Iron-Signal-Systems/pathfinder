@@ -1,12 +1,14 @@
 -- Candidate extension provisioning only. No activation, movement or expiry.
--- psql -X -1 -v ON_ERROR_STOP=1 -v day=YYYY-MM-DD -v fast_space=NAME -f ...
+-- psql -X -1 -v ON_ERROR_STOP=1 -v day=YYYY-MM-DD -v fast_space=NAME -v members='sensor_observation_lldp,sensor_observation_lldp_tlvs' -f ...
+-- members is an explicit comma-separated roster (empty string allowed).
 SET LOCAL timezone='UTC';
 SET LOCAL datestyle='ISO, YMD';
 SET LOCAL search_path=pg_catalog,pg_temp;
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='60s';
 SELECT set_config('pathfinder.control_cohort_day', :'day',true),
-       set_config('pathfinder.control_cohort_fast_space', :'fast_space',true);
+       set_config('pathfinder.control_cohort_fast_space', :'fast_space',true),
+       set_config('pathfinder.control_cohort_members', :'members',true);
 DO $cohort$
 DECLARE
  d date := current_setting('pathfinder.control_cohort_day')::date;
@@ -22,6 +24,11 @@ DECLARE
  base_space text;
  leaf_oid oid;
  floor timestamptz;
+ requested text[];
+ declared text[];
+ actual text[];
+ desired text[];
+ missing_manifest boolean;
  table_roster text[] := ARRAY[
   'sensor_observation_control',
   'sensor_observation_vlan_tag',
@@ -81,7 +88,85 @@ BEGIN
  IF base_bound<>format('FOR VALUES FROM (%L) TO (%L)',lo,hi) OR base_space<>sp
  THEN RAISE EXCEPTION 'base bounds or FAST tablespace mismatch'; END IF;
  EXECUTE format('LOCK TABLE ONLY pathfinder.%I IN SHARE UPDATE EXCLUSIVE MODE',base_name);
- FOREACH tbl IN ARRAY table_roster LOOP
+ -- One membership record per day. An absent record is only a new day
+ -- if no candidate leaves already exist. Missing declared leaves or extra
+ -- leaves are drift, not safe to recreate automatically.
+ requested:=string_to_array(current_setting('pathfinder.control_cohort_members'),',');
+ IF requested IS NULL OR cardinality(requested)>34 OR EXISTS(
+  SELECT 1 FROM unnest(requested) AS x(n) WHERE n IS NULL OR NOT n=ANY(table_roster)
+ ) THEN RAISE EXCEPTION 'invalid requested control roster'; END IF;
+ SELECT members INTO declared FROM pathfinder.sensor_control_cohort WHERE cohort_day=d FOR UPDATE;
+ missing_manifest:=NOT FOUND;
+ IF missing_manifest THEN declared:=ARRAY[]::text[]; END IF;
+
+ -- Catalog identity/bounds are checked independently of leaf names.
+ -- Any default, nested, detached-pending or overlapping nonexact child
+ -- blocks provisioning rather than silently hiding historical data.
+ IF EXISTS (
+ SELECT 1 FROM pg_inherits h JOIN pg_class p ON p.oid=h.inhparent
+ JOIN pg_class c ON c.oid=h.inhrelid
+ WHERE p.relnamespace='pathfinder'::regnamespace AND p.relname::text=ANY(table_roster)
+ AND (c.relkind<>'r' OR c.relnamespace<>p.relnamespace OR h.inhdetachpending
+ OR pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$)
+ ) THEN RAISE EXCEPTION 'unclassified control partition blocks provisioning'; END IF;
+ WITH leaves AS (
+ SELECT p.relname::text parent,c.relname::text leaf,
+ regexp_match(pg_get_expr(c.relpartbound,c.oid),$re$^FOR VALUES FROM \('([^']+)'\) TO \('([^']+)'\)$re$) b
+ FROM pg_inherits h JOIN pg_class p ON p.oid=h.inhparent JOIN pg_class c ON c.oid=h.inhrelid
+ WHERE p.relnamespace='pathfinder'::regnamespace AND p.relname::text=ANY(table_roster)
+ ), overlaps AS (
+ SELECT parent,leaf,b FROM leaves WHERE b[1]::timestamptz<hi AND b[2]::timestamptz>lo
+ )
+ SELECT coalesce(array_agg(parent ORDER BY array_position(table_roster,parent)),ARRAY[]::text[])
+ INTO actual FROM overlaps;
+ IF declared IS DISTINCT FROM actual THEN RAISE EXCEPTION 'control cohort membership drift: %',d; END IF;
+
+ -- Recursively close the requested set under the exact FK dependencies.
+ -- UNION (not UNION ALL) terminates the deliberate DHCPv6 cycle.
+ WITH RECURSIVE deps(child,parent) AS (VALUES
+    ('sensor_observation_vlan_tag','sensor_observation_control'),
+    ('sensor_observation_fragment','sensor_observation_control'),
+    ('sensor_observation_stp','sensor_observation_control'),
+    ('sensor_observation_stp_mstp_instances','sensor_observation_stp'),
+    ('sensor_observation_cdp','sensor_observation_control'),
+    ('sensor_observation_cdp_tlvs','sensor_observation_cdp'),
+    ('sensor_observation_cdp_tlvs_addresses','sensor_observation_cdp_tlvs'),
+    ('sensor_observation_lldp','sensor_observation_control'),
+    ('sensor_observation_lldp_tlvs','sensor_observation_lldp'),
+    ('sensor_observation_dhcp_v4','sensor_observation_control'),
+    ('sensor_observation_dhcp_v4_options','sensor_observation_dhcp_v4'),
+    ('sensor_observation_nd','sensor_observation_control'),
+    ('sensor_observation_nd_options','sensor_observation_nd'),
+    ('sensor_observation_eapol','sensor_observation_control'),
+    ('sensor_observation_radius','sensor_observation_control'),
+    ('sensor_observation_radius_attributes','sensor_observation_radius'),
+    ('sensor_observation_llmnr','sensor_observation_control'),
+    ('sensor_observation_llmnr_questions','sensor_observation_llmnr'),
+    ('sensor_observation_llmnr_records','sensor_observation_llmnr'),
+    ('sensor_observation_llmnr_records_nb_addresses','sensor_observation_llmnr_records'),
+    ('sensor_observation_nbns','sensor_observation_control'),
+    ('sensor_observation_nbns_questions','sensor_observation_nbns'),
+    ('sensor_observation_nbns_records','sensor_observation_nbns'),
+    ('sensor_observation_nbns_records_nb_addresses','sensor_observation_nbns_records'),
+    ('sensor_observation_eigrp','sensor_observation_control'),
+    ('sensor_observation_eigrp_tlvs','sensor_observation_eigrp'),
+    ('sensor_observation_ospf','sensor_observation_control'),
+    ('sensor_observation_igmp','sensor_observation_control'),
+    ('sensor_observation_igmp_groups','sensor_observation_igmp'),
+    ('sensor_observation_lacp','sensor_observation_control'),
+    ('sensor_observation_lacp_tlvs','sensor_observation_lacp'),
+    ('sensor_observation_dhcp_v6','sensor_observation_control'),
+    ('sensor_observation_dhcp_v6','sensor_observation_dhcp_v6_option'),
+    ('sensor_observation_dhcp_v6_option','sensor_observation_dhcp_v6')
+ ), need(n) AS (
+ SELECT unnest(declared||requested)
+ UNION
+ SELECT deps.parent FROM need JOIN deps ON deps.child=need.n
+ )
+ SELECT coalesce(array_agg(n ORDER BY array_position(table_roster,n)),ARRAY[]::text[])
+ INTO desired FROM need;
+ IF NOT declared <@ desired THEN RAISE EXCEPTION 'cannot remove membership by provisioning'; END IF;
+ FOREACH tbl IN ARRAY desired LOOP
   parent_oid:=format('pathfinder.%I',tbl)::regclass;
   IF (SELECT relkind FROM pg_class WHERE oid=parent_oid)<>'p' THEN RAISE EXCEPTION 'unpartitioned control table %',tbl; END IF;
   EXECUTE format('LOCK TABLE ONLY pathfinder.%I IN SHARE UPDATE EXCLUSIVE MODE',tbl);
@@ -105,6 +190,8 @@ BEGIN
   OR EXISTS(SELECT 1 FROM pg_index WHERE indrelid IN (leaf_oid,(SELECT reltoastrelid FROM pg_class WHERE oid=leaf_oid)) AND NOT indisvalid)
   THEN RAISE EXCEPTION 'control cohort index/TOAST placement mismatch %',leaf; END IF;
  END LOOP;
+ INSERT INTO pathfinder.sensor_control_cohort(cohort_day,members) VALUES (d,desired)
+ ON CONFLICT (cohort_day) DO UPDATE SET members=excluded.members;
 END
 $cohort$;
 SELECT 'CONTROL_COHORT_PREPARED_CANDIDATE_ONLY' AS result;
