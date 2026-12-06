@@ -85,3 +85,10 @@ jobs:
           pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='retention.invalid'"
           cutover
           pg -c "DO \$\$ BEGIN IF (SELECT relkind FROM pg_class WHERE oid='pathfinder.sensor_observation'::regclass)<>'p' OR (SELECT count(*) FROM pathfinder.sensor_observation)<>2 OR (SELECT count(*) FROM pathfinder_retention_previous.sensor_observation)<>2 OR NOT has_table_privilege('pathfinder_app','pathfinder.sensor_observation','INSERT') OR has_table_privilege('pathfinder_app','pathfinder_retention_previous.sensor_observation','INSERT') THEN RAISE EXCEPTION 'cutover data or grants mismatch'; END IF; END \$\$;"
+          docker exec -u 0 "$PG_CONTAINER" sh -c 'mkdir /retention-warm /retention-cold && chown postgres:postgres /retention-warm /retention-cold && chmod 700 /retention-warm /retention-cold'
+          pg -c "CREATE TABLESPACE pf_retention_fixture_warm LOCATION '/retention-warm'"
+          pg -c "CREATE TABLESPACE pf_retention_fixture_cold LOCATION '/retention-cold'"
+          for target in pf_retention_fixture_warm pf_retention_fixture_cold; do
+            pg -1 -v day=2026-12-06 -v target="$target" -f - < pathfinder-backend/sor/sql/retention-move-fixture.sql
+            pg -c "DO \$\$ BEGIN IF (SELECT count(*) FROM pathfinder.sensor_observation)<>2 OR (SELECT count(*) FROM pathfinder.sensor_dns_question)<>1 OR (SELECT count(*) FROM pathfinder.sensor_dns_record)<>1 THEN RAISE EXCEPTION 'movement row count mismatch'; END IF; END \$\$;"
+          done
