@@ -8,7 +8,7 @@ import (
  "time"
 )
 
-const runtimeFixture=`{"retention":{"fast_days":2,"warm_cutoff_days":7,"cold_expiration_enabled":true,"cold_expiration_days":90},"ready_dir":"/mnt/pathfinder-v6-ready","socket":"/tmp","role":"postgres","fast_tablespace":"pg_default","warm_tablespace":"pf_warm","cold_tablespace":"pf_cold","ahead_days":2,"max_moves_per_pass":1,"batch_limit":100,"interval":"10m","pass_timeout":"5m"}`
+const runtimeFixture=`{"retention":{"fast_days":2,"warm_cutoff_days":7,"cold_expiration_enabled":true,"cold_expiration_days":90},"ready_dir":"/mnt/pathfinder-v6-ready","socket":"/tmp","role":"postgres","fast_tablespace":"pg_default","warm_tablespace":"pf_warm","cold_tablespace":"pf_cold","ahead_days":2,"max_moves_per_pass":1,"batch_limit":100,"correlation_batches_per_pass":16,"interval":"10m","pass_timeout":"5m"}`
 
 func TestRuntimeConfig(t *testing.T){
  r,s,i,d,e:=ParseRuntime([]byte(runtimeFixture))
