@@ -8,6 +8,12 @@ fail(){ echo "CORRELATION_C220_TEST_FAIL: $*" >&2; exit 1; }
 [ "$#" = 4 ] || [ "$#" = 5 ] || fail "usage: run-isolated.sh PACKAGE SOURCE_SHA MANIFEST_SHA RUN_ID [TEMPLATE_SNAPSHOT]"
 pkg=$1; commit=$2; manifest=$3; id=$4
 template=${5:-fast/jails/templates/15.1-RELEASE@p6-20261114}
+profile=${CORRELATION_PROFILE:-rp1}
+case "$profile" in
+ rp1) originals=16; records=5000; trial_workers="1 2"; mixed=false;;
+ rp2) originals=200; records=5000; trial_workers="1 2 4"; mixed=true;;
+ *) fail "unknown benchmark profile";;
+esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
 case "$id" in ''|*[!a-z0-9_]*) fail "run ID must be lowercase letters, digits or underscore";; esac
 [ "${#id}" -le 16 ] || fail "run ID too long"
@@ -107,8 +113,8 @@ SQL
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0001-catalog.sql
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0002-ingester-role.sql
 # Use fixed-size bounded inputs in this first baseline. No live receiver.
-originals=16; records=5000; expected=$((originals+1)); total=$((originals*records+1))
-jexec "$jname" env PGHOST=/mnt/archive-warm/socket PGPORT=55432 PGDATABASE="$db" PGUSER=pathfinder_archive_ingester PGSSLMODE=disable FIXTURE_ORIGINALS="$originals" FIXTURE_RECORDS="$records" /bin/sh /opt/archive-test-package/seed-archive.sh /opt/archive-test-package/bin "/mnt/archive-fast/$jname" "/mnt/archive-cold/$jname" "$db"
+expected=$((originals+1)); total=$((originals*records+1))
+jexec "$jname" env PGHOST=/mnt/archive-warm/socket PGPORT=55432 PGDATABASE="$db" PGUSER=pathfinder_archive_ingester PGSSLMODE=disable FIXTURE_PROFILE="$profile" FIXTURE_ORIGINALS="$originals" FIXTURE_RECORDS="$records" /bin/sh /opt/archive-test-package/seed-archive.sh /opt/archive-test-package/bin "/mnt/archive-fast/$jname" "/mnt/archive-cold/$jname" "$db"
 psql_test -d "$db" -Atqc "SELECT count(*)||':'||sum(record_count) FROM archive_catalog.archive_original" | grep -qx "$expected:$total" || fail "catalog fixture count"
 psql_test -d postgres <<SQL
 CREATE ROLE pathfinder_archive_correlation_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -120,7 +126,7 @@ SQL
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0003-correlation-discovery.sql
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0004-correlation-reader.sql
 # Separate test databases on the same disposable PG instance, never live.
-for workers in 1 2; do
+for workers in $trial_workers; do
  target="pathfinder_correlation_test_${id}_w$workers"
  psql_test -d postgres -c "CREATE DATABASE $target OWNER pathfinder_correlation_owner"
  psql_test -d postgres -c "REVOKE ALL ON DATABASE $target FROM PUBLIC; GRANT CONNECT,TEMP ON DATABASE $target TO pathfinder_correlation_runtime; GRANT CONNECT ON DATABASE $target TO pathfinder_correlation_reader"
@@ -158,7 +164,7 @@ stop_trial(){
 }
 trap 'stop_trial' EXIT
 trap 'exit 1' INT TERM
-for workers in 1 2; do
+for workers in $trial_workers; do
  target="pathfinder_correlation_test_${id}_w$workers"
  cat > "$jr$config" <<JSON
 {"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers}
@@ -184,6 +190,7 @@ JSON
    case "$pid" in ''|*[!0-9]*) fail "invalid running identity";; esac
    ps -p "$pid" -o pid,pcpu,rss,time,comm >> "$warm/correlation-w$workers.samples" 2>/dev/null || true
   fi
+  jexec "$jname" /bin/ps -ax -o pid,pcpu,rss,time,comm | awk 'NR==1 || $NF ~ /postgres/' >> "$warm/correlation-w$workers.postgres.samples" || true
   sleep 1
  done
  elapsed=$(($(date +%s)-start))
@@ -192,13 +199,16 @@ JSON
  jexec "$jname" /bin/kill -TERM "$pid"
  wait "$supervisor" || fail "correlation did not stop cleanly"
  supervisor=''
- psql_test -d "$target" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
+ psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
  after=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
  wal_after=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
  echo "CORRELATION_WAL cluster_wal_bytes_delta=$((wal_after-wal_before))"
  psql_test -d "$target" -c 'SELECT blks_read,blks_hit,temp_files,temp_bytes,deadlocks FROM pg_stat_database WHERE datname=current_database()'
  echo "CORRELATION_TRIAL workers=$workers records=$total elapsed_seconds=$elapsed database_growth_bytes=$((after-before))"
  awk -v n="$total" -v s="$elapsed" 'BEGIN{if(s>0)printf "CORRELATION_RATE records_per_second=%.2f (1s completion sampling)\n",n/s;else print "CORRELATION_RATE below_timer_resolution"}'
+ ns=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{for(i=1;i<=NF;i++)if($i~/^elapsed_ns=/){split($i,a,"=");if(a[2]+0>m)m=a[2]+0}} END{printf "%.0f",m}' "$warm/correlation-w$workers.log")
+ [ "$ns" -gt 0 ] || fail "missing monotonic completion time"
+ awk -v n="$total" -v ns="$ns" 'BEGIN{printf "CORRELATION_MONOTONIC records=%d elapsed_ns=%.0f records_per_second=%.2f\\n",n,ns,n*1e9/ns}'
  tail -n 25 "$warm/correlation-w$workers.log"
  # A second startup against the already projected DB must not change counts.
  rm -f "$runpid"
@@ -210,9 +220,9 @@ JSON
  jexec "$jname" /bin/kill -TERM "$pid"
  wait "$supervisor" || fail "restart stop failed"
  supervisor=''
- psql_test -d "$target" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
+ psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
 done
 zfs list -o name,used,avail,mountpoint "$jds" "fast/$jname" "work/$jname" "cold/$jname"
-echo "CORRELATION_C220_FUNCTIONAL_PASS source=$commit jail=$jname records=$total"
-echo "Synthetic low-cardinality evidence, simulated B, warm-cache order bias; not live or sustained capacity acceptance."
+echo "CORRELATION_C220_FUNCTIONAL_PASS source=$commit jail=$jname profile=$profile records=$total"
+echo "Synthetic evidence, simulated B, warm-cache order bias; not live or sustained capacity acceptance."
 echo "Test jail, cluster, and quota-bounded datasets retained; no boot or live configuration changed."
