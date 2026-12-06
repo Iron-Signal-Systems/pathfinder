@@ -102,7 +102,7 @@ AS $extract$
   WHERE lower(s.dns_message_type)='response' AND d.section='answer' AND upper(d.record_class)='IN'
    AND ((upper(d.record_type)='A' AND family(parsed.ip)=4) OR (upper(d.record_type)='AAAA' AND family(parsed.ip)=6))
  )
- SELECT date_bin('1 hour',r.observed_at,'1970-01-01 00:00:00+00'::timestamptz),
+ SELECT to_timestamp((floor(r.observed_at_ns::numeric/3600000000000)*3600)::double precision),
   r.sensor_id,r.interface_name,r.interface_index,r.vlan_id,r.kind,r.name,r.ip,
   count(*),min(r.observed_at_ns),max(r.observed_at_ns)
  FROM relationships r WHERE r.name IS NOT NULL AND r.ip IS NOT NULL
