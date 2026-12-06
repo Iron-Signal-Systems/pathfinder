@@ -145,6 +145,23 @@ bridge/internal cost/hops and ordered MST instance fields. Unknown versions
 and extensions remain explicit. These are standalone implementations;
 dispatch, complete wire admission and exact SoR verification remain open.
 
+## Shared frame dispatch
+
+The candidate common dispatcher selects the protocol from Ethernet/LLC/SNAP,
+IP protocol and transport ports. It preserves ordered VLAN TPID/TCI words
+(including priority and DEI), bounds IEEE 802.3 data by declared length,
+validates IP/UDP/TCP boundaries and traverses bounded IPv6 extension chains.
+Non-atomic fragments are marked unsupported without application decoding;
+no IP or TCP reassembly, jumbogram handling or encrypted payload inspection
+is introduced. UDP ports are a selection hint, not proof of protocol validity.
+TCP LLMNR supports a single complete framed message. Unsupported stacked-tag
+depth and extension depth are explicit. The sensor exposes a candidate
+FrameWithProtocols entry point retaining the existing generic V6 evidence
+and independent typed extension view. The deployed capture path still calls
+FrameV6 only: enabling unadmitted data would silently lose it at serialization.
+No production packet-processing overhead is introduced by this step.
+Canonical wire encoding and backend admission are the next gates.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
