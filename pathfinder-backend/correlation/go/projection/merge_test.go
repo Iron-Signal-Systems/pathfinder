@@ -52,10 +52,17 @@ func TestAtomicMergeIntegration(t *testing.T){
  if e=db.QueryRow(ctx,"SELECT (SELECT count(*) FROM correlation.projected_original),(SELECT count(*) FROM correlation.original_contribution),(SELECT count(*) FROM correlation.pending_original),(SELECT count(*) FROM correlation.relationship)").Scan(&projected,&contrib,&pending,&rels);e!=nil||projected!=2||contrib!=2||pending!=2||rels!=1{t.Fatal(projected,contrib,pending,rels,e)}
  // Retry the failed original with a distinct key. No stale staged rows
  // may survive rollback or leak from the previous successful original.
- retry:=first;retry.Rows=append([]Row(nil),first.Rows...);retry.Rows[0].Name="different.example"
+ retry:=first;retry.Rows=append([]Row(nil),first.Rows...)
+ // Same name/kind with different full scope and address must not alias.
+ otherScope:=first.Rows[0];otherScope.VLAN=21
+ otherIP:=first.Rows[0];otherIP.IP="192.0.2.5"
+ retry.Rows=append(retry.Rows,otherScope,otherIP)
  if changed,e:=MergeWithStageAnalysis(ctx,db,3,pins[2],retry,false);e!=nil||!changed{t.Fatal(changed,e)}
  assertStage()
- if e=db.QueryRow(ctx,"SELECT count(*) FROM correlation.original_contribution WHERE discovery_id=3").Scan(&contrib);e!=nil||contrib!=1{t.Fatal(contrib,e)}
+ if e=db.QueryRow(ctx,`SELECT count(*) FROM correlation.original_contribution c JOIN correlation.relationship r USING(relationship_id)
+ WHERE c.discovery_id=3 AND r.sensor_id='sensor-a' AND r.interface_name='eth0' AND r.interface_index=2
+ AND r.kind='sni_destination' AND r.name='example.com'
+ AND (r.vlan,host(r.ip)) IN ((20,'192.0.2.4'),(21,'192.0.2.4'),(20,'192.0.2.5'))`).Scan(&contrib);e!=nil||contrib!=3{t.Fatal(contrib,e)}
  // Zero matches are covered observations, not missing evidence.
  empty:=Result{Records:2,Coverage:"supported",Rows:[]Row{}}
  if changed,e:=Merge(ctx,db,4,pins[3],empty);e!=nil||!changed{t.Fatal(changed,e)}
