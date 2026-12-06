@@ -1,0 +1,140 @@
+name: Pathfinder sensor and sender
+on:
+  push:
+    branches: [main]
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sensor-contract:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Shared wire contract (standalone module)
+        working-directory: pathfinder-framework/go
+        run: |
+          GOWORK=off go test ./...
+          GOWORK=off go test -race ./...
+          GOWORK=off go vet ./...
+          GOWORK=off go test -run '^$' -bench BenchmarkAppendCanonical -benchmem -benchtime=500ms ./wire/observationv6
+          GOWORK=off go test -run '^$' -fuzz FuzzAppendCanonicalString -fuzztime=5s ./wire/observationv6
+          GOWORK=off go test -run '^$' -fuzz FuzzPlainWireDecoder -fuzztime=10s ./wire/observationv6
+          GOWORK=off go test -run '^$' -fuzz FuzzResolvedDecoderMatchesOracle -fuzztime=15s ./wire/observationv6
+          GOWORK=off go test -run '^$' -bench BenchmarkIndependentResolved -benchmem -benchtime=500ms ./wire/observationv6
+          GOWORK=off go test -run '^$' -bench BenchmarkPlainWireDecode -benchmem -benchtime=500ms ./wire/observationv6
+      - name: Receiver and SoR shared contract tests
+        working-directory: .
+        run: |
+          (cd pathfinder-backend/receiver/go && GOWORK=off go test -race ./...)
+          (cd pathfinder-backend/sor/go && GOWORK=off go test -race ./...)
+          (cd pathfinder-backend/sor/go && GOWORK=off go test -run '^$' -bench BenchmarkNativeObservationProjectionV5V6 -benchmem -benchtime=200ms ./sensorsor)
+      - run: go test -v ./internal/observationv6
+      - name: Native packet decode equivalence and allocation benchmark
+        run: |
+          go test -run TestNativeFrameEquivalence ./internal/decode
+          go test -run '^$' -fuzz FuzzNativeFrameEquivalence -fuzztime=10s ./internal/decode
+          go test -run '^$' -bench 'BenchmarkNativeFrame|BenchmarkFrameToJSON' -benchmem -benchtime=500ms ./internal/decode
+      - run: go test -run '^$' -bench BenchmarkObservationEncoding -benchmem -benchtime=200ms ./internal/observationv6
+      - name: Unprivileged unit and race tests
+        run: |
+          set -euo pipefail
+          packages="$(go list ./... | grep -v '/internal/interfaces$')"
+          go test $packages
+          go test -race $packages
+      - name: Interface discovery and VLAN tests with native read permissions
+        run: |
+          sudo -n "$(command -v go)" test ./internal/interfaces
+          sudo -n "$(command -v go)" test -race ./internal/interfaces
+      - run: go vet ./...
+      - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
+      - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/pathfinder-sender
+      - name: Actual sensor sender to backend READY integration
+        run: |
+          set -euo pipefail
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          go test -race -c -o "$build_dir/sender.test" ./internal/sender
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
+          PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -race -count=1 -v ./sensorreceiver -run '^TestExternalSenderIntegration$'
+      - name: Non-race isolated sender comparison
+        run: |
+          set -euo pipefail
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          go test -c -o "$build_dir/sender.test" ./internal/sender
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
+          PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -count=1 -v ./sensorreceiver -run '^TestExternalSenderIntegration$'
+      - name: Extended rotated three-mode sender comparison
+        run: |
+          set -euo pipefail
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          go test -c -o "$build_dir/sender.test" ./internal/sender
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
+          PATHFINDER_TEST_COMPARISON_PROFILE=extended PATHFINDER_SENDER_TEST_BINARY="$build_dir/sender.test" go test -count=1 -v ./sensorreceiver -run '^TestExternalSenderIntegration$'
+      - name: Build isolated ARM64 deployment package
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          cd ..
+          sh -n deploy/build-package.sh
+          sh -n deploy/install-services.sh
+          sh -n deploy/discover-target.sh
+          git worktree add --detach "$stage/source" "$GITHUB_SHA"
+          cd "$stage/source/pathfinder-sensors/unifi/udm-pro"
+          sh deploy/build-package.sh "$stage/package"
+          cd "$stage/package"
+          sha256sum -c SHA256SUMS
+          file bin/pathfinder-sensor bin/pathfinder-sender
+          grep -Fx "SOURCE_COMMIT=$GITHUB_SHA" BUILD-INFO
+          grep -Fx "TARGET=linux/arm64" BUILD-INFO
+      - name: Verify paired deployment example configuration
+        working-directory: pathfinder-sensors/unifi/udm-pro
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = json.loads(Path("deploy/producer.example.json").read_text())
+          s = json.loads(Path("deploy/sender.example.json").read_text())
+          for key in ("sensor_id", "root", "min_free_bytes", "settlement_reserve_bytes"):
+              assert p[key] == s[key], key
+          assert {k: v["release_bytes"] for k, v in p["lanes"].items()} == s["release_bytes"]
+          assert len(p["lanes"]) == 4
+          PY
+      - name: Isolated installer failure injection
+        working-directory: pathfinder-sensors/unifi/udm-pro
+        run: python3 deploy/test_installer.py
+
+  sensor-package:
+    runs-on: ubuntu-24.04
+    needs: [sensor-contract]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Build source-pinned sensor package
+        working-directory: pathfinder-sensors/unifi/udm-pro
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/pathfinder-sensor-package"
+          sh deploy/build-package.sh "$stage"
+          tar -C "$stage" -czf "$RUNNER_TEMP/udm.tar.gz" .
+          sha256sum "$RUNNER_TEMP/udm.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-sensor-${{ github.sha }}
+          path: ${{ runner.temp }}/udm.tar.gz
+          if-no-files-found: error

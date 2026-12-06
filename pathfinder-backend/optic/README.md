@@ -1,0 +1,20 @@
+# Pathfinder OPTIC
+
+Independent pre-release Operational Threat Intelligence Engine on `dev/optic-engine-20261205`. No direct evidence SoR access. Not deployed or accepted.
+
+- [Architecture and current implementation](docs/OPTIC-ARCHITECTURE.md)
+- [Foundation configuration](docs/examples/optic-foundation.json)
+- Go packages: `go/internal/`.
+- Migrations and rollback-only fixtures: `go/internal/migrations/`.
+
+## Independent validation
+
+From `pathfinder-backend/optic/go`, with Go 1.27.4 and native `zstd`:
+
+```sh
+GOWORK=off go test -race -count=1 ./...
+GOWORK=off go vet ./...
+GOWORK=off CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build ./...
+```
+
+The independent branch workflow tests migrations 0001–0005 in disposable PostgreSQL 18. Run the revision 2 constraint fixture before migration 0003 and the revision 5 journal fixture after migration 0005. No C220 or SoR access. There is no runtime executable or deployment package yet. Driver wiring, startup recovery, provider provisioning and full acceptance remain pending.

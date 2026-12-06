@@ -2,29 +2,17 @@
 
 Pathfinder is pre-release and under active development.
 
-This roadmap was reset on **2026-09-15** after the UniFi UDM-Pro sensor demonstrated that Pathfinder can preserve useful network observations with enough historical context to support threat-intelligence correlation.
+The roadmap defines current implementation and remaining acceptance work. The evidence backend is separate from downstream threat intelligence, interpretation and reporting. Sensor readiness is evaluated independently.
 
-The reset does **not** discard Phase 0 or completed Phase 1 work.
+## Current backend milestone
 
-It changes the implementation priority from building the object model in isolation to proving Pathfinder's complete operational-intelligence loop:
+The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
 
-```text
-threat intelligence
-        +
-actual observations
-        |
-        v
-correlation
-        |
-        v
-applicability
-        |
-        v
-assessment
-        |
-        v
-historical reprocessing
-```
+## Current sensor and intelligence workstreams
+
+- **Managed UDM-Pro sensor and sender:** integrated and CI-accepted in main. Independent observations, conntrack, identity and health lanes publish durable releases; the sender compresses and ships with authenticated receipt settlement. Device acceptance is independent; Gateway live development evidence is recorded in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The documented live Gateway profile uses observation write coalescing and one-second release discovery. These improvements are integrated in main and pass repository CI; full device and production acceptance remain separate.
+- **OPTIC:** independent development on `dev/optic-engine-20261205`. Dedicated jail, PostgreSQL instance and warm storage are the intended boundaries. Do not merge or relocate its work as part of documentation or evidence-backend changes. Existing CISA KEV foundation is retained; it is not an operational OPTIC deployment.
+- **Verified evidence projection:** planned, not deployed. Publish only independently verified evidence with provenance, coverage and freshness; no direct query/reporting access to the ingest SoR. Correlation, assessment and operator query services remain downstream.
 
 ## Product Objective
 
@@ -83,14 +71,14 @@ FreeBSD deployment foundation
 one validated external collector
 ```
 
-None of that is reset.
+These are current foundation capabilities and contracts.
 
 ## Governing Architecture
 
 Current implementation is governed by:
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 Existing Phase 0 documents remain semantic contracts unless explicitly reconciled by a later committed contract.
@@ -178,70 +166,13 @@ Sighting != compromise
 Sighting != attribution
 ```
 
-### 1.8 Sensor Ingestion Contract
+### 1.8 Sensor Ingestion Contract — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Define and implement the authenticated sensor-to-Pathfinder delivery boundary.
+Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody, exact original replay and durable receipt. See [receiver contract](pathfinder-backend/receiver/docs/SENSOR-RECEIVER.md).
 
-The contract must establish:
+### 1.9 Sensor Evidence SoR — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-```text
-sensor identity
-schema version
-batch identity
-record identity
-event time
-receipt time
-idempotent delivery
-replay behavior
-acknowledgement semantics
-partial/failure behavior
-coverage/health metadata
-original observation preservation
-processing lineage
-```
-
-Machine-to-machine direction prefers mTLS with narrow sensor identities.
-
-A valid sensor identity establishes who submitted the observation. It does not prove the observation's interpretation.
-
-See [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md).
-
-### 1.9 Sensor Observation Store
-
-Implement the server-side store optimized for high-volume sensor observations.
-
-Initial observation classes:
-
-```text
-sensor identity
-endpoint identity
-IPv4 / IPv6 communication
-protocol
-source/destination port
-interface/vantage
-DNS observation
-TLS SNI observation
-NAT/path correlation
-conntrack context
-event time
-sensor health
-coverage state
-```
-
-The sensor observation store remains semantically separate from the threat-intelligence source store.
-
-Normal historical operator queries should target this indexed store rather than repeatedly scanning compressed sensor-local rings.
-
-The sensor-local ring remains valuable for:
-
-```text
-delivery resilience
-short-term source record
-sensor diagnostics
-collector validation
-troubleshooting
-reconciliation after delivery failure
-```
+Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md). Reporting and correlation use separately governed projections; never query the ingest SoR for operator reporting. Complete the remaining [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
 
 ### 1.10 High-Context Network Intelligence Source
 

@@ -1,0 +1,60 @@
+name: Pathfinder OPTIC independent acceptance gates
+on:
+  push:
+    branches: ['dev/optic-engine-20261205']
+    paths: ['pathfinder-backend/optic/**', '.github/workflows/pathfinder-optic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  optic-go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/optic/go/go.mod
+          cache: false
+      - name: Native compression dependency
+        run: |
+          command -v zstd || (sudo apt-get update && sudo apt-get install -y zstd)
+          zstd --version
+      - name: Module tests and FreeBSD build
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          set -eu
+          export GOWORK=off
+          go test -race -count=1 ./...
+          go vet ./...
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
+  optic-postgres18:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable OPTIC database
+        run: |
+          set -eu
+          docker run -d --name optic-pg18 -e POSTGRES_PASSWORD=disposable-ci-only -e POSTGRES_DB=pathfinder_optic postgres:18
+          for i in $(seq 1 60); do
+            if docker exec optic-pg18 psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'SELECT 1' 2>/dev/null | grep -qx 1; then exit 0; fi
+            sleep 1
+          done
+          docker logs optic-pg18
+          exit 1
+      - name: Migrations and rollback-only fixtures
+        working-directory: pathfinder-backend/optic/go/internal/migrations
+        run: |
+          set -eu
+          pg() { docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic "$@"; }
+          pg < 0001-foundation.sql
+          pg < 0002-intelligence.sql
+          pg < tests/0002-constraints.sql
+          pg < 0003-processing.sql
+          pg < 0004-acquisition-journal.sql
+          pg < 0005-acquisition-transactions.sql
+          pg < tests/0005-journal.sql
+          pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 5
+      - name: Destroy disposable database
+        if: always()
+        run: docker rm -fv optic-pg18 || true

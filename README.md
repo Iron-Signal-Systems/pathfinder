@@ -62,32 +62,39 @@ new intelligence != rewritten history
 
 ## The Operational Intelligence Loop
 
-Pathfinder is being built around one complete loop:
-
-```text
-External / Internal Threat Intelligence
-              |
-              v
-      Source Preservation
-              |
-              v
-   Assertions / Observables
-              |
-              |
-              +-----------------------------+
-                                            |
-                                            v
-Pathfinder Sensors                    Correlation
-      |                                     |
-      v                                     v
-Observed Network Activity -------> Applicability
-      |                                     |
-      v                                     v
-Sensor Observation Store --------> Assessment
-                                            |
-                                            v
-                                  Historical Reprocessing
+```mermaid
+flowchart LR
+  subgraph S["Integrated managed sensor"]
+    C["Four independent producer lanes"] --> L["Durable raw releases"]
+    L --> X["Independent sender: compressed custody"]
+  end
+  subgraph E["Integrated evidence backend"]
+    R["mTLS receiver"] --> Q["Durable READY"]
+    Q --> A["A: atomic relational ingest"]
+    Q --> B["B: independent verification"]
+    A --> DB[("Evidence SoR")]
+    DB -->|"Read-only exact comparison"| B
+    B --> V["Durable verification proof"]
+    V --> R
+    R --> T["Retired replay identity"]
+  end
+  X -->|"Authenticated original delivery"| R
+  R -->|"Durable custody receipt"| X
+  subgraph F["Downstream: not deployed"]
+    P["Governed verified projection"]
+    O["OPTIC: independent development"]
+    I["Correlation and assessment"]
+    U["Query and reporting"]
+    P --> I
+    O --> I
+    I --> U
+    P --> U
+  end
+  DB -. "Verified evidence only" .-> P
+  V -. "Verification lineage" .-> P
 ```
+
+The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
 
 A sensor can tell Pathfinder:
 
@@ -118,56 +125,11 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-Pathfinder is organized conceptually into three data planes.
+The implemented backend in main is the evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
 
-```text
-THREAT INTELLIGENCE PLANE
-    Source
-    SourceCollection
-    RetrievalEvent
-    SourceArtifact
-    SourceRecord
-    Assertion
-    Observable
-    Indicator
-    Campaign
-    Malware
-    Infrastructure
-    Vulnerability
-    Relationship
-    Report
-            |
-            | correlation
-            v
-INTERPRETATION PLANE
-    Sighting
-    Assessment
-    IntelligenceConflict
-    applicability
-    lifecycle
-    historical reprocessing
-    processing/change/audit history
-            ^
-            |
-            | observations
-            |
-SENSOR OBSERVATION PLANE
-    sensor identity
-    endpoint identity
-    IP / port / protocol
-    DNS
-    TLS SNI
-    NAT / observed path
-    conntrack
-    observation time
-    vantage/interface
-    sensor health
-    coverage state
-```
+The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
 
-The stores may share a PostgreSQL deployment initially, but the semantic domains remain separate. High-volume sensor observations must not be collapsed into the threat-intelligence tables merely because they can be represented relationally.
-
-See [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
 
 ## Why Sensor Data Belongs in Pathfinder
 
@@ -236,34 +198,11 @@ PATHFINDER
     and where do those two intersect?
 ```
 
-## Sensor Direction
+## Sensor Boundary
 
-The first supported sensor is the UniFi UDM-Pro sensor under:
+Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. The managed producer and independent sender are integrated and pass repository CI; device and production acceptance remain separate. The producer preserves independent lane releases, and the sender owns compressed custody and settlement. See the [managed sensor architecture](pathfinder-sensors/unifi/udm-pro/README.md).
 
-```text
-sensors/unifi/udm-pro
-```
-
-It currently provides directly observed or explicitly derived network context including:
-
-```text
-packet observations
-DNS observations
-plaintext TLS SNI when visible
-endpoint identity history
-conntrack history
-NAT correlation
-observed LAN-to-WAN path correlation
-sensor health
-bounded compressed local history
-diagnostic historical queries
-```
-
-The local sensor ring is primarily for delivery resilience, short-term source record, validation, and sensor troubleshooting.
-
-Normal broad historical operator queries are intended to run against the Pathfinder server's indexed sensor observation store rather than repeatedly scanning the sensor's local compressed ring.
-
-See [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md) and [`sensors/unifi/udm-pro/README.md`](sensors/unifi/udm-pro/README.md).
+See [sensor ingestion contract](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
 ## Source Preservation
 
@@ -467,9 +406,9 @@ Phase 1.4
     COMPLETE
 ```
 
-The implementation roadmap was reset on 2026-09-15 after validating the UDM-Pro sensor and clarifying Pathfinder's operational-correlation role.
+The current roadmap separates evidence ingestion from downstream operational intelligence.
 
-Current implementation begins with:
+The evidence backend is documented as live in the isolated development database. The current Gateway managed sensor uses observation write coalescing and one-second sender release discovery, as recorded in [sensor efficiency PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The running development profile is the operational documentation reference; these improvements are integrated in main and pass repository CI. Full live throughput, lag, reboot and extended stability gates remain open. OPTIC continues independently on its working branch; the existing platform CISA KEV foundation is retained. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization
@@ -498,10 +437,13 @@ Current implementation direction:
 
 - [`ROADMAP.md`](ROADMAP.md)
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md`](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md) — source of record schema dictionary (development)
+- [`pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md`](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) — live backend acceptance, replay and performance gates
+- [`pathfinder-backend/dev/deploy/c220/INSTALL.md`](pathfinder-backend/dev/deploy/c220/INSTALL.md) — current backend deployment and persistent startup
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
-Existing Phase 0 documents remain the semantic foundation unless a later committed reconciliation explicitly refines them. The reset changes implementation priority; it does not erase completed design history.
+The governing semantic contracts define current product behavior. Superseded pre-release designs belong in Git history, not current documentation.
 
 ## Engineering Direction
 
@@ -534,3 +476,11 @@ See [`LICENSE`](LICENSE) for permitted evaluation use and restrictions.
 ---
 
 > **Preserve the source. Preserve the observation. Preserve the original record. Preserve uncertainty. Re-evaluate interpretation without rewriting history.**
+
+## Repository ownership
+
+- [Backend suite](pathfinder-backend/README.md): independent component source and deployment assets.
+- [Sensors](pathfinder-sensors/unifi/udm-pro/README.md): device implementation.
+- [Framework](pathfinder-framework/README.md): common Go contracts and utilities.
+
+The repository layout does not change deployed service identifiers, custody, database identities or configuration.

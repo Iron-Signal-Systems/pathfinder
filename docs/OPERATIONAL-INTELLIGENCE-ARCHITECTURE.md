@@ -1,22 +1,46 @@
 # Pathfinder Operational Intelligence Architecture
 
+## Implemented evidence boundary
+
+```mermaid
+flowchart LR
+  subgraph S["Integrated managed sensor"]
+    C["Four independent producer lanes"] --> L["Durable raw releases"]
+    L --> X["Independent sender: compressed custody"]
+  end
+  subgraph E["Integrated evidence backend"]
+    R["mTLS receiver"] --> Q["Durable READY"]
+    Q --> A["A: atomic relational ingest"]
+    Q --> B["B: independent verification"]
+    A --> DB[("Evidence SoR")]
+    DB -->|"Read-only exact comparison"| B
+    B --> V["Durable verification proof"]
+    V --> R
+    R --> T["Retired replay identity"]
+  end
+  X -->|"Authenticated original delivery"| R
+  R -->|"Durable custody receipt"| X
+  subgraph F["Downstream: not deployed"]
+    P["Governed verified projection"]
+    O["OPTIC: independent development"]
+    I["Correlation and assessment"]
+    U["Query and reporting"]
+    P --> I
+    O --> I
+    I --> U
+    P --> U
+  end
+  DB -. "Verified evidence only" .-> P
+  V -. "Verification lineage" .-> P
+```
+
+The managed sensor, sender and evidence backend are integrated in main; the current Gateway development profile includes observation write coalescing and one-second release discovery (see [sensor architecture](../pathfinder-sensors/unifi/udm-pro/README.md)). Operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
+
+The live sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
+
 ## Purpose
 
-This document defines Pathfinder's current implementation architecture after validation of the first Pathfinder network sensor.
-
-It reconciles the original threat-intelligence design with a practical requirement that became concrete during sensor development:
-
-> Threat intelligence becomes substantially more useful when Pathfinder can determine whether the organization actually observed the infrastructure, communication, or artifact described by that intelligence.
-
-This document refines implementation direction. It does not erase or replace completed Phase 0 semantic history.
-
-The core semantic rules remain:
-
-```text
-What the source said
-What was actually observed
-What Pathfinder concluded
-```
+Define the current evidence backend and the intended separate intelligence and interpretation capabilities. The architecture does not imply that planned projections, query services or correlation engines are deployed.
 
 ## Product Statement
 
@@ -171,38 +195,7 @@ That Assessment remains a Pathfinder judgment.
 
 ## Storage Direction
 
-The three planes are semantically separate even if early implementation uses one PostgreSQL deployment.
-
-Conceptually:
-
-```text
-threat_intelligence_store
-    source/provenance
-    Assertions
-    Observables
-    Indicators
-    threat entities
-    Relationships
-
-sensor_observation_store
-    high-volume attributable observations
-    endpoint/time/vantage context
-    sensor health and coverage
-
-interpretation_store
-    Sightings
-    correlations
-    applicability
-    Assessments
-    conflicts
-    reprocessing lineage
-```
-
-Direct database coupling is not an integration contract.
-
-Derived indexes and current views must be rebuildable.
-
-Original source and observation records are not replaced by derived views.
+The implemented SoR stores attributable typed source evidence, original-batch provenance and ingestion completion. Independent verification governs custody retirement. Threat intelligence, derived Sightings, assessments, reporting and historical reprocessing belong to separate governed stores or projections. The projection boundary carries verified coverage, provenance and freshness; it is planned, not a deployed reporting database. No direct reporting or analysis against the ingest SoR.
 
 ## Sensor Authority
 

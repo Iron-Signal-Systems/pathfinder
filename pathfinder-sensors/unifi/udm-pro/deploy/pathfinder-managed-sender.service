@@ -1,0 +1,23 @@
+[Unit]
+Description=Pathfinder independent evidence sender
+After=local-fs.target network.target pathfinder-managed-sensor.service
+RequiresMountsFor=/data/pathfinder-managed
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/data/pathfinder-managed/bin/pathfinder-sender --config /data/pathfinder-managed/config/sender.json --producer-config /data/pathfinder-managed/config/producer.json --expected-root /data/pathfinder-managed/custody
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=180s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

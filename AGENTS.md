@@ -11,14 +11,15 @@ For current implementation sequence, [`ROADMAP.md`](ROADMAP.md) governs.
 For current operational architecture, these documents govern their defined boundaries:
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`docs/SENSOR-OBSERVATION-INGESTION.md`](docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
+- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; no reporting, analysis or derived intelligence in SoR
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The Phase 0 reconciliation remains the authority for conflicts among earlier Phase 0 semantic wording:
 
 [`docs/PHASE-0-RECONCILIATION-EXIT.md`](docs/PHASE-0-RECONCILIATION-EXIT.md)
 
-A later narrowly scoped reconciliation may refine implementation direction without erasing historical completion records.
+Maintain one current pre-release design and implementation description. Superseded development documentation and diagrams belong in Git history, not main's active documentation. Use functional component names, not internal iteration or benchmark labels, for headings, diagrams and documentation filenames. Preserve literal runtime identifiers and protocol schema numbers when required for correct operations. Retain historical release documentation only for actual releases. This rule does not change immutable operational evidence or audit retention.
 
 ## Governing Principles
 
