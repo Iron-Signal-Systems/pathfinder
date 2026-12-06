@@ -45,6 +45,7 @@ func run() error {
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
+ sorRetirement:=flag.Bool("sor-retirement",false,"explicit isolated transition to SoR B-only retirement; reconcile old archive retirement first")
  archiveCompletion:=flag.String("archive-completion-dir","","read-only writer completion root")
  archiveProof:=flag.String("archive-proof-dir","","read-only independent archive verification root")
  catalogAck:=flag.String("archive-catalog-ack-dir","","read-only durable catalog acknowledgment root")
@@ -89,6 +90,7 @@ func run() error {
  if err != nil { return fmt.Errorf("open custody: %w",err) }
  var retirement *sensoringest.ReadyCustody
  tiered:=*archiveCompletion!=""||*archiveProof!=""||*catalogAck!=""
+ if *sorRetirement&&(tiered||*verificationRoot==""){return fmt.Errorf("SoR retirement requires B proof root and excludes archive proof roots")}
  if tiered&&(*verificationRoot==""||*archiveCompletion==""||*archiveProof==""||*catalogAck==""){return fmt.Errorf("tiered retirement requires all four proof roots")}
  if *verificationRoot!=""{
   if !*allowV6{return fmt.Errorf("retirement requires isolated V6 custody")}
@@ -96,7 +98,7 @@ func run() error {
   retirement=custody.(*sensoringest.ReadyCustody)
   if tiered{
    err=retirement.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*verificationRoot,CompletionRoot:*archiveCompletion,ArchiveProofRoot:*archiveProof,CatalogAckRoot:*catalogAck})
-  }else{err=retirement.EnableRetirement()}
+  }else if *sorRetirement{err=retirement.EnableSoRRetirement(*verificationRoot)}else{err=retirement.EnableRetirement()}
   if err!=nil{return err}
  }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
