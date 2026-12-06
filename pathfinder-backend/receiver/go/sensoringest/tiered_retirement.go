@@ -80,6 +80,7 @@ func tieredRoots(ready string,c TieredRetirementConfig)error{
 // this binary refuses B-only retirement even after restart.
 func(s *ReadyCustody)EnableTieredRetirement(c TieredRetirementConfig)error{
  if s==nil||s.retirement{return ErrInvalidBatch}
+ if _,e:=os.Lstat(filepath.Join(s.directory,SoRPolicyFile));e==nil{return fmt.Errorf("SoR retirement policy already enabled")}else if !os.IsNotExist(e){return e}
  if e:=tieredRoots(s.directory,c);e!=nil{return e}
  marker:=[]byte(tieredEpoch+"\n")
  path:=filepath.Join(s.directory,TieredPolicyFile)
