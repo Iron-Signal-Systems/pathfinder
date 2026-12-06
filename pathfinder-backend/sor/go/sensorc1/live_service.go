@@ -30,6 +30,7 @@ type LiveOptions struct {
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
  ExpirationDisposition bool // explicit B-only expired-original disposition
+ MixedAdmission bool // explicit A/B mixed-age admission support
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
  PollInterval time.Duration
@@ -40,6 +41,7 @@ type LiveProgress struct {
  Completed, Records, Deferred int64
  RetentionBlocked int64 // retained READY originals blocked by the admission floor
  ExpiredBatches,ExpiredRecords int64
+ MixedBatches,MixedRetainedRecords,MixedExpiredRecords int64
 }
 type liveWorker interface {
  process(context.Context,string,sensoringest.ReadyReceipt)(bool,error)
@@ -50,6 +52,10 @@ func(a *liveA)close(){_ = a.w.Close(context.Background())}
 func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt)(bool,error){
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
+   count,ok,e:=a.w.commitMixedOriginal(ctx,a.o.Directory,key,a.o.Sensor);if e!=nil{return false,e}
+   if ok{return false,&liveMixedOutcome{Retained:count}}
+  }
   return err==nil,err
  }
  p,err:=PrepareLiveReady(a.o.Directory,key,a.o.Sensor,false,a.o.Relational);if err!=nil{return false,err}
@@ -62,6 +68,19 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
+  if b.o.MixedAdmission{
+   id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
+   pin,ok,e:=readMixedPin(ctx,b.v.conn,id);if e!=nil{return false,e}
+   if ok{
+    d,e:=sensoringest.NewMixedDisposition(r,pin.Floor,pin.Retained,pin.Original-pin.Retained,pin.Digest);if e!=nil{return false,e}
+    already,e:=sensoringest.MixedProofPublished(b.o.VerificationRoot,key,r,d);if e!=nil{return false,e}
+    if !already{
+     if e=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes,pin);e!=nil{return false,e}
+     if e=sensoringest.PublishMixedProof(b.o.VerificationRoot,key,r,d);e!=nil{return false,e}
+    }
+    return false,&liveMixedOutcome{Retained:pin.Retained}
+   }
+  }
   err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
   if errors.Is(err,errLiveOriginalNotCommitted){
    if b.o.ExpirationDisposition{
@@ -141,6 +160,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
  if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
  if o.VerificationRoot!=""{
   if !o.Relational||o.Side!="b"||o.VerificationRoot==o.StateDir||strings.HasPrefix(o.VerificationRoot,o.StateDir+"/")||o.VerificationRoot==o.Directory||strings.HasPrefix(o.VerificationRoot,o.Directory+"/"){return errors.New("C1 live: separate relational B proof root required")}
@@ -221,6 +241,12 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
    done,e=w.process(ctx,key,r);if e!=nil{
+    var mixed *liveMixedOutcome
+    if o.MixedAdmission&&errors.As(e,&mixed){
+     if mixed.Retained<1||mixed.Retained>=r.RecordCount{pool.cancel(errors.New("C1 live: invalid mixed outcome"));return}
+     if o.Side=="a"{if x:=livePublish(path,marker);x!=nil{pool.cancel(x);return}}
+     mu.Lock();progress.Completed++;progress.Records+=int64(mixed.Retained);progress.MixedBatches++;progress.MixedRetainedRecords+=int64(mixed.Retained);progress.MixedExpiredRecords+=int64(r.RecordCount-mixed.Retained);pool.records.Add(int64(mixed.Retained));pool.units.Add(1);mu.Unlock();return
+    }
     if o.Side=="b"&&o.ExpirationDisposition&&errors.Is(e,errLiveExpiredDisposition){
      mu.Lock();progress.ExpiredBatches++;progress.ExpiredRecords+=int64(r.RecordCount);mu.Unlock();return
     }
@@ -311,7 +337,8 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
  if o.Side=="a"{if e:=prune(o.StateDir,".retention-blocked");e!=nil{return e}}
  if o.VerificationRoot!=""{
   if e:=prune(o.VerificationRoot,sensoringest.VerifiedSuffix);e!=nil{return e}
-  if o.ExpirationDisposition{return prune(o.VerificationRoot,sensoringest.ExpiredSuffix)}
+  if o.ExpirationDisposition{if e:=prune(o.VerificationRoot,sensoringest.ExpiredSuffix);e!=nil{return e}}
+  if o.MixedAdmission{return prune(o.VerificationRoot,sensoringest.MixedSuffix)}
  }
  return nil
 }
@@ -322,3 +349,8 @@ func liveRetentionBlocked(err error)bool{
  var pgErr *pgconn.PgError
  return errors.As(err,&pgErr)&&pgErr.Code=="23514"&&pgErr.Message=="sensor batch outside admitted retention range"
 }
+
+// A mixed outcome is successful for the retained subset only. B already
+// published its distinct proof; the generic .verified path must not run.
+type liveMixedOutcome struct{Retained int}
+func(e *liveMixedOutcome)Error()string{return "C1 live: mixed original retained subset complete"}
