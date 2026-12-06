@@ -67,7 +67,7 @@ func TestCandidateNativeLocalCustody(t *testing.T){
  err=bulk.ReadMembers(f,plan,func(d bulk.Descriptor,b []byte)error{
   if d.SchemaVersion!="7"{t.Fatal("schema changed")}
   raw,e:=bulk.DecodeMember(d,b);if e!=nil{return e}
-  for _,line:=range bytes.Split(raw[:len(raw)-1],[]byte{'\\n'}){
+  for _,line:=range bytes.Split(raw[:len(raw)-1],[]byte{'\n'}){
    if _,e=v7.DecodeVerifiedResolved(line,"Gateway");e!=nil{return e}
   }
   return nil
