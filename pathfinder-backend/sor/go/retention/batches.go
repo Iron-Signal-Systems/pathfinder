@@ -37,7 +37,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  }
  rows,e:=tx.Query(ctx,`SELECT s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,
  b.payload_sha256::text,b.payload_bytes,b.record_count,
- coalesce(c.indexed_record_count,0)
+ coalesce(c.indexed_record_count,0),b.retention_mixed_floor,b.retention_original_records,b.retention_ordinal_sha256
  FROM pathfinder.sensor_batch b
  JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  LEFT JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
@@ -49,7 +49,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  for rows.Next(){
   var p BatchPin
   var kind string
-  if e=rows.Scan(&p.SensorKey,&kind,&p.WireBatchID,&p.SchemaVersion,&p.PayloadSHA256,&p.PayloadBytes,&p.RecordCount,&p.IndexedRecords);e!=nil{return BatchStatus{},e}
+  if e=rows.Scan(&p.SensorKey,&kind,&p.WireBatchID,&p.SchemaVersion,&p.PayloadSHA256,&p.PayloadBytes,&p.RecordCount,&p.IndexedRecords,&p.MixedFloor,&p.OriginalRecords,&p.OrdinalDigest);e!=nil{return BatchStatus{},e}
   p.Stream=sensoringest.Stream(kind)
   if p.Stream!=stream{return BatchStatus{},errors.New("unexpected batch stream")}
   pins=append(pins,p)
