@@ -11,6 +11,10 @@ template=${5:-fast/jails/templates/15.1-RELEASE@p6-20261114}
 profile=${CORRELATION_PROFILE:-rp1}
 fixture_profile=$profile
 instrument=none
+trial_timeout=300
+fast_quota=8G
+work_quota=8G
+headroom=12884901888
 case "$profile" in
  rp1) originals=16; records=5000; trials="1 2"; mixed=false;;
  rp2) originals=200; records=5000; trials="1 2 4 6 8"; mixed=true;;
@@ -19,6 +23,7 @@ case "$profile" in
  rp6) fixture_profile=rp2; originals=200; records=5000; trials="4_full 6_full 8_full 6_off 8_off 4_off"; mixed=true;;
  rp7) fixture_profile=rp2; originals=200; records=5000; trials="6_full 4_report 6_report 8_report"; mixed=true;;
  rp8) fixture_profile=rp2; originals=200; records=5000; trials="6_report 6_ff70 8_ff70 8_report"; mixed=true;;
+ rp9) fixture_profile=rp2; originals=3200; records=5000; trials="6_ff70"; mixed=true; trial_timeout=1200; fast_quota=24G; work_quota=24G; headroom=34359738368;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
@@ -43,7 +48,7 @@ case "$template" in fast/jails/templates/15.1-RELEASE@*) ;; *) fail "unexpected 
 zfs list -H -t snapshot "$template" >/dev/null || fail "template snapshot missing"
 for p in fast work cold; do
  [ "$(zpool list -H -o health "$p")" = ONLINE ] || fail "pool $p not ONLINE"
- [ "$(zfs get -Hp -o value available "$p")" -ge 12884901888 ] || fail "pool $p lacks test headroom"
+ [ "$(zfs get -Hp -o value available "$p")" -ge "$headroom" ] || fail "pool $p lacks test headroom"
  [ "$(zfs get -H -o value mountpoint "$p")" = "/$p" ] || fail "unexpected pool mountpoint $p"
 done
 for p in "$jr" "$fast" "$warm" "$cold"; do [ ! -e "$p" ] && [ ! -L "$p" ] || fail "test path exists $p"; done
@@ -63,8 +68,8 @@ fi
 echo "CORRELATION_C220_PREFLIGHT_PASS source=$commit jail=$jname instrumentation=$instrument"
 # Dedicated quota-bounded test datasets. No global property changes.
 zfs clone -o mountpoint="$jr" -o readonly=off -o sync=standard -o quota=2G "$template" "$jds"
-zfs create -o mountpoint="$fast" -o sync=standard -o quota=8G -o atime=off -o compression=lz4 "fast/$jname"
-zfs create -o mountpoint="$warm" -o sync=standard -o quota=8G -o atime=off -o compression=lz4 "work/$jname"
+zfs create -o mountpoint="$fast" -o sync=standard -o quota="$fast_quota" -o atime=off -o compression=lz4 "fast/$jname"
+zfs create -o mountpoint="$warm" -o sync=standard -o quota="$work_quota" -o atime=off -o compression=lz4 "work/$jname"
 zfs create -o mountpoint="$cold" -o sync=standard -o quota=8G -o atime=off -o compression=off "cold/$jname"
 mkdir -p "$jr/mnt/archive-fast" "$jr/mnt/archive-warm" "$jr/mnt/archive-cold" "$jr/opt/archive-test-package" "$jr/usr/local"
 for p in bin lib share libexec; do mkdir -p "$jr/usr/local/$p"; done
@@ -210,7 +215,16 @@ app=/opt/archive-test-package/bin/pathfinder-correlation
 config=/etc/pathfinder-correlation-fixture.json
 runpid="$warm/correlation-run/active.pid"
 supervisor=''
+vm_pid=''
+io_pid=''
+stop_monitors(){
+ for mon in "$vm_pid" "$io_pid"; do
+  if [ -n "$mon" ]; then kill "$mon" 2>/dev/null || true; wait "$mon" 2>/dev/null || true; fi
+ done
+ vm_pid=''; io_pid=''
+}
 stop_trial(){
+ stop_monitors
  if [ -n "$supervisor" ]; then
   if [ -f "$runpid" ]; then
    pid=$(cat "$runpid")
@@ -237,19 +251,45 @@ JSON
  wal_before=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
  echo "===== TRIAL $trial WORKERS=$workers DISABLE_STAGE_ANALYSIS=$disable INSTRUMENT=$instrument ====="
  rm -f "$runpid"
+ if [ "$profile" = rp9 ]; then
+  echo "===== HOST BASELINE $trial ====="
+  sysctl hw.ncpu hw.physmem
+  swapinfo -k
+  zpool list
+  vmstat -w 1 -c 11
+  iostat -x -w 1 -c 11
+  vmstat -w 1 > "$warm/correlation-w$trial.host-vmstat" 2>&1 &
+  vm_pid=$!
+  iostat -x -w 1 > "$warm/correlation-w$trial.host-iostat" 2>&1 &
+  io_pid=$!
+ fi
  start=$(date +%s)
+ last_sample=$start
+ last_records=0
  /usr/bin/time -l jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-w$trial.log" 2>&1 &
  supervisor=$!
  while :; do
   kill -0 "$supervisor" 2>/dev/null || fail "correlation exited before completion"
-  count=$(psql_test -d "$target" -Atqc 'SELECT count(*) FROM correlation.projected_original')
+  if [ "$profile" = rp9 ]; then
+   progress=$(psql_test -d "$target" -Atqc "SELECT count(*)||':'||coalesce(sum(source_records),0) FROM correlation.projected_original")
+   count=${progress%%:*}; committed=${progress#*:}
+   now=$(date +%s)
+   if [ "$((now-last_sample))" -ge 10 ] || [ "$count" -eq "$expected" ]; then
+    if [ "$now" -gt "$last_sample" ]; then
+     awk -v t="$((now-start))" -v n="$committed" -v d="$((committed-last_records))" -v s="$((now-last_sample))" 'BEGIN{printf "CORRELATION_WINDOW elapsed_seconds=%d committed_records=%d window_seconds=%d window_records_per_second=%.2f\n",t,n,s,d/s}'
+    fi
+    last_sample=$now; last_records=$committed
+   fi
+  else
+   count=$(psql_test -d "$target" -Atqc 'SELECT count(*) FROM correlation.projected_original')
+  fi
   # Completion is committed before the dispatcher reports its final event.
   # Wait for both to avoid canceling away the last timing observation.
   reported=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{n++} END{print n+0}' "$warm/correlation-w$trial.log")
   if [ "$count" -eq "$expected" ] && [ "$reported" -eq "$expected" ]; then break; fi
   [ "$count" -le "$expected" ] && [ "$reported" -le "$expected" ] || fail "unexpected projection cardinality"
   now=$(date +%s)
-  [ "$((now-start))" -lt 300 ] || fail "correlation trial timed out"
+  [ "$((now-start))" -lt "$trial_timeout" ] || fail "correlation trial timed out"
   if [ -f "$runpid" ]; then
    pid=$(cat "$runpid")
    case "$pid" in ''|*[!0-9]*) fail "invalid running identity";; esac
@@ -264,6 +304,17 @@ JSON
  jexec "$jname" /bin/kill -TERM "$pid"
  wait "$supervisor" || fail "correlation did not stop cleanly"
  supervisor=''
+ if [ "$profile" = rp9 ]; then
+  kill -0 "$vm_pid" 2>/dev/null && kill -0 "$io_pid" 2>/dev/null || fail "host monitor exited"
+  stop_monitors
+  echo "===== HOST CPU MEMORY AND SWAP $trial ====="
+  cat "$warm/correlation-w$trial.host-vmstat"
+  echo "===== HOST CPU SUMMARY (intervals after boot sample) ====="
+  awk 'NF>=3 && $(NF-2)~/^[0-9]+$/ && $(NF-1)~/^[0-9]+$/ && $NF~/^[0-9]+$/ {if(++n==1)next; busy=100-$NF; sum+=busy; if(busy>max)max=busy; if(busy>60)over++} END{if(n>1)printf "HOST_CPU samples=%d mean_busy_pct=%.2f peak_busy_pct=%d intervals_over_60pct=%d\n",n-1,sum/(n-1),max,over+0;else exit 1}' "$warm/correlation-w$trial.host-vmstat" || fail "missing host CPU samples"
+  swapinfo -k
+  echo "===== HOST DEVICE I/O $trial ====="
+  cat "$warm/correlation-w$trial.host-iostat"
+ fi
  after=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
  wal_after=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
  echo "CORRELATION_WAL cluster_wal_bytes_delta=$((wal_after-wal_before))"
@@ -297,13 +348,13 @@ JSON
   echo "===== TEMPORARY FILE COUNT (logged) ====="
   awk '/temporary file:/{n++} END{print n+0}' "$warm/correlation-w$trial.statements"
  fi
- if [ "$profile" = rp6 ] || [ "$profile" = rp7 ] || [ "$profile" = rp8 ]; then
+ if [ "$profile" = rp6 ] || [ "$profile" = rp7 ] || [ "$profile" = rp8 ] || [ "$profile" = rp9 ]; then
   echo "===== PRE-ORACLE RELATION AND INDEX COUNTERS $trial ====="
   psql_test -d "$target" -P pager=off -c "SELECT relname,heap_blks_hit,heap_blks_read,idx_blks_hit,idx_blks_read FROM pg_statio_user_tables WHERE schemaname='correlation' ORDER BY heap_blks_hit DESC; SELECT relname,indexrelname,idx_scan,idx_tup_read,idx_tup_fetch FROM pg_stat_user_indexes WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC; SELECT relname,seq_scan,seq_tup_read,idx_scan,idx_tup_fetch,n_tup_upd,n_tup_hot_upd FROM pg_stat_user_tables WHERE schemaname='correlation' ORDER BY idx_tup_fetch DESC;"
  fi
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
- if [ "$profile" = rp8 ]; then
+ if [ "$profile" = rp8 ] || [ "$profile" = rp9 ]; then
   echo "===== HOURLY STORAGE AND UPDATE COUNTERS $trial ====="
   psql_test -d "$target" -c "SELECT n_tup_upd,n_tup_hot_upd,n_tup_newpage_upd,n_dead_tup,pg_relation_size(relid) AS heap_bytes,pg_indexes_size(relid) AS index_bytes FROM pg_stat_user_tables WHERE schemaname='correlation' AND relname='hourly_activity'"
  fi
