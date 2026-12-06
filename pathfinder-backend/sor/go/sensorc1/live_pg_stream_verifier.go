@@ -19,7 +19,7 @@ var errLiveOriginalNotCommitted=errors.New("C1 live B: original not committed in
 // evidence table. Each cursor advances only forward: no OFFSET paging,
 // repeated full-batch scans, or ingest-side projection dependency.
 // Final one-row probes cover even tables expected to be entirely empty.
-func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)error{
+func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int,mixed ...mixedBatchPin)error{
  if v==nil||v.conn==nil||!v.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return errors.New("C1 live B: invalid streaming verifier")}
  meta,err:=sensoringest.ReadReadyReceipt(directory,key);if err!=nil{return err}
  initial,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return err}
@@ -32,6 +32,11 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  var complete bool
  if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",initial.BatchUUID).Scan(&complete);err!=nil{return err}
  if !complete{return errLiveOriginalNotCommitted}
+ if len(mixed)>1{return errors.New("C1 live B: multiple mixed pins")}
+ if len(mixed)==1{
+  actual,ok,e:=readMixedPin(ctx,tx,initial.BatchUUID);if e!=nil{return e}
+  if !ok||actual!=mixed[0]{return errors.New("C1 live B: mixed metadata changed")}
+ }
  cursors:=make(map[string]string,len(names))
  for _,name:=range names{
   q,e:=localBQuery(name,true);if e!=nil{return e}
@@ -46,9 +51,9 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
   if _,e=tx.Exec(ctx,"DECLARE "+cursor+" NO SCROLL CURSOR FOR "+q);e!=nil{return e}
   cursors[name]=cursor
  }
- next:=1
- actual,err:=prepareLiveRelational(ctx,directory,key,sensor,true,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{
-  if chunk.First!=next||!chunk.Evidence.IsRelational()||!chunk.Evidence.IsNative(){return errors.New("C1 live B: invalid projection continuity")}
+ next,total:=1,0
+ compare:=func(chunk liveProjectionChunk)error{
+  if (len(mixed)==0&&chunk.First!=next)||(len(mixed)==1&&chunk.First<next)||!chunk.Evidence.IsRelational()||!chunk.Evidence.IsNative(){return errors.New("C1 live B: invalid projection continuity")}
   if parent:=chunk.Evidence.Tables[base];parent==nil||parent.RowCount()!=chunk.Evidence.Count{return errors.New("C1 live B: missing parent projection")}
   for name,table:=range chunk.Evidence.Tables{
    if !localAllowedTable(base,name,true)||table==nil||!localSameSchema(table,name,true)||table.NativeRows==nil||len(table.Rows)!=0{return fmt.Errorf("C1 live B: invalid projected table %s",name)}
@@ -65,11 +70,17 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
    rows.Close()
    if e!=nil{return e}
   }
-  next+=chunk.Evidence.Count
+  next=chunk.First+chunk.Evidence.Count;total+=chunk.Evidence.Count
   return nil
- })
+ }
+ var actual sensorsor.BatchSQL
+ if len(mixed)==1{
+  selection,e:=projectMixed(ctx,directory,key,sensor,meta,mixed[0].Floor,true,maxRecords,maxBytes,compare);if e!=nil{return e}
+  if !mixed[0].matches(selection){return errors.New("C1 live B: mixed selection differs from committed metadata")}
+  actual,err=mixedPlan(meta,key,sensor,selection)
+ }else{actual,err=prepareLiveRelational(ctx,directory,key,sensor,true,maxRecords,maxBytes,compare)}
  if err!=nil{return err}
- if next!=actual.Evidence.Count+1{return errors.New("C1 live B: incomplete source projection")}
+ if total!=actual.Evidence.Count{return errors.New("C1 live B: incomplete source projection")}
  // The source reader verifies the original digest, record count and size
  // before returning. Reconcile all immutable identity and time metadata
  // against the snapshot; never substitute A's summary for independent B.
