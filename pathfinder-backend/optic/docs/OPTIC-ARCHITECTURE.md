@@ -145,3 +145,7 @@ Foundation `resources.require_racct=false` (default) uses host CPU/VM pressure a
 ## VNET deployment boundary
 
 The FreeBSD provisioner uses VNET, not host shared-IP aliases. The target owner supplies an existing bridge, reserved epair ID, IPv4/prefix and same-subnet gateway. Host prestart creates only that dedicated pair, sets matching MTU and attaches its host peer; the jail peer and default route are configured in the jail. Poststop refuses unrelated interface removal by checking the dedicated description. No shared PF/NAT rules, bridge settings, net-core configuration or other jails are changed. The installer cannot prove network-wide IP uniqueness or egress policy; these require target inventory and explicit acceptance.
+
+## Accepted snapshot membership (revision 13)
+
+Owner-only reconciliation of accepted, metadata-proven snapshots records current listed/not-listed membership, immutable transition identities and an idempotent per-job receipt. The latest accepted source chronology cannot regress. An unchanged delivery advances last-listed without creating a new assertion version or transition; absence records NOT_LISTED, never a provider revocation, expiry or automatic block. The migration does not schedule reconciliation or consume correlation work. Existing accepted jobs remain intact for explicitly bounded reconciliation after acceptance testing.
