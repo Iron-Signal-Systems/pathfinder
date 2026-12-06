@@ -10,15 +10,15 @@ import (
  "github.com/jackc/pgx/v5"
 )
 
-// ExpireRequest identifies the oldest observation cohort by its actual
-// bounds. Conntrack default partitions and low-volume identity/health
-// families require their own accepted retention layout before expiration.
+// ExpireRequest identifies the oldest observation or conntrack cohort by its actual
+// bounds. A nonempty conntrack DEFAULT blocks expiration. Identity/health
+// require their own accepted retention layout before expiration.
 type ExpireRequest struct {
  Family string
  Start,End time.Time
 }
 
-// Expire removes one verified oldest observation cohort and advances its
+// Expire removes one verified oldest observation or conntrack cohort and advances its
 // durable admission floor in the same transaction. This development
 // operation is not scheduled or enabled by installation. Receiver handling
 // of rejected late batches, rollback retirement and native acceptance must
@@ -28,8 +28,8 @@ func Expire(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
 }
 
 func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[string]Tier,r ExpireRequest,batchLimit int,fixtureNow time.Time)error{
- if ctx==nil||conn==nil||r.Family!="observations"||r.Start.IsZero()||!r.Start.Before(r.End)||batchLimit<1||batchLimit>10000{
-  return errors.New("invalid observation expiration request")
+ if ctx==nil||conn==nil||(r.Family!="observations"&&r.Family!="conntrack")||r.Start.IsZero()||!r.Start.Before(r.End)||batchLimit<1||batchLimit>10000{
+  return errors.New("invalid expiration request")
  }
  if _,ok:=ctx.Deadline();!ok{return errors.New("bounded maintenance context required")}
  if e:=p.Validate();e!=nil{return e}
@@ -48,9 +48,12 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  if previous{return errors.New("retire migration rollback and staging copies before enabling expiration")}
  // Do not advance past any still retained earlier cohort. Hold A's stream
  // fence first, then the same canonical relation locks through commit.
+ stream:=sensoringest.Stream(r.Family)
+ root:="sensor_observation"
+ parents:=[]string{root,"sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
+ if stream==sensoringest.Conntrack{root="sensor_conntrack_event";parents=[]string{root}}
  var lockedStream string
- if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR UPDATE").Scan(&lockedStream);e!=nil{return e}
- parents:=[]string{"sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}
+ if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream=$1 FOR UPDATE",r.Family).Scan(&lockedStream);e!=nil{return e}
  for _,parent:=range parents{
   if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",parent}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
  }
@@ -61,32 +64,33 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  dest,e:=c.ClosedCohortTier(r.Start,r.End,true);if e!=nil{return e}
  if dest!=Expired{return errors.New("cohort has not reached expiration cutoff")}
  var unsafe bool
- // Reject DEFAULT, nested, detached-pending and noncanonical partitions
- // rather than accidentally omitting them from the oldest-cohort check.
+ // Reject nested, detached-pending and noncanonical partitions. The legacy
+ // conntrack DEFAULT is permitted only after proving it empty under lock.
  if e=tx.QueryRow(ctx,`SELECT EXISTS(
  SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent
  JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace n ON n.oid=p.relnamespace
  WHERE n.nspname='pathfinder' AND p.relname::text=ANY($1::text[])
  AND (c.relkind<>'r' OR c.relnamespace<>p.relnamespace OR i.inhdetachpending
- OR pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$))`,parents).Scan(&unsafe);e!=nil{return e}
- if unsafe{return errors.New("unclassified observation partition blocks expiration")}
+ OR (pg_get_expr(c.relpartbound,c.oid) !~ $re$^FOR VALUES FROM \('[^']+'\) TO \('[^']+'\)$re$ AND NOT ($2 AND pg_get_expr(c.relpartbound,c.oid)='DEFAULT'))))`,parents,stream==sensoringest.Conntrack).Scan(&unsafe);e!=nil{return e}
+ if unsafe{return errors.New("unclassified partition blocks expiration")}
+ if stream==sensoringest.Conntrack{if e=checkEmptyConntrackDefault(ctx,tx);e!=nil{return e}}
  inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
  var g *Candidate
  for i:=range inv.Candidates{
   v:=&inv.Candidates[i]
-  if v.Family!="observations"{continue}
-  if v.Start.Before(r.Start){return errors.New("older observation cohort must expire first")}
+  if v.Family!=r.Family{continue}
+  if v.Start.Before(r.Start){return fmt.Errorf("older %s cohort must expire first",map[string]string{"observations":"observation","conntrack":"conntrack"}[r.Family])}
   if v.Start.Equal(r.Start)&&v.End.Equal(r.End){g=v}
  }
  if g==nil{return errors.New("expiration cohort not found")}
  if !g.PlacementOK{return errors.New("incomplete observation cohort")}
  var advances bool
- if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream='observations'",r.Start.UTC()).Scan(&advances);e!=nil{return e}
+ if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream=$2",r.Start.UTC(),r.Family).Scan(&advances);e!=nil{return e}
  if !advances{return errors.New("cohort is below or overlaps current admission floor")}
  for _,name:=range g.Members{
   if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",name}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return e}
  }
- batch,e:=CheckRangeBatches(ctx,tx,ready,sensoringest.Observations,r.Start,r.End,batchLimit);if e!=nil{return e}
+ batch,e:=CheckRangeBatches(ctx,tx,ready,stream,r.Start,r.End,batchLimit);if e!=nil{return e}
  if !batch.Complete||batch.Pending!=0{return errors.New("cohort batch verification incomplete")}
  // No intersecting batch is not itself proof of emptiness. Prove all
  // four actual leaves empty in this special case, with locks held.
@@ -103,7 +107,7 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  for _,name:=range g.Members{
   var parent string
   if e=tx.QueryRow(ctx,`SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE i.inhrelid=$1::text::regclass`,pgx.Identifier{"pathfinder",name}.Sanitize()).Scan(&parent);e!=nil{return e}
-  if parent=="sensor_observation"{
+  if parent==root{
    if observation!=""{return errors.New("ambiguous observation leaf")}
    observation=name
   }
@@ -114,13 +118,13 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
   if _,e=tx.Exec(ctx,"DROP TABLE "+pgx.Identifier{"pathfinder",name}.Sanitize()+" RESTRICT");e!=nil{return fmt.Errorf("expire child %s: %w",name,e)}
  }
  leaf:=pgx.Identifier{"pathfinder",observation}.Sanitize()
- if _,e=tx.Exec(ctx,"ALTER TABLE pathfinder.sensor_observation DETACH PARTITION "+leaf);e!=nil{return fmt.Errorf("detach expired observation: %w",e)}
+ if _,e=tx.Exec(ctx,"ALTER TABLE "+pgx.Identifier{"pathfinder",root}.Sanitize()+" DETACH PARTITION "+leaf);e!=nil{return fmt.Errorf("detach expired observation: %w",e)}
  if _,e=tx.Exec(ctx,"DROP TABLE "+leaf+" RESTRICT");e!=nil{return e}
- tag,e:=tx.Exec(ctx,"UPDATE pathfinder.sensor_retention_floor SET admitted_from=$1 WHERE stream='observations' AND admitted_from <= $2",r.End.UTC(),r.Start.UTC());if e!=nil{return e}
+ tag,e:=tx.Exec(ctx,"UPDATE pathfinder.sensor_retention_floor SET admitted_from=$1 WHERE stream=$3 AND admitted_from <= $2",r.End.UTC(),r.Start.UTC(),r.Family);if e!=nil{return e}
  if tag.RowsAffected()!=1{return errors.New("admission floor update failed")}
  after,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return e}
  for _,v:=range after.Candidates{
-  if v.Family=="observations"&&v.Start.Before(r.End){return errors.New("expired cohort still present")}
+  if v.Family==r.Family&&v.Start.Before(r.End){return errors.New("expired cohort still present")}
  }
  return tx.Commit(ctx)
 }
