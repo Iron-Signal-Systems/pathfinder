@@ -174,7 +174,7 @@ for trial in $trials; do
   *_full)
    psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner; DROP INDEX correlation.relationship_name_lookup, correlation.relationship_ip_lookup'
    ;;
-  *_report|*_ff70)
+  *_report)
    # Fresh fixture database only. Preserve full identity uniqueness, with
    # IP-leading identity and name-leading full-key reporting access paths.
    psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -c '
@@ -187,7 +187,7 @@ for trial in $trials; do
  esac
  case "$trial" in
   *_ff70)
-   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner; ALTER TABLE correlation.hourly_activity SET (fillfactor=70)'
+   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -f /opt/archive-test-package/sql/correlation-0005-performance-layout.sql
    ;;
  esac
  if [ "$profile" = rp8 ]; then
