@@ -113,3 +113,5 @@ jobs:
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestExpirePostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestProvisionPostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestConntrackPostgres$' -v ./retention)
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-snapshot-test.sql
+          (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestSnapshotsPostgres$' -v ./retention)
