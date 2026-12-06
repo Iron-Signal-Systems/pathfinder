@@ -8,6 +8,12 @@ The roadmap defines current implementation and remaining acceptance work. The ev
 
 The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
 
+## Current sensor and intelligence workstreams
+
+- **Managed UDM-Pro sensor and sender:** integrated and CI-accepted in main. Independent observations, conntrack, identity and health lanes publish durable releases; the sender compresses and ships with authenticated receipt settlement. Device acceptance is independent; Gateway live development evidence is recorded in [PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The documented live Gateway profile uses observation write coalescing and one-second release discovery. These improvements are integrated in main and pass repository CI; full device and production acceptance remain separate.
+- **OPTIC:** independent development on `dev/optic-engine-20261205`. Dedicated jail, PostgreSQL instance and warm storage are the intended boundaries. Do not merge or relocate its work as part of documentation or evidence-backend changes. Existing CISA KEV foundation is retained; it is not an operational OPTIC deployment.
+- **Verified evidence projection:** planned, not deployed. Publish only independently verified evidence with provenance, coverage and freshness; no direct query/reporting access to the ingest SoR. Correlation, assessment and operator query services remain downstream.
+
 ## Product Objective
 
 Pathfinder must be able to answer:

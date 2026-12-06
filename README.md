@@ -64,30 +64,37 @@ new intelligence != rewritten history
 
 ```mermaid
 flowchart LR
-  subgraph E["Implemented evidence backend"]
-    S["Registered sensor"] --> R["mTLS receiver"]
-    R --> Q["Durable READY"]
+  subgraph S["Integrated managed sensor"]
+    C["Four independent producer lanes"] --> L["Durable raw releases"]
+    L --> X["Independent sender: compressed custody"]
+  end
+  subgraph E["Integrated evidence backend"]
+    R["mTLS receiver"] --> Q["Durable READY"]
     Q --> A["A: atomic relational ingest"]
     Q --> B["B: independent verification"]
     A --> DB[("Evidence SoR")]
     DB -->|"Read-only exact comparison"| B
     B --> V["Durable verification proof"]
     V --> R
+    R --> T["Retired replay identity"]
   end
-  subgraph F["Planned downstream capabilities"]
+  X -->|"Authenticated original delivery"| R
+  R -->|"Durable custody receipt"| X
+  subgraph F["Downstream: not deployed"]
     P["Governed verified projection"]
-    T["Threat intelligence"]
+    O["OPTIC: independent development"]
     I["Correlation and assessment"]
     U["Query and reporting"]
     P --> I
-    T --> I
+    O --> I
     I --> U
     P --> U
   end
   DB -. "Verified evidence only" .-> P
+  V -. "Verification lineage" .-> P
 ```
 
-The dashed connection denotes a planned projection boundary, not a currently deployed reporting or analysis service. No downstream consumer queries the ingest SoR directly.
+The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connections denote a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
 
 A sensor can tell Pathfinder:
 
@@ -193,7 +200,7 @@ PATHFINDER
 
 ## Sensor Boundary
 
-Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. Sensor development is separate from backend integration; main does not certify the device implementation.
+Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. The managed producer and independent sender are integrated and pass repository CI; device and production acceptance remain separate. The producer preserves independent lane releases, and the sender owns compressed custody and settlement. See the [managed sensor architecture](pathfinder-sensors/unifi/udm-pro/README.md).
 
 See [sensor ingestion contract](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
@@ -401,7 +408,7 @@ Phase 1.4
 
 The current roadmap separates evidence ingestion from downstream operational intelligence.
 
-The evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
+The evidence backend is documented as live in the isolated development database. The current Gateway managed sensor uses observation write coalescing and one-second sender release discovery, as recorded in [sensor efficiency PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The running development profile is the operational documentation reference; these improvements are integrated in main and pass repository CI. Full live throughput, lag, reboot and extended stability gates remain open. OPTIC continues independently on its working branch; the existing platform CISA KEV foundation is retained. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization

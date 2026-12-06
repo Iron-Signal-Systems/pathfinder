@@ -86,7 +86,7 @@ The existing foundation documents describe the runtime, source model, preservati
 
 ## Sensor Documentation
 
-Sensor implementation and acceptance are governed independently. The current backend contract is [sensor observation ingestion](../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
+The managed sensor and sender are integrated; device and production acceptance are governed independently. See [managed sensor architecture](../pathfinder-sensors/unifi/udm-pro/README.md) and [deployment](../pathfinder-sensors/unifi/udm-pro/deploy/INSTALL.md). OPTIC remains on its independent working branch; the product diagram identifies its intended boundary, not an accepted runtime. The current backend contract is [sensor observation ingestion](../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
 ## Documentation Precedence
 
