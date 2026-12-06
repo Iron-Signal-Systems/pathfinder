@@ -52,8 +52,19 @@ type Runtime struct {
  ProcessingReserveMiB int `json:"processing_reserve_mib"`
  ProcessingRetrySeconds int `json:"processing_retry_seconds"`
  ProcessingMaxAttempts int `json:"processing_max_attempts"`
+ Projection *ProjectionRuntime `json:"projection,omitempty"`
  Collections []source.Collection `json:"collections"`
 }
+// Optional, disabled by omission. The acknowledgment seed is a separate
+// private file, never a field in the runtime configuration.
+type ProjectionRuntime struct{
+ Authority string `json:"authority"`
+ Epoch string `json:"epoch"`
+ PendingDir string `json:"pending_dir"`
+ AckDir string `json:"ack_dir"`
+ AckKeyFile string `json:"ack_key_file"`
+}
+var projectionEpoch=regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var scopeRE=regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 func validPath(p string)bool{return filepath.IsAbs(p)&&p!="/"&&p==filepath.Clean(p)&&len(p)<=512&&!strings.ContainsAny(p,"\x00\r\n\t")}
 func DecodeRuntime(r io.Reader,f Config,adapters []source.Adapter)(Runtime,error){
@@ -70,6 +81,7 @@ func(c Runtime)Validate(f Config,adapters []source.Adapter)error{
  if e:=f.Validate();e!=nil{return e}
  if c.Version!=1||c.Collections==nil||!scopeRE.MatchString(c.Scope)||c.SocketPort<1||c.SocketPort>65535||len(c.SocketDir)>81||c.ZstdLevel<1||c.ZstdLevel>19||c.StoredLimitBytes<1||c.StoredLimitBytes>2<<30||c.StoredLimitBytes>f.Storage.ArtifactsGiB<<30||c.OverheadBytes<1||c.OverheadBytes>f.Storage.RuntimeGiB<<30{return errors.New("invalid runtime configuration")}
  paths:=[]string{c.SocketDir,c.SampleDir,c.LockDir,c.ReceiptDir,c.StagingDir,c.ArtifactDir}
+ if c.Projection!=nil{v:=c.Projection;if !scopeRE.MatchString(v.Authority)||!projectionEpoch.MatchString(v.Epoch){return errors.New("invalid projection binding")};paths=append(paths,v.PendingDir,v.AckDir,v.AckKeyFile)}
  for i,p:=range paths{if !validPath(p){return errors.New("invalid runtime directory")};for _,q:=range paths[:i]{if p==q||strings.HasPrefix(p,q+"/")||strings.HasPrefix(q,p+"/"){return errors.New("runtime directories must be disjoint")}}}
  if !validPath(c.ZstdPath){return errors.New("invalid zstd executable")}
  if _,e:=c.PublicKey();e!=nil{return e}

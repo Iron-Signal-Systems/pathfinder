@@ -3,6 +3,10 @@ package main
 
 import (
  "context"
+ "crypto/ed25519"
+ "bytes"
+ "encoding/hex"
+ "io"
  "encoding/json"
  "errors"
  "flag"
@@ -61,20 +65,51 @@ func run()error{
  d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},MetadataFactories:factories,Framers:framers}
  lifecycle:=pgjournal.LifecycleJournal{DB:db}
  var steps []engine.ProcessStep
- if len(factories)>0{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
+ var projectionKey ed25519.PrivateKey
+ if rc.Projection!=nil{
+  projectionKey,e=loadAckKey(rc.Projection.AckKeyFile);if e!=nil{return e}
+  if bytes.Equal(projectionKey.Public().(ed25519.PublicKey),key){return errors.New("projection acknowledgment key must differ from resource key")}
+ }
+ preferProjection:=true
+ if len(factories)>0||rc.Projection!=nil{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
   if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}
+  // Share a single bounded processing slot. An unavailable projection
+  // never prevents provider work. Alternate when both have work.
+  project:=func()(bool,error){
+   if rc.Projection==nil{return false,nil}
+   v:=rc.Projection
+   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
+   result,did,e:=(pgjournal.ProjectionJournal{DB:db}).StepPending(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},v.PendingDir,v.AckDir,projectionKey)
+   if e!=nil{_ = log.Encode(map[string]string{"State":"PROJECTION_UNRESOLVED"});return false,nil}
+   if did{_ = log.Encode(map[string]any{"State":"PROJECTION_ACCEPTED","Sequence":result.Sequence,"Records":result.RecordCount})}
+   return did,nil
+  }
+  if preferProjection{did,e:=project();if did||e!=nil{preferProjection=false;return did,e}}
+  if len(factories)==0{return project()}
   // Reconcile previously accepted snapshots before another publication.
   // One shared scheduler slot, using the same resource and journal budgets.
   q,cancel:=context.WithTimeout(ctx,timeout)
   life,did,err:=lifecycle.Step(q,profiles,rc.ProcessingMaxJobRecords)
   cancel()
   if did{_ = log.Encode(life)}
-  if did||err!=nil{return did,err}
-  result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
+  if did||err!=nil{preferProjection=true;return did,err}
+  result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};if did||err!=nil{preferProjection=true;return did,err}
+  preferProjection=true
+  return project()
  })}
  report,e:=engine.Run(ctx,rc.Engine(fc),runner,rc.Collections,adapters,read,func(v engine.Event){_ = log.Encode(v)},steps...)
  _ = log.Encode(report)
  return e
+}
+
+func loadAckKey(path string)(ed25519.PrivateKey,error){
+ before,e:=os.Lstat(path);if e!=nil{return nil,e}
+ if !before.Mode().IsRegular()||before.Mode().Perm()!=0600||before.Size()!=64{return nil,errors.New("invalid projection acknowledgment seed file")}
+ f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close()
+ info,e:=f.Stat();if e!=nil||!os.SameFile(before,info){return nil,errors.New("acknowledgment seed replaced")}
+ raw,e:=io.ReadAll(io.LimitReader(f,65));if e!=nil||len(raw)!=64{return nil,errors.New("invalid acknowledgment seed length")}
+ seed,e:=hex.DecodeString(string(raw));if e!=nil||len(seed)!=ed25519.SeedSize||hex.EncodeToString(seed)!=string(raw)||bytes.Equal(seed,make([]byte,ed25519.SeedSize)){return nil,errors.New("invalid acknowledgment seed")}
+ return ed25519.NewKeyFromSeed(seed),nil
 }

@@ -2,6 +2,8 @@ package pgjournal
 
 import (
  "context"
+ "bytes"
+ "os"
  "crypto/ed25519"
  "database/sql"
  "encoding/json"
@@ -53,4 +55,20 @@ func(j ProjectionJournal)AcceptAndAcknowledge(ctx context.Context,b ProjectionBi
  raw,e:=projection.SignAck(r.Acknowledgment,key);if e!=nil{return r,e}
  if e=publisher.PublishAck(ackDir,raw);e!=nil{return r,e}
  return r,nil
+}
+
+// StepPending is bounded and does not rewrite an already published exact
+// acknowledgment. Missing publisher input is normal idle, not an error.
+func(j ProjectionJournal)StepPending(ctx context.Context,b ProjectionBinding,pendingDir,ackDir string,key ed25519.PrivateKey)(ProjectionReceipt,bool,error){
+ var zero ProjectionReceipt
+ if len(key)!=ed25519.PrivateKeySize{return zero,false,errors.New("invalid acknowledgment key")}
+ data,e:=publisher.ReadPending(pendingDir)
+ if errors.Is(e,os.ErrNotExist){return zero,false,nil};if e!=nil{return zero,false,e}
+ r,e:=j.Accept(ctx,b,data);if e!=nil{return r,false,e}
+ raw,e:=projection.SignAck(r.Acknowledgment,key);if e!=nil{return r,false,e}
+ prior,e:=publisher.ReadAck(ackDir)
+ if e==nil&&bytes.Equal(prior,raw){return r,false,nil}
+ if e!=nil&&!errors.Is(e,os.ErrNotExist){return r,false,e}
+ if e=publisher.PublishAck(ackDir,raw);e!=nil{return r,false,e}
+ return r,true,nil
 }
