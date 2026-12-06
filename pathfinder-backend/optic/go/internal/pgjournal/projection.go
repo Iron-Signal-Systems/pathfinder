@@ -13,7 +13,7 @@ import (
 
 type ProjectionJournal struct{ DB *sql.DB }
 type ProjectionBinding struct{ Authority,Scope,Epoch string }
-type ProjectionReceipt struct{ Sequence int64; RecordCount int; Replayed bool }
+type ProjectionReceipt struct{ Sequence int64; RecordCount int; Replayed bool; Acknowledgment projection.Acknowledgment }
 
 // Accept verifies a signed window against an owner-enrolled public key before
 // invoking the narrow SQL intake capability. The selected identity must come
@@ -33,6 +33,7 @@ func(j ProjectionJournal)Accept(ctx context.Context,b ProjectionBinding,data []b
  if e=json.Unmarshal(data,&env);e!=nil{return receipt,e}
  if e=j.DB.QueryRowContext(ctx,"SELECT sequence,record_count,replayed FROM optic_runtime.accept_verified_projection($1,$2,$3)",[]byte(env.Message),env.Signature,key).Scan(&receipt.Sequence,&receipt.RecordCount,&receipt.Replayed);e!=nil{return receipt,e}
  if receipt.Sequence!=verified.Window.Sequence||receipt.RecordCount!=len(verified.Window.Records){return ProjectionReceipt{},errors.New("projection receipt mismatch")}
+ receipt.Acknowledgment,e=projection.AckFor(verified);if e!=nil{return ProjectionReceipt{},e}
  return receipt,nil
 }
 
@@ -41,4 +42,15 @@ func(j ProjectionJournal)Accept(ctx context.Context,b ProjectionBinding,data []b
 func(j ProjectionJournal)AcceptPending(ctx context.Context,b ProjectionBinding,dir string)(ProjectionReceipt,error){
  data,e:=publisher.ReadPending(dir);if e!=nil{return ProjectionReceipt{},e}
  return j.Accept(ctx,b,data)
+}
+
+ // AcceptAndAcknowledge issues a signed receipt only after the SQL intake
+ // returned a committed exact acceptance or exact historical replay.
+ // A lost acknowledgment is recoverable by re-reading the pending file.
+func(j ProjectionJournal)AcceptAndAcknowledge(ctx context.Context,b ProjectionBinding,pendingDir,ackDir string,key ed25519.PrivateKey)(ProjectionReceipt,error){
+ if len(key)!=ed25519.PrivateKeySize{return ProjectionReceipt{},errors.New("invalid acknowledgment key")}
+ r,e:=j.AcceptPending(ctx,b,pendingDir);if e!=nil{return r,e}
+ raw,e:=projection.SignAck(r.Acknowledgment,key);if e!=nil{return r,e}
+ if e=publisher.PublishAck(ackDir,raw);e!=nil{return r,e}
+ return r,nil
 }

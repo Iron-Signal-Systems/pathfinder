@@ -11,6 +11,7 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/projection"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/publisher"
 )
 
 func TestProjectionSocketIntegration(t *testing.T){
@@ -53,6 +54,14 @@ func TestProjectionSocketIntegration(t *testing.T){
  raw2:=sign(w);accept(raw2,2,2,false);accept(raw1,1,1,true);accept(raw2,2,2,true)
  w.Sequence=3;w.PreviousSHA256=verify(raw2).SHA256
  reject(sign(w)) // original batch already complete
+ // Exercise the committed-receipt acknowledgment path against real PG.
+ pendingDir,ackDir:=t.TempDir(),t.TempDir()
+ if e=publisher.Publish(pendingDir,raw2);e!=nil{t.Fatal(e)}
+ ackKey:=ed25519.NewKeyFromSeed(bytes.Repeat([]byte{10},32))
+ receipt,e:=j.AcceptAndAcknowledge(ctx,b,pendingDir,ackDir,ackKey)
+ if e!=nil||!receipt.Replayed||receipt.Sequence!=2{t.Fatal(receipt,e)}
+ ackRaw,e:=publisher.ReadAck(ackDir);if e!=nil{t.Fatal(e)}
+ if e=projection.VerifyAck(ackRaw,ackKey.Public().(ed25519.PublicKey),verify(raw2));e!=nil{t.Fatal(e)}
  var count int
  for _,table:=range []string{"projection_binding","projection_batch","projection_receipt","projected_observation"}{
   if e=db.QueryRowContext(ctx,"SELECT count(*) FROM optic_correlation."+table).Scan(&count);e==nil{t.Fatal("runtime has direct projection access",table)}
