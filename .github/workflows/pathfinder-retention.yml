@@ -75,3 +75,13 @@ jobs:
           grep -F 'cohort field mismatch: sensor_dns_question' copy-rejected.log
           pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='retention.invalid'"
           copy_day
+          cutover() { pg -1 -v authorization=I_APPROVE_OFFLINE_OBSERVATION_CUTOVER -f - < pathfinder-backend/sor/sql/retention-cutover-observations.sql; }
+          pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='mismatch.invalid'"
+          if cutover >cutover-rejected.log 2>&1; then
+            echo 'corrupt shadow cutover accepted' >&2
+            exit 1
+          fi
+          grep -F 'final field mismatch: sensor_dns_question' cutover-rejected.log
+          pg -c "UPDATE pathfinder_retention_stage.sensor_dns_question SET question_name='retention.invalid'"
+          cutover
+          pg -c "DO \$\$ BEGIN IF (SELECT relkind FROM pg_class WHERE oid='pathfinder.sensor_observation'::regclass)<>'p' OR (SELECT count(*) FROM pathfinder.sensor_observation)<>2 OR (SELECT count(*) FROM pathfinder_retention_previous.sensor_observation)<>2 OR NOT has_table_privilege('pathfinder_app','pathfinder.sensor_observation','INSERT') OR has_table_privilege('pathfinder_app','pathfinder_retention_previous.sensor_observation','INSERT') THEN RAISE EXCEPTION 'cutover data or grants mismatch'; END IF; END \$\$;"
