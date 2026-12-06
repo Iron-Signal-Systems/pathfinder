@@ -1,0 +1,51 @@
+package retention
+
+import (
+ "context"
+ "encoding/json"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+ "time"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/jackc/pgx/v5"
+)
+
+// Disposable CI only, after the native mover fixture has committed A
+// completion. The receipt simulates independent B completion.
+func TestCorrelatePostgres(t *testing.T){
+ dsn:=os.Getenv("PF_RETENTION_FIXTURE_DSN")
+ if dsn==""{t.Skip("disposable PostgreSQL fixture not configured")}
+ ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
+ conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)}
+ defer conn.Close(context.Background())
+ var fixture bool
+ if e=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND (SELECT count(*) FROM pathfinder.sensor)=1 AND EXISTS(SELECT 1 FROM pathfinder.sensor WHERE sensor_key='retention-test') AND (SELECT count(*) FROM pathfinder.sensor_observation)=2").Scan(&fixture);e!=nil||!fixture{t.Fatalf("disposable fixture required: %v",e)}
+ ready:=t.TempDir();if e=os.Chmod(ready,0750);e!=nil{t.Fatal(e)}
+ if e=os.Mkdir(filepath.Join(ready,sensoringest.RetiredDirectory),0750);e!=nil{t.Fatal(e)}
+ id:="00000000-0000-0000-0000-000000000012"
+ run:=func()(CorrelationReport,error){return CorrelateBatch(ctx,conn,ready,id)}
+ if _,e=run();e==nil||!strings.Contains(e.Error(),"retirement incomplete"){t.Fatalf("unverified source: %v",e)}
+ day:=time.Date(2026,12,6,0,0,0,0,time.UTC)
+ r:=sensoringest.ReadyReceipt{Format:sensoringest.ReadyFormat,CustodyReceipt:sensoringest.CustodyReceipt{
+ SensorID:"retention-test",Stream:sensoringest.Observations,BatchID:"retention-test-001",SHA256:strings.Repeat("a",64),RecordCount:2},
+ SchemaVersion:"6",PayloadBytes:123,PreservedAt:day,FirstObservedAt:day,LastObservedAt:day.Add(time.Second)}
+ key,e:=sensoringest.ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil{t.Fatal(e)}
+ raw,e:=json.Marshal(r);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(ready,sensoringest.RetiredDirectory,key+".receipt.json"),raw,0440);e!=nil{t.Fatal(e)}
+ if _,e=conn.Exec(ctx,"UPDATE pathfinder.sensor_observation SET tls_client_hello_observed=true,tls_sni='Retention.Invalid.',dns_message_type='response'");e!=nil{t.Fatal(e)}
+ // Missing correlation partition must not leave a completed reservation.
+ if _,e=run();e==nil{t.Fatal("missing partition accepted")}
+ var n int
+ if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_correlation.batch_coverage").Scan(&n);e!=nil||n!=0{t.Fatalf("failed publication committed coverage %d: %v",n,e)}
+ if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_correlation.hourly_relationship_20261206 PARTITION OF pathfinder_correlation.hourly_relationship FOR VALUES FROM ('2026-12-06 00:00:00+00') TO ('2026-12-07 00:00:00+00') WITH (fillfactor=70)");e!=nil{t.Fatal(e)}
+ out,e:=run();if e!=nil||out.Records!=2||out.Keys!=2||out.Sightings!=3||out.AlreadyComplete{t.Fatalf("first publication %+v: %v",out,e)}
+ out,e=run();if e!=nil||!out.AlreadyComplete||out.Sightings!=3{t.Fatalf("replay %+v: %v",out,e)}
+ var sightings int
+ if e=conn.QueryRow(ctx,"SELECT count(*),sum(sightings) FROM pathfinder_correlation.hourly_relationship").Scan(&n,&sightings);e!=nil||n!=2||sightings!=3{t.Fatalf("duplicate aggregate %d %d: %v",n,sightings,e)}
+ // Restore disposable source fields so remaining lifecycle fixtures
+ // continue to exercise their original independent source expectations.
+ if _,e=conn.Exec(ctx,"UPDATE pathfinder.sensor_observation SET tls_client_hello_observed=false,tls_sni=NULL,dns_message_type=NULL");e!=nil{t.Fatal(e)}
+}
