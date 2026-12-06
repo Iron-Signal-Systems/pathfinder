@@ -38,6 +38,7 @@ type Result struct {
  AttemptID [16]byte
  State string
  Artifact *custody.Receipt
+ ReceiptCleanupPending bool
 }
 type Runner struct {
  Budget *budget.Budget
@@ -81,6 +82,7 @@ func(r Runner) run(ctx context.Context,c source.Collection,a source.Adapter,fetc
  jctx,cancel=context.WithTimeout(context.WithoutCancel(ctx),r.JournalTimeout)
  err=r.Journal.Finish(jctx,attempt,outcome);cancel()
  if err!=nil{res.State=Unresolved;return res,errors.New("finish outcome unresolved; reconcile attempt ID")}
+ if e:=r.Receipts.retire(TerminalReceipt{attempt,outcome});e!=nil{res.ReceiptCleanupPending=true}
  if fetchErr!=nil{res.State=Failed;return res,errors.New(outcome.FailureClass)}
  res.State=Registered;return res,nil
 }

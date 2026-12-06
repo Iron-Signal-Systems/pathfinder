@@ -65,3 +65,19 @@ func(j Journal)Lookup(ctx context.Context,id [16]byte)(State,error){
  if err!=nil{return State{},err}
  switch s.Outcome{case "ABSENT","ACTIVE","REGISTERED","FAILED","INCONSISTENT":return s,nil;default:return State{},errors.New("unknown acquisition state")}
 }
+
+var _ acquisition.RecoveryJournal = Journal{}
+
+// Schedule restores the exact current approved collection's due time and active
+// slot. No row is an error; disabled or changed configurations do not dispatch.
+func(j Journal)Schedule(ctx context.Context,c source.Collection)(acquisition.ScheduleState,error){
+ var s acquisition.ScheduleState
+ if j.DB==nil||!c.Enabled{return s,errors.New("schedule unavailable")}
+ digest,err:=ConfigDigest(c);if err!=nil{return s,err}
+ var active []byte
+ err=j.DB.QueryRowContext(ctx,"SELECT next_due_at,active_attempt_id FROM optic_runtime.acquisition_schedule_state($1,$2,$3,$4,$5)",c.Provider,c.Key,c.Adapter,c.PolicyRef,digest[:]).Scan(&s.NextDue,&active)
+ if err!=nil{return acquisition.ScheduleState{},err}
+ if s.NextDue.IsZero()||(active!=nil&&len(active)!=16){return acquisition.ScheduleState{},errors.New("invalid durable schedule")}
+ if active!=nil{copy(s.ActiveID[:],active);if s.ActiveID==[16]byte{}{return acquisition.ScheduleState{},errors.New("invalid active attempt")}}
+ return s,nil
+}

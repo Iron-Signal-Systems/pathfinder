@@ -53,8 +53,10 @@ jobs:
           pg < 0004-acquisition-journal.sql
           pg < 0005-acquisition-transactions.sql
           pg < tests/0005-journal.sql
+          pg < 0006-schedule-recovery.sql
+          pg < tests/0006-recovery.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 5
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 6
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
