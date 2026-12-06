@@ -29,6 +29,7 @@ type LiveOptions struct {
  Sensor LiveSensor
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
+ ExpirationDisposition bool // explicit B-only expired-original disposition
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
  PollInterval time.Duration
@@ -38,6 +39,7 @@ type LiveProgress struct {
  Side string
  Completed, Records, Deferred int64
  RetentionBlocked int64 // retained READY originals blocked by the admission floor
+ ExpiredBatches,ExpiredRecords int64
 }
 type liveWorker interface {
  process(context.Context,string,sensoringest.ReadyReceipt)(bool,error)
@@ -61,7 +63,13 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
   err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
-  if errors.Is(err,errLiveOriginalNotCommitted){return false,nil}
+  if errors.Is(err,errLiveOriginalNotCommitted){
+   if b.o.ExpirationDisposition{
+    expired,e:=b.expireUnadmittedOriginal(ctx,key,r);if e!=nil{return false,e}
+    if expired{return false,errLiveExpiredDisposition}
+   }
+   return false,nil
+  }
   return err==nil,err
  }
  id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
@@ -133,6 +141,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
  if o.VerificationRoot!=""{
   if !o.Relational||o.Side!="b"||o.VerificationRoot==o.StateDir||strings.HasPrefix(o.VerificationRoot,o.StateDir+"/")||o.VerificationRoot==o.Directory||strings.HasPrefix(o.VerificationRoot,o.Directory+"/"){return errors.New("C1 live: separate relational B proof root required")}
   if err=sensoringest.CheckVerificationRoot(o.VerificationRoot);err!=nil{return err}
@@ -212,6 +221,9 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
    done,e=w.process(ctx,key,r);if e!=nil{
+    if o.Side=="b"&&o.ExpirationDisposition&&errors.Is(e,errLiveExpiredDisposition){
+     mu.Lock();progress.ExpiredBatches++;progress.ExpiredRecords+=int64(r.RecordCount);mu.Unlock();return
+    }
     // A known retention fence refusal is not a successful write or proof.
     // Preserve the original in READY, surface it, and continue other work.
     // All other database/constraint errors retain fail-closed behavior.
@@ -297,7 +309,10 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
  }
  if e:=prune(o.StateDir,".done");e!=nil{return e}
  if o.Side=="a"{if e:=prune(o.StateDir,".retention-blocked");e!=nil{return e}}
- if o.VerificationRoot!=""{return prune(o.VerificationRoot,sensoringest.VerifiedSuffix)}
+ if o.VerificationRoot!=""{
+  if e:=prune(o.VerificationRoot,sensoringest.VerifiedSuffix);e!=nil{return e}
+  if o.ExpirationDisposition{return prune(o.VerificationRoot,sensoringest.ExpiredSuffix)}
+ }
  return nil
 }
 
