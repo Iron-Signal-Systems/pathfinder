@@ -29,6 +29,7 @@ type fileConfig struct{
  ReadyRoot string `json:"ready_root"`
  Zstd string `json:"zstd"`
  Workers int `json:"workers"`
+ DisableStageAnalysis bool `json:"disable_stage_analysis"`
  MaxKeys int `json:"max_relationship_keys"`
  DiscoveryIdle int `json:"discovery_idle_ms"`
  ProjectionIdle int `json:"projection_idle_ms"`
@@ -57,6 +58,7 @@ func load(path string)(runtime.Config,error){
  cfg.CatalogDSN,cfg.TargetDSN=x.CatalogDSN,x.TargetDSN
  cfg.ArchiveRoot,cfg.ReadyRoot,cfg.Zstd=x.ArchiveRoot,x.ReadyRoot,x.Zstd
  cfg.Workers,cfg.MaxKeys=x.Workers,x.MaxKeys
+ cfg.DisableStageAnalysis=x.DisableStageAnalysis
  cfg.DiscoveryIdle=time.Duration(x.DiscoveryIdle)*time.Millisecond
  cfg.ProjectionIdle=time.Duration(x.ProjectionIdle)*time.Millisecond
  cfg.JobTimeout=time.Duration(x.JobTimeout)*time.Second
@@ -80,7 +82,7 @@ func main(){
   // No source record text, DSN or arbitrary error text in service logs.
   log.Printf("PATHFINDER_CORRELATION original=%d outcome=%s changed=%t error=%t elapsed_ns=%d",ev.ID,ev.Outcome,ev.Changed,ev.Err!=nil,time.Since(started).Nanoseconds())
  }
- log.Printf("PATHFINDER_CORRELATION_START workers=%d max_keys=%d",cfg.Workers,cfg.MaxKeys)
+ log.Printf("PATHFINDER_CORRELATION_START workers=%d max_keys=%d stage_analysis=%t",cfg.Workers,cfg.MaxKeys,!cfg.DisableStageAnalysis)
  if e=runtime.Run(ctx,cfg);e!=nil{log.Fatal("PATHFINDER_CORRELATION_STOP runtime failed; inspect database and custody status")}
  log.Print("PATHFINDER_CORRELATION_STOP clean")
 }
