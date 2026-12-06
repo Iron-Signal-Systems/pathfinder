@@ -9,9 +9,12 @@ fail(){ echo "CORRELATION_C220_TEST_FAIL: $*" >&2; exit 1; }
 pkg=$1; commit=$2; manifest=$3; id=$4
 template=${5:-fast/jails/templates/15.1-RELEASE@p6-20261114}
 profile=${CORRELATION_PROFILE:-rp1}
+fixture_profile=$profile
+instrument=none
 case "$profile" in
- rp1) originals=16; records=5000; trial_workers="1 2"; mixed=false;;
- rp2) originals=200; records=5000; trial_workers="1 2 4 6 8"; mixed=true;;
+ rp1) originals=16; records=5000; trials="1 2"; mixed=false;;
+ rp2) originals=200; records=5000; trials="1 2 4 6 8"; mixed=true;;
+ rp4) fixture_profile=rp2; originals=200; records=5000; trials="4_on 4_off 6_off 6_on 8_on 8_off"; mixed=true; instrument=auto;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
@@ -46,7 +49,14 @@ done
 if jls -j "$jname" jid >/dev/null 2>&1; then fail "test jail exists"; fi
 [ -x "$pgsrc/bin/initdb" ] && [ -x "$pgsrc/bin/pg_ctl" ] && [ -x "$pgsrc/bin/psql" ] || fail "existing PostgreSQL runtime missing"
 for p in bin lib share libexec; do [ -d "$pgsrc/$p" ] || fail "PG runtime directory missing $p"; done
-echo "CORRELATION_C220_PREFLIGHT_PASS source=$commit jail=$jname"
+if [ "$instrument" = auto ]; then
+ if [ -f "$pgsrc/lib/postgresql/pg_stat_statements.so" ] && [ -f "$pgsrc/share/postgresql/extension/pg_stat_statements.control" ]; then
+  instrument=pgss
+ else
+  instrument=logs
+ fi
+fi
+echo "CORRELATION_C220_PREFLIGHT_PASS source=$commit jail=$jname instrumentation=$instrument"
 # Dedicated quota-bounded test datasets. No global property changes.
 zfs clone -o mountpoint="$jr" -o readonly=off -o sync=standard -o quota=2G "$template" "$jds"
 zfs create -o mountpoint="$fast" -o sync=standard -o quota=8G -o atime=off -o compression=lz4 "fast/$jname"
@@ -94,6 +104,15 @@ full_page_writes = on
 shared_buffers = '128MB'
 max_connections = 20
 PGCONF
+if [ "$instrument" = pgss ]; then
+ cat >> "$warm/pgdata/postgresql.conf" <<'PGSTAT'
+shared_preload_libraries = 'pg_stat_statements'
+pg_stat_statements.track = 'all'
+pg_stat_statements.track_utility = on
+PGSTAT
+elif [ "$instrument" = logs ]; then
+ printf "log_line_prefix = '%%m [%%p] %%d %%u '\n" >> "$warm/pgdata/postgresql.conf"
+fi
 cat > "$warm/pgdata/pg_hba.conf" <<PGHBA
 local all postgres peer
 local $db pathfinder_archive_ingester peer map=archive_fixture
@@ -103,6 +122,10 @@ jexec -U postgres "$jname" /usr/local/bin/pg_ctl -D /mnt/archive-warm/pgdata -l 
 psql_test(){
  jexec -U postgres "$jname" /usr/local/bin/psql -X -v ON_ERROR_STOP=1 -h /mnt/archive-warm/socket -p 55432 -U postgres "$@"
 }
+if [ "$instrument" = pgss ]; then
+ psql_test -d postgres -c 'CREATE EXTENSION pg_stat_statements'
+ psql_test -d postgres -c 'SELECT count(*) FROM pg_stat_statements'
+fi
 psql_test -d postgres <<SQL
 CREATE ROLE pathfinder_archive_catalog_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
 CREATE ROLE pathfinder_archive_ingester LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -114,7 +137,7 @@ psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/arc
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0002-ingester-role.sql
 # Use fixed-size bounded inputs in this first baseline. No live receiver.
 expected=$((originals+1)); total=$((originals*records+1))
-jexec "$jname" env PGHOST=/mnt/archive-warm/socket PGPORT=55432 PGDATABASE="$db" PGUSER=pathfinder_archive_ingester PGSSLMODE=disable FIXTURE_PROFILE="$profile" FIXTURE_ORIGINALS="$originals" FIXTURE_RECORDS="$records" /bin/sh /opt/archive-test-package/seed-archive.sh /opt/archive-test-package/bin "/mnt/archive-fast/$jname" "/mnt/archive-cold/$jname" "$db"
+jexec "$jname" env PGHOST=/mnt/archive-warm/socket PGPORT=55432 PGDATABASE="$db" PGUSER=pathfinder_archive_ingester PGSSLMODE=disable FIXTURE_PROFILE="$fixture_profile" FIXTURE_ORIGINALS="$originals" FIXTURE_RECORDS="$records" /bin/sh /opt/archive-test-package/seed-archive.sh /opt/archive-test-package/bin "/mnt/archive-fast/$jname" "/mnt/archive-cold/$jname" "$db"
 psql_test -d "$db" -Atqc "SELECT count(*)||':'||sum(record_count) FROM archive_catalog.archive_original" | grep -qx "$expected:$total" || fail "catalog fixture count"
 psql_test -d postgres <<SQL
 CREATE ROLE pathfinder_archive_correlation_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -126,13 +149,17 @@ SQL
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0003-correlation-discovery.sql
 psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0004-correlation-reader.sql
 # Separate test databases on the same disposable PG instance, never live.
-for workers in $trial_workers; do
- target="pathfinder_correlation_test_${id}_w$workers"
+for trial in $trials; do
+ workers=${trial%%_*}
+ target="pathfinder_correlation_test_${id}_w$trial"
  psql_test -d postgres -c "CREATE DATABASE $target OWNER pathfinder_correlation_owner"
  psql_test -d postgres -c "REVOKE ALL ON DATABASE $target FROM PUBLIC; GRANT CONNECT,TEMP ON DATABASE $target TO pathfinder_correlation_runtime; GRANT CONNECT ON DATABASE $target TO pathfinder_correlation_reader"
  for sql in correlation-0001-discovery.sql correlation-0002-relationships.sql correlation-0003-runtime-boundaries.sql correlation-0004-runtime-roles.sql; do
   psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -f "/opt/archive-test-package/sql/$sql"
  done
+ if [ "$instrument" = logs ]; then
+  psql_test -d postgres -c "ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_min_duration_statement=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_temp_files=0; ALTER ROLE pathfinder_correlation_runtime IN DATABASE $target SET log_parameter_max_length=0;"
+ fi
  printf 'local %s pathfinder_correlation_runtime peer map=correlation_runtime\n' "$target" >> "$warm/pgdata/pg_hba.conf"
 done
 printf 'local %s pathfinder_archive_correlation_reader peer map=correlation_catalog\n' "$db" >> "$warm/pgdata/pg_hba.conf"
@@ -164,27 +191,30 @@ stop_trial(){
 }
 trap 'stop_trial' EXIT
 trap 'exit 1' INT TERM
-for workers in $trial_workers; do
- target="pathfinder_correlation_test_${id}_w$workers"
+for trial in $trials; do
+ workers=${trial%%_*}
+ target="pathfinder_correlation_test_${id}_w$trial"
+ disable=false
+ case "$trial" in *_off) disable=true;; esac
  cat > "$jr$config" <<JSON
-{"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers}
+{"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers,"disable_stage_analysis":$disable}
 JSON
  jexec "$jname" chown root:pfarchtestread "$config"
  chmod 0440 "$jr$config"
  jexec -U pfcorrelation "$jname" "$app" --config "$config" --preflight
  before=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
  wal_before=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
- echo "===== TRIAL $workers WORKERS ====="
+ echo "===== TRIAL $trial WORKERS=$workers DISABLE_STAGE_ANALYSIS=$disable INSTRUMENT=$instrument ====="
  rm -f "$runpid"
  start=$(date +%s)
- /usr/bin/time -l jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-w$workers.log" 2>&1 &
+ /usr/bin/time -l jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-w$trial.log" 2>&1 &
  supervisor=$!
  while :; do
   kill -0 "$supervisor" 2>/dev/null || fail "correlation exited before completion"
   count=$(psql_test -d "$target" -Atqc 'SELECT count(*) FROM correlation.projected_original')
   # Completion is committed before the dispatcher reports its final event.
   # Wait for both to avoid canceling away the last timing observation.
-  reported=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{n++} END{print n+0}' "$warm/correlation-w$workers.log")
+  reported=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{n++} END{print n+0}' "$warm/correlation-w$trial.log")
   if [ "$count" -eq "$expected" ] && [ "$reported" -eq "$expected" ]; then break; fi
   [ "$count" -le "$expected" ] && [ "$reported" -le "$expected" ] || fail "unexpected projection cardinality"
   now=$(date +%s)
@@ -192,9 +222,9 @@ JSON
   if [ -f "$runpid" ]; then
    pid=$(cat "$runpid")
    case "$pid" in ''|*[!0-9]*) fail "invalid running identity";; esac
-   ps -p "$pid" -o pid,pcpu,rss,time,comm >> "$warm/correlation-w$workers.samples" 2>/dev/null || true
+   ps -p "$pid" -o pid,pcpu,rss,time,comm >> "$warm/correlation-w$trial.samples" 2>/dev/null || true
   fi
-  jexec "$jname" /bin/ps -ax -o pid,pcpu,rss,time,comm | awk 'NR==1 || $NF ~ /postgres/' >> "$warm/correlation-w$workers.postgres.samples" || true
+  jexec "$jname" /bin/ps -ax -o pid,pcpu,rss,time,comm | awk 'NR==1 || $NF ~ /postgres/' >> "$warm/correlation-w$trial.postgres.samples" || true
   sleep 1
  done
  elapsed=$(($(date +%s)-start))
@@ -207,17 +237,27 @@ JSON
  wal_after=$(psql_test -d "$target" -Atqc 'SELECT wal_bytes::bigint FROM pg_stat_wal')
  echo "CORRELATION_WAL cluster_wal_bytes_delta=$((wal_after-wal_before))"
  psql_test -d "$target" -c 'SELECT blks_read,blks_hit,temp_files,temp_bytes,deadlocks FROM pg_stat_database WHERE datname=current_database()'
- echo "CORRELATION_TRIAL workers=$workers records=$total elapsed_seconds=$elapsed database_growth_bytes=$((after-before))"
+ echo "CORRELATION_TRIAL trial=$trial workers=$workers records=$total elapsed_seconds=$elapsed database_growth_bytes=$((after-before))"
  awk -v n="$total" -v s="$elapsed" 'BEGIN{if(s>0)printf "CORRELATION_RATE records_per_second=%.2f (1s completion sampling)\n",n/s;else print "CORRELATION_RATE below_timer_resolution"}'
- ns=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{for(i=1;i<=NF;i++)if($i~/^elapsed_ns=/){split($i,a,"=");if(a[2]+0>m)m=a[2]+0}} END{printf "%.0f",m}' "$warm/correlation-w$workers.log")
+ ns=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{for(i=1;i<=NF;i++)if($i~/^elapsed_ns=/){split($i,a,"=");if(a[2]+0>m)m=a[2]+0}} END{printf "%.0f",m}' "$warm/correlation-w$trial.log")
  [ "$ns" -gt 0 ] || fail "missing monotonic completion time"
  awk -v n="$total" -v ns="$ns" 'BEGIN{printf "CORRELATION_MONOTONIC records=%d elapsed_ns=%.0f records_per_second=%.2f\n",n,ns,n*1e9/ns}'
- tail -n 25 "$warm/correlation-w$workers.log"
+ tail -n 25 "$warm/correlation-w$trial.log"
+ if [ "$instrument" = pgss ]; then
+  echo "===== STATEMENT ATTRIBUTION $trial ====="
+  psql_test -d postgres -P pager=off -c "SELECT toplevel,calls,round(total_exec_time::numeric,2) AS exec_ms,shared_blks_hit,shared_blks_read,local_blks_hit,temp_blks_read,temp_blks_written,wal_bytes,left(regexp_replace(query,'[[:space:]]+',' ','g'),180) AS statement FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname='$target') AND userid IN (SELECT oid FROM pg_roles WHERE rolname IN ('pathfinder_correlation_runtime','pathfinder_correlation_owner')) ORDER BY total_exec_time DESC;" > "$warm/correlation-w$trial.statements"
+  cat "$warm/correlation-w$trial.statements"
+ elif [ "$instrument" = logs ]; then
+  echo "===== STATEMENT LOG FALLBACK $trial ====="
+  grep -F " $target pathfinder_correlation_runtime " "$warm/postgres.log" > "$warm/correlation-w$trial.statements" || fail "missing statement logs"
+  echo "CORRELATION_STATEMENT_LOG lines=$(wc -l < "$warm/correlation-w$trial.statements") path=$warm/correlation-w$trial.statements"
+  grep "temporary file:" "$warm/correlation-w$trial.statements" | tail -n 10 || true
+ fi
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
  # A second startup against the already projected DB must not change counts.
  rm -f "$runpid"
- jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-restart-w$workers.log" 2>&1 &
+ jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-restart-w$trial.log" 2>&1 &
  supervisor=$!
  sleep 7
  kill -0 "$supervisor" 2>/dev/null || fail "restart exited"
@@ -228,6 +268,6 @@ JSON
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
 done
 zfs list -o name,used,avail,mountpoint "$jds" "fast/$jname" "work/$jname" "cold/$jname"
-echo "CORRELATION_C220_FUNCTIONAL_PASS source=$commit jail=$jname profile=$profile records=$total"
+echo "CORRELATION_C220_FUNCTIONAL_PASS source=$commit jail=$jname profile=$profile records=$total instrumentation=$instrument"
 echo "Synthetic evidence, simulated B, warm-cache order bias; not live or sustained capacity acceptance."
 echo "Test jail, cluster, and quota-bounded datasets retained; no boot or live configuration changed."
