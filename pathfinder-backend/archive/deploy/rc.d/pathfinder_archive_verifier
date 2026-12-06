@@ -1,0 +1,35 @@
+#!/bin/sh
+# PROVIDE: pathfinder_archive_verifier
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_archive_verifier
+rcvar=${name}_enable
+load_rc_config "$name"
+: ${pathfinder_archive_verifier_enable:=NO}
+: ${pathfinder_archive_verifier_user:=pfarchiveverify}
+: ${pathfinder_archive_verifier_runtime:=""}
+: ${pathfinder_archive_verifier_flags:=""}
+app_user="${pathfinder_archive_verifier_user}"
+app_flags="${pathfinder_archive_verifier_flags}"
+runtime="${pathfinder_archive_verifier_runtime}"
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
+command=/usr/sbin/daemon
+procname="$runtime/pathfinder-archive"
+start_precmd=validate_start
+validate_start(){
+ [ -n "$app_flags" ] && [ -n "$runtime" ] || { warn "explicit runtime and flags required"; return 1; }
+ case "$runtime" in /usr/local/libexec/pathfinder-archive-*) ;; *) return 1;; esac
+ case "$runtime" in *[!a-zA-Z0-9_./-]*|*/../*|*/..|*/./*) return 1;; esac
+ case "$app_flags" in *[!a-zA-Z0-9_./:=\ -]*) warn "unsafe application flags"; return 1;; esac
+ [ -x "$procname" ] && [ ! -L "$procname" ] || return 1
+ [ "$(id -u "$app_user")" -gt 0 ] || return 1
+ [ ! -L "$logfile" ] || return 1
+ if [ ! -e "$logfile" ]; then install -o root -g wheel -m 0600 /dev/null "$logfile" || return 1; fi
+ [ -f "$logfile" ] && [ "$(stat -f '%u:%g:%Lp' "$logfile")" = "0:0:600" ] || return 1
+}
+pathfinder_archive_verifier_flags=""
+command_args="-p $pidfile -o $logfile -m 3 -u $app_user $procname --role verifier $app_flags"
+unset pathfinder_archive_verifier_user
+run_rc_command "$1"

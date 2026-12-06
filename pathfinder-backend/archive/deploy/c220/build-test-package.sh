@@ -9,12 +9,23 @@ root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$root"
 [ "$(git rev-parse HEAD)" = "$want" ]
 [ -z "$(git status --porcelain --untracked-files=normal)" ]
-mkdir "$out"; mkdir "$out/bin" "$out/sql"
+mkdir "$out"; mkdir "$out/bin" "$out/sql" "$out/rc.d"
 for name in pathfinder-archive pathfinder-archive-fixture; do
  (cd pathfinder-backend/archive/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$out/bin/$name" "./cmd/$name")
 done
 cp pathfinder-backend/archive/sql/0001-catalog.sql pathfinder-backend/archive/sql/0002-ingester-role.sql "$out/sql/"
-cp pathfinder-backend/archive/deploy/c220/acceptance.sh pathfinder-backend/archive/deploy/c220/TEST.md "$out/"
+cp pathfinder-backend/archive/deploy/c220/acceptance.sh pathfinder-backend/archive/deploy/c220/TEST.md pathfinder-backend/archive/deploy/c220/run-isolated.sh pathfinder-backend/archive/deploy/c220/verify-test-package.sh "$out/"
+cp pathfinder-backend/archive/deploy/rc.d/pathfinder_archive_* "$out/rc.d/"
+chmod 0555 "$out/bin/"* "$out/rc.d/"* "$out/"*.sh
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSTATUS=isolated-fixture-only\n' "$want" > "$out/BUILD-INFO"
-(cd "$out"; if command -v sha256 >/dev/null 2>&1; then sha256 -r BUILD-INFO bin/* sql/* acceptance.sh TEST.md > SHA256SUMS; else sha256sum BUILD-INFO bin/* sql/* acceptance.sh TEST.md > SHA256SUMS; fi)
+(
+ cd "$out"
+ for f in BUILD-INFO TEST.md acceptance.sh run-isolated.sh verify-test-package.sh bin/pathfinder-archive bin/pathfinder-archive-fixture sql/0001-catalog.sql sql/0002-ingester-role.sql rc.d/pathfinder_archive_writer rc.d/pathfinder_archive_verifier rc.d/pathfinder_archive_catalog; do
+  if command -v sha256 >/dev/null 2>&1; then h=$(sha256 -q "$f"); else h=$(sha256sum "$f" | cut -d ' ' -f1); fi
+  printf '%s  %s\n' "$h" "$f"
+ done > SHA256SUMS
+ if command -v sha256 >/dev/null 2>&1; then h=$(sha256 -q SHA256SUMS); else h=$(sha256sum SHA256SUMS | cut -d ' ' -f1); fi
+ /bin/sh verify-test-package.sh "$out" "$want" "$h"
+ echo "ARCHIVE_TEST_MANIFEST_SHA256=$h"
+)
 echo "ARCHIVE_TEST_PACKAGE_PASS source=$want output=$out"

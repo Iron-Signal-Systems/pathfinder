@@ -69,12 +69,13 @@ jobs:
           set -eu
           docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres <<'SQL'
           CREATE ROLE pathfinder_archive_ingester LOGIN PASSWORD 'fixture-only' NOSUPERUSER NOCREATEDB NOCREATEROLE;
-          CREATE DATABASE pathfinder_archive_test_ci;
+          CREATE ROLE pathfinder_archive_catalog_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          CREATE DATABASE pathfinder_archive_test_ci OWNER pathfinder_archive_catalog_owner;
           REVOKE CONNECT ON DATABASE pathfinder_archive_test_ci FROM PUBLIC;
           GRANT CONNECT ON DATABASE pathfinder_archive_test_ci TO pathfinder_archive_ingester;
           SQL
-          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci --single-transaction < pathfinder-backend/archive/sql/0001-catalog.sql
-          docker exec -i pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci < pathfinder-backend/archive/sql/0002-ingester-role.sql
+          docker exec -i -e PGOPTIONS='-c role=pathfinder_archive_catalog_owner' pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci --single-transaction < pathfinder-backend/archive/sql/0001-catalog.sql
+          docker exec -i -e PGOPTIONS='-c role=pathfinder_archive_catalog_owner' pathfinder-archive-catalog psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_archive_test_ci < pathfinder-backend/archive/sql/0002-ingester-role.sql
       - name: Build and execute separate archive identities
         run: |
           set -eu
@@ -89,3 +90,24 @@ jobs:
       - name: Destroy disposable catalog
         if: always()
         run: docker rm -fv pathfinder-archive-catalog || true
+
+  c220-test-package:
+    needs: [archive, catalog-postgres18]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Validate deployment shell syntax
+        run: |
+          set -eu
+          for f in pathfinder-backend/archive/deploy/c220/*.sh pathfinder-backend/archive/deploy/rc.d/*; do sh -n "$f"; done
+      - name: Build source-pinned FreeBSD archive test package
+        run: sh pathfinder-backend/archive/deploy/c220/build-test-package.sh "$GITHUB_SHA" /tmp/pathfinder-archive-test-package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-archive-test-${{ github.sha }}
+          path: /tmp/pathfinder-archive-test-package/
+          if-no-files-found: error
