@@ -24,9 +24,9 @@ jobs:
         run: |
           set -eu
           export GOWORK=off
-          go test -race -count=1 ./...
-          go vet ./...
-          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./...
+          go test -mod=readonly -race -count=1 ./...
+          go vet -mod=readonly ./...
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly ./...
   optic-postgres18:
     runs-on: ubuntu-24.04
     steps:
@@ -34,7 +34,9 @@ jobs:
       - name: Start disposable OPTIC database
         run: |
           set -eu
-          docker run -d --name optic-pg18 -e POSTGRES_PASSWORD=disposable-ci-only -e POSTGRES_DB=pathfinder_optic postgres:18
+          mkdir -p "$RUNNER_TEMP/optic-pg"
+          chmod 0777 "$RUNNER_TEMP/optic-pg"
+          docker run -d --name optic-pg18 -e POSTGRES_PASSWORD=disposable-ci-only -e POSTGRES_DB=pathfinder_optic -e POSTGRES_INITDB_ARGS=--auth-local=trust -v "$RUNNER_TEMP/optic-pg:/var/run/postgresql" postgres:18 -c unix_socket_directories=/var/run/postgresql
           for i in $(seq 1 60); do
             if docker exec optic-pg18 psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'SELECT 1' 2>/dev/null | grep -qx 1; then exit 0; fi
             sleep 1
@@ -55,8 +57,27 @@ jobs:
           pg < tests/0005-journal.sql
           pg < 0006-schedule-recovery.sql
           pg < tests/0006-recovery.sql
+          pg < 0007-runtime-identity.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 6
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 7
+      - name: Provision disposable runtime role and restricted grants
+        run: |
+          set -eu
+          docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'CREATE ROLE pathfinder_optic LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/optic/go/go.mod
+          cache: false
+      - name: Verify dedicated PostgreSQL socket and role using actual Go driver
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDedicatedSocketIntegration
+        if: always()
+        run: docker rm -fv optic-pg18 || true
+
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true

@@ -121,7 +121,9 @@ func Decode(r io.Reader) (Config, error) {
 
 // checkObject walks the JSON tokens before decoding into structs. Reject
 // duplicate keys and noncanonical key spelling before strict struct decoding.
-func checkObject(data []byte) error {
+func checkObject(data []byte) error { return checkJSON(data, false) }
+
+func checkJSON(data []byte, allowArrays bool) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	var visit func(int) error
@@ -145,7 +147,9 @@ func checkObject(data []byte) error {
 			_, err := d.Token()
 			return err
 		case json.Delim('['):
-			return fmt.Errorf("arrays are not supported in configuration version 1 foundation")
+			if !allowArrays { return fmt.Errorf("arrays are not supported in configuration version 1 foundation") }
+			for d.More() { if err := visit(depth+1); err != nil { return err } }
+			_, err := d.Token(); return err
 		}
 		return nil
 	}

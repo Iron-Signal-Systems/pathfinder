@@ -17,8 +17,16 @@ GOWORK=off go vet ./...
 GOWORK=off CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build ./...
 ```
 
-The independent branch workflow tests migrations 0001–0006 in disposable PostgreSQL 18. Run the revision 2 constraint fixture before migration 0003 and the revision 5 journal fixture after migration 0005; run the recovery fixture after migration 0006. No C220 or SoR access. There is no runtime executable or deployment package yet. Driver wiring, service identity/lock-directory provisioning, orphan reconciliation, provider provisioning and full acceptance remain pending. The recovery pass restores approved schedules and replays exact receipts; completed local receipts retire only after registration acknowledgement.
+The independent branch workflow tests migrations 0001–0007 in disposable PostgreSQL 18. Run the revision 2 constraint fixture before migration 0003 and the revision 5 journal fixture after migration 0005; run the recovery fixture after migration 0006. No C220 or SoR access. Two runtime executables are available in source; deployment packages remain pending. Service identity/lock-directory provisioning, orphan reconciliation, provider provisioning and full acceptance remain pending. The recovery pass restores approved schedules and replays exact receipts; completed local receipts retire only after registration acknowledgement.
 
 ## Acquisition engine
 
-`go/internal/engine` coordinates recovery, scheduler, resource admission and acquisition. `go/internal/resourcewire` provides the signed host sample publisher and jail reader. A real host publication service, pinned-key provisioning, runtime entrypoint and database driver are still required. No direct SoR connection or host command privileges are granted to the jail.
+`go/internal/engine` coordinates recovery, scheduler, resource admission and acquisition. `go/internal/resourcewire` provides the signed host sample publisher and jail reader. A host publisher and acquisition entrypoint now use the signed handoff and dedicated PostgreSQL driver. Pinned-key provisioning and actual service installation remain required. No direct SoR connection or host command privileges are granted to the jail.
+
+## Runtime entrypoints (development only)
+
+- `go/cmd/pathfinder-optic`: unprivileged jail acquisition service; use `-foundation FILE -runtime FILE -check-config` for offline validation. [Runtime example](docs/examples/optic-runtime.json) intentionally contains a placeholder public key and must be provisioned before validation. No compiled live providers yet; the collection list is empty.
+- `go/cmd/pathfinder-optic-hostsample`: host-only resource publisher. Provide foundation, parent dataset, jail, scope, host-owned sample directory and protected `0600` Ed25519 seed file; see command flags. Never copy the private key into the jail.
+- [Role grants](deploy/sql/runtime-grants.sql) require a separately provisioned `pathfinder_optic` login and PostgreSQL 18 dedicated local Unix socket with peer authentication. The service refuses TCP, arbitrary DSNs, ambient PG settings, privileged/member roles and unexpected schema revision. Connection count comes from foundation database worker maximum. The CI socket uses disposable trust authentication only for integration testing, never as the deployment profile.
+
+Do not deploy yet: compiled provider/parser code, service provisioning, hard resource enforcement, peer-authentication acceptance and live C220 gates remain open.
