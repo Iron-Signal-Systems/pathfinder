@@ -247,6 +247,25 @@ relational persistence are still open. Do not enable V7 READY admission or
 issue V7 custody receipts until full A/B proof and storage support exist.
 V5/V6 admission remains unchanged.
 
+## Candidate relational projection
+
+Migration 0015 adds 32 dedicated typed tables under the existing
+(observed_at, observation_id) observation identity. No common sensor/time/IP
+metadata is copied to protocol rows apart from the required composite FK.
+A sparse control root records frame-state, VLAN count, fragment presence and
+selected protocol. VLAN tags and repeated structured protocol fields preserve
+ordinal order. Protocol parents flatten bounded singleton headers with explicit
+presence flags; typed child tables preserve repeated options/advertisements.
+Native inet/macaddr, unsigned-range integer/bigint, boolean, bytea and typed
+arrays preserve source fields without generic JSON or EAV. Arbitrary protocol
+text bytes are not silently stripped or sanitized to fit PostgreSQL text.
+A/B must enforce exact counts, presence and no extra rows. The recursive DHCPv6
+message/option tables are not in this migration yet. Candidate migration is
+unregistered, isolated-clone-only and does not enable V7 batch admission.
+No reporting indexes or runtime grants are added. Correlation consumes verified
+typed evidence through a separate governed projection, not inferred columns
+in these tables. Retention integration must remove descendants in FK order.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,

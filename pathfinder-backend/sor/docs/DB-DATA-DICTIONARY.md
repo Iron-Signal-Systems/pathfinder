@@ -1,6 +1,6 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`. This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
+**Scope:** Current isolated relational development schema (0001–0014), deployed on C220 in `pathfinder_c1_clone`, plus unregistered candidate migration 0015 (not deployed). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
 **Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
@@ -657,3 +657,557 @@ Original producer lifecycle entries; FK to health.
 ## Partitioning and index policy
 
 Observation is flat with the primary key, unique `(batch_id, record_ordinal, observed_at)` and timestamp BRIN. The incoming DNS/enrichment and existing evidence FKs and original constraints/grants are preserved. Conntrack retains daily range partitions and default partition, primary key, batch-record-time uniqueness and timestamp BRIN. Maintain future conntrack partitions and monitor default partition, capacity, vacuum and WAL. Reporting-only indexes and derived analysis are excluded from the live evidence path. See [relational contract](RELATIONAL-SOR.md). Migrations 0011–0014 are explicit development-clone-only schema steps; do not apply empty-clone steps to populated evidence.
+
+## Candidate protocol extension (not deployed)
+
+These tables are sparse typed children of the existing observation key. The control root exists only when a wire extension exists; its selected kind and child counts are proof obligations for A/B. Arbitrary UTF-8 protocol text is stored as bytea to preserve embedded NUL; hex fields store original decoded octets. Scalar arrays are native typed arrays; repeated structured records have ordinal-keyed tables. A required list count is NULL for a nil list and zero for an initialized empty list. Optional list omission is normalized to zero. Nullable embedded fields require their explicit presence flags to reconstruct the source. DHCPv6 recursive typed message and option tables remain pending. No runtime grants or reporting indexes are enabled by this migration.
+
+### `pathfinder.sensor_observation_control` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `frame_state` | `text` | Nullable | Non-complete framing state; NULL means complete |
+| `vlan_count` | `integer` | Required | Ordered VLAN tag count |
+| `fragment_present` | `boolean` | Required | IP fragment block presence |
+| `protocol_kind` | `text` | Nullable | Selected typed protocol block |
+
+### `pathfinder.sensor_observation_vlan_tag` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `tpid` | `integer` | Required | VLANTag.TPID |
+| `tci` | `integer` | Required | VLANTag.TCI |
+
+### `pathfinder.sensor_observation_fragment` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `offset_units` | `integer` | Required | IPFragment.OffsetUnits |
+| `more` | `boolean` | Required | IPFragment.More |
+| `identification` | `bigint` | Required | IPFragment.Identification |
+
+### `pathfinder.sensor_observation_stp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `encapsulation` | `text` | Required | SpanningTree.Encapsulation |
+| `state` | `text` | Required | SpanningTree.State |
+| `header_present` | `boolean` | Required | Presence of SpanningTree.Header |
+| `header_protocol_id` | `integer` | Nullable | BPDUHeader.ProtocolID |
+| `header_version` | `integer` | Nullable | BPDUHeader.Version |
+| `header_type` | `integer` | Nullable | BPDUHeader.Type |
+| `configuration_present` | `boolean` | Required | Presence of SpanningTree.Configuration |
+| `configuration_flags` | `integer` | Nullable | BPDUConfiguration.Flags |
+| `configuration_root_priority_system_id` | `integer` | Nullable | BridgeID.PrioritySystemID |
+| `configuration_root_mac` | `macaddr` | Nullable | BridgeID.MAC |
+| `configuration_root_path_cost` | `bigint` | Nullable | BPDUConfiguration.RootPathCost |
+| `configuration_bridge_priority_system_id` | `integer` | Nullable | BridgeID.PrioritySystemID |
+| `configuration_bridge_mac` | `macaddr` | Nullable | BridgeID.MAC |
+| `configuration_port_id` | `integer` | Nullable | BPDUConfiguration.PortID |
+| `configuration_message_age_256s` | `integer` | Nullable | BPDUConfiguration.MessageAge |
+| `configuration_max_age_256s` | `integer` | Nullable | BPDUConfiguration.MaxAge |
+| `configuration_hello_time_256s` | `integer` | Nullable | BPDUConfiguration.HelloTime |
+| `configuration_forward_delay_256s` | `integer` | Nullable | BPDUConfiguration.ForwardDelay |
+| `version1_length` | `integer` | Nullable | SpanningTree.Version1Length |
+| `mstp_present` | `boolean` | Required | Presence of SpanningTree.MSTP |
+| `mstp_version3_length` | `integer` | Nullable | MSTP.Version3Length |
+| `mstp_format_selector` | `integer` | Nullable | MSTP.FormatSelector |
+| `mstp_configuration_name_hex` | `bytea` | Nullable | MSTP.ConfigurationNameHex (decoded hexadecimal octets) |
+| `mstp_revision` | `integer` | Nullable | MSTP.Revision |
+| `mstp_digest_hex` | `bytea` | Nullable | MSTP.DigestHex (decoded hexadecimal octets) |
+| `mstp_internal_root_path_cost` | `bigint` | Nullable | MSTP.InternalRootPathCost |
+| `mstp_cist_bridge_priority_system_id` | `integer` | Nullable | BridgeID.PrioritySystemID |
+| `mstp_cist_bridge_mac` | `macaddr` | Nullable | BridgeID.MAC |
+| `mstp_remaining_hops` | `integer` | Nullable | MSTP.RemainingHops |
+| `mstp_instances_count` | `integer` | Nullable | Ordered MSTP.Instances count; NULL preserves required nil list |
+| `originating_vlan` | `integer` | Nullable | SpanningTree.OriginatingVLAN |
+
+### `pathfinder.sensor_observation_stp_mstp_instances` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `flags` | `integer` | Required | MSTPInstance.Flags |
+| `regional_root_priority_system_id` | `integer` | Required | BridgeID.PrioritySystemID |
+| `regional_root_mac` | `macaddr` | Required | BridgeID.MAC |
+| `internal_root_path_cost` | `bigint` | Required | MSTPInstance.InternalRootPathCost |
+| `bridge_priority` | `integer` | Required | MSTPInstance.BridgePriority |
+| `port_priority` | `integer` | Required | MSTPInstance.PortPriority |
+| `remaining_hops` | `integer` | Required | MSTPInstance.RemainingHops |
+
+### `pathfinder.sensor_observation_cdp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | CDP.State |
+| `header_present` | `boolean` | Required | Presence of CDP.Header |
+| `header_version` | `integer` | Nullable | CDPHeader.Version |
+| `header_ttl_seconds` | `integer` | Nullable | CDPHeader.TTLSeconds |
+| `header_checksum` | `integer` | Nullable | CDPHeader.Checksum |
+| `tlvs_count` | `integer` | Nullable | Ordered CDP.TLVs count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_cdp_tlvs` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | CDPTLV.Type |
+| `length` | `integer` | Required | CDPTLV.Length |
+| `state` | `text` | Required | CDPTLV.State |
+| `text` | `bytea` | Nullable | CDPTLV.Text (exact UTF-8 octets) |
+| `text_hex` | `bytea` | Nullable | CDPTLV.TextHex (decoded hexadecimal octets) |
+| `capabilities` | `bigint` | Nullable | CDPTLV.Capabilities |
+| `native_vlan` | `integer` | Nullable | CDPTLV.NativeVLAN |
+| `duplex` | `integer` | Nullable | CDPTLV.Duplex |
+| `mtu` | `bigint` | Nullable | CDPTLV.MTU |
+| `address_count` | `bigint` | Nullable | CDPTLV.AddressCount |
+| `addresses_count` | `integer` | Required | Ordered CDPTLV.Addresses count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_cdp_tlvs_addresses` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `ordinal_2` | `integer` | Required | Zero-based ordered child position |
+| `protocol_type` | `integer` | Required | CDPAddress.ProtocolType |
+| `protocol_hex` | `bytea` | Required | CDPAddress.ProtocolHex (decoded hexadecimal octets) |
+| `address_length` | `integer` | Required | CDPAddress.AddressLength |
+| `ip` | `inet` | Nullable | CDPAddress.IP |
+| `state` | `text` | Required | CDPAddress.State |
+
+### `pathfinder.sensor_observation_lldp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | LLDP.State |
+| `tlvs_count` | `integer` | Nullable | Ordered LLDP.TLVs count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_lldp_tlvs` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | LLDPTLV.Type |
+| `length` | `integer` | Required | LLDPTLV.Length |
+| `state` | `text` | Required | LLDPTLV.State |
+| `identifier_present` | `boolean` | Required | Presence of LLDPTLV.Identifier |
+| `identifier_subtype` | `integer` | Nullable | LLDPIdentifier.Subtype |
+| `identifier_value_hex` | `bytea` | Nullable | LLDPIdentifier.ValueHex (decoded hexadecimal octets) |
+| `identifier_mac` | `macaddr` | Nullable | LLDPIdentifier.MAC |
+| `identifier_ip` | `inet` | Nullable | LLDPIdentifier.IP |
+| `identifier_text` | `bytea` | Nullable | LLDPIdentifier.Text (exact UTF-8 octets) |
+| `text` | `bytea` | Nullable | LLDPTLV.Text (exact UTF-8 octets) |
+| `text_hex` | `bytea` | Nullable | LLDPTLV.TextHex (decoded hexadecimal octets) |
+| `ttl_seconds` | `integer` | Nullable | LLDPTLV.TTLSeconds |
+| `capabilities_present` | `boolean` | Required | Presence of LLDPTLV.Capabilities |
+| `capabilities_supported` | `integer` | Nullable | LLDPCapabilities.Supported |
+| `capabilities_enabled` | `integer` | Nullable | LLDPCapabilities.Enabled |
+| `management_present` | `boolean` | Required | Presence of LLDPTLV.Management |
+| `management_address_family` | `integer` | Nullable | LLDPManagement.AddressFamily |
+| `management_address_hex` | `bytea` | Nullable | LLDPManagement.AddressHex (decoded hexadecimal octets) |
+| `management_ip` | `inet` | Nullable | LLDPManagement.IP |
+| `management_interface_subtype` | `integer` | Nullable | LLDPManagement.InterfaceSubtype |
+| `management_interface_number` | `bigint` | Nullable | LLDPManagement.InterfaceNumber |
+| `management_oid_hex` | `bytea` | Nullable | LLDPManagement.OIDHex (decoded hexadecimal octets) |
+| `organization_present` | `boolean` | Required | Presence of LLDPTLV.Organization |
+| `organization_oui` | `bigint` | Nullable | LLDPOrganization.OUI |
+| `organization_subtype` | `integer` | Nullable | LLDPOrganization.Subtype |
+| `organization_port_vlan` | `integer` | Nullable | LLDPOrganization.PortVLAN |
+| `organization_med_capabilities` | `integer` | Nullable | LLDPOrganization.MEDCapabilities |
+| `organization_med_device_class` | `integer` | Nullable | LLDPOrganization.MEDDeviceClass |
+| `organization_med_policy_present` | `boolean` | Nullable | Presence of LLDPOrganization.MEDPolicy |
+| `organization_med_policy_application` | `integer` | Nullable | LLDPMEDPolicy.Application |
+| `organization_med_policy_unknown` | `boolean` | Nullable | LLDPMEDPolicy.Unknown |
+| `organization_med_policy_tagged` | `boolean` | Nullable | LLDPMEDPolicy.Tagged |
+| `organization_med_policy_reserved` | `boolean` | Nullable | LLDPMEDPolicy.Reserved |
+| `organization_med_policy_vlan` | `integer` | Nullable | LLDPMEDPolicy.VLAN |
+| `organization_med_policy_priority` | `integer` | Nullable | LLDPMEDPolicy.Priority |
+| `organization_med_policy_dscp` | `integer` | Nullable | LLDPMEDPolicy.DSCP |
+
+### `pathfinder.sensor_observation_dhcp_v4` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | DHCPv4.State |
+| `header_present` | `boolean` | Required | Presence of DHCPv4.Header |
+| `header_operation` | `integer` | Nullable | DHCPv4Header.Operation |
+| `header_hardware_type` | `integer` | Nullable | DHCPv4Header.HardwareType |
+| `header_hardware_length` | `integer` | Nullable | DHCPv4Header.HardwareLength |
+| `header_hops` | `integer` | Nullable | DHCPv4Header.Hops |
+| `header_transaction_id` | `bigint` | Nullable | DHCPv4Header.TransactionID |
+| `header_seconds` | `integer` | Nullable | DHCPv4Header.Seconds |
+| `header_flags` | `integer` | Nullable | DHCPv4Header.Flags |
+| `header_client_ip` | `inet` | Nullable | DHCPv4Header.ClientIP |
+| `header_your_ip` | `inet` | Nullable | DHCPv4Header.YourIP |
+| `header_server_ip` | `inet` | Nullable | DHCPv4Header.ServerIP |
+| `header_relay_ip` | `inet` | Nullable | DHCPv4Header.RelayIP |
+| `header_hardware_address_hex` | `bytea` | Nullable | DHCPv4Header.HardwareAddressHex (decoded hexadecimal octets) |
+| `options_count` | `integer` | Nullable | Ordered DHCPv4.Options count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_dhcp_v4_options` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `area` | `text` | Required | DHCPv4Option.Area |
+| `code` | `integer` | Required | DHCPv4Option.Code |
+| `length` | `integer` | Required | DHCPv4Option.Length |
+| `state` | `text` | Required | DHCPv4Option.State |
+| `number` | `bigint` | Nullable | DHCPv4Option.Number |
+| `addresses` | `inet[]` | Nullable | DHCPv4Option.Addresses |
+| `text` | `bytea` | Nullable | DHCPv4Option.Text (exact UTF-8 octets) |
+| `text_hex` | `bytea` | Nullable | DHCPv4Option.TextHex (decoded hexadecimal octets) |
+| `identifier_hex` | `bytea` | Nullable | DHCPv4Option.IdentifierHex (decoded hexadecimal octets) |
+| `requested_options` | `bytea` | Nullable | DHCPv4Option.RequestedOptions |
+
+### `pathfinder.sensor_observation_nd` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | NeighborDiscovery.State |
+| `type` | `integer` | Required | NeighborDiscovery.Type |
+| `code` | `integer` | Nullable | NeighborDiscovery.Code |
+| `checksum` | `integer` | Nullable | NeighborDiscovery.Checksum |
+| `reserved` | `bigint` | Nullable | NeighborDiscovery.Reserved |
+| `target` | `inet` | Nullable | NeighborDiscovery.Target |
+| `destination` | `inet` | Nullable | NeighborDiscovery.Destination |
+| `router_present` | `boolean` | Required | Presence of NeighborDiscovery.Router |
+| `router_current_hop_limit` | `integer` | Nullable | NDRouterAdvertisement.CurrentHopLimit |
+| `router_flags` | `integer` | Nullable | NDRouterAdvertisement.Flags |
+| `router_router_lifetime_seconds` | `integer` | Nullable | NDRouterAdvertisement.RouterLifetimeSeconds |
+| `router_reachable_time_ms` | `bigint` | Nullable | NDRouterAdvertisement.ReachableTimeMS |
+| `router_retrans_timer_ms` | `bigint` | Nullable | NDRouterAdvertisement.RetransTimerMS |
+| `advertisement_flags` | `bigint` | Nullable | NeighborDiscovery.AdvertisementFlags |
+| `options_count` | `integer` | Nullable | Ordered NeighborDiscovery.Options count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_nd_options` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | NDOption.Type |
+| `length_units` | `integer` | Required | NDOption.LengthUnits |
+| `state` | `text` | Required | NDOption.State |
+| `link_address_hex` | `bytea` | Nullable | NDOption.LinkAddressHex (decoded hexadecimal octets) |
+| `prefix` | `inet` | Nullable | NDOption.Prefix |
+| `prefix_length` | `integer` | Nullable | NDOption.PrefixLength |
+| `flags` | `integer` | Nullable | NDOption.Flags |
+| `valid_lifetime` | `bigint` | Nullable | NDOption.ValidLifetime |
+| `preferred_lifetime` | `bigint` | Nullable | NDOption.PreferredLifetime |
+| `lifetime` | `bigint` | Nullable | NDOption.Lifetime |
+| `mtu` | `bigint` | Nullable | NDOption.MTU |
+| `addresses` | `inet[]` | Nullable | NDOption.Addresses |
+| `names` | `bytea[]` | Nullable | NDOption.Names |
+
+### `pathfinder.sensor_observation_eapol` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | EAPOL.State |
+| `version` | `integer` | Nullable | EAPOL.Version |
+| `packet_type` | `integer` | Nullable | EAPOL.PacketType |
+| `body_length` | `integer` | Nullable | EAPOL.BodyLength |
+| `eap_present` | `boolean` | Required | Presence of EAPOL.EAP |
+| `eap_code` | `integer` | Nullable | EAPHeader.Code |
+| `eap_identifier` | `integer` | Nullable | EAPHeader.Identifier |
+| `eap_length` | `integer` | Nullable | EAPHeader.Length |
+| `eap_method` | `integer` | Nullable | EAPHeader.Method |
+| `eap_expanded_vendor_id` | `bigint` | Nullable | EAPHeader.ExpandedVendorID |
+| `eap_expanded_vendor_type` | `bigint` | Nullable | EAPHeader.ExpandedVendorType |
+| `eap_identity_length` | `integer` | Nullable | EAPHeader.IdentityLength |
+| `key_descriptor_type` | `integer` | Nullable | EAPOL.KeyDescriptorType |
+
+### `pathfinder.sensor_observation_radius` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | RADIUS.State |
+| `header_present` | `boolean` | Required | Presence of RADIUS.Header |
+| `header_code` | `integer` | Nullable | RADIUSHeader.Code |
+| `header_identifier` | `integer` | Nullable | RADIUSHeader.Identifier |
+| `header_length` | `integer` | Nullable | RADIUSHeader.Length |
+| `attributes_count` | `integer` | Nullable | Ordered RADIUS.Attributes count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_radius_attributes` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | RADIUSAttribute.Type |
+| `length` | `integer` | Required | RADIUSAttribute.Length |
+| `state` | `text` | Required | RADIUSAttribute.State |
+| `text` | `bytea` | Nullable | RADIUSAttribute.Text (exact UTF-8 octets) |
+| `text_hex` | `bytea` | Nullable | RADIUSAttribute.TextHex (decoded hexadecimal octets) |
+| `number` | `bigint` | Nullable | RADIUSAttribute.Number |
+| `address` | `inet` | Nullable | RADIUSAttribute.Address |
+| `vendor_id` | `bigint` | Nullable | RADIUSAttribute.VendorID |
+
+### `pathfinder.sensor_observation_llmnr` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `protocol` | `text` | Required | LocalName.Protocol |
+| `state` | `text` | Required | LocalName.State |
+| `header_present` | `boolean` | Required | Presence of LocalName.Header |
+| `header_id` | `integer` | Nullable | LocalNameHeader.ID |
+| `header_flags` | `integer` | Nullable | LocalNameHeader.Flags |
+| `header_question_count` | `integer` | Nullable | LocalNameHeader.QuestionCount |
+| `header_answer_count` | `integer` | Nullable | LocalNameHeader.AnswerCount |
+| `header_authority_count` | `integer` | Nullable | LocalNameHeader.AuthorityCount |
+| `header_additional_count` | `integer` | Nullable | LocalNameHeader.AdditionalCount |
+| `questions_count` | `integer` | Required | Ordered LocalName.Questions count; NULL preserves required nil list |
+| `records_count` | `integer` | Required | Ordered LocalName.Records count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_llmnr_questions` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `name` | `bytea` | Required | LocalNameQuestion.Name (exact UTF-8 octets) |
+| `type` | `integer` | Required | LocalNameQuestion.Type |
+| `class` | `integer` | Required | LocalNameQuestion.Class |
+
+### `pathfinder.sensor_observation_llmnr_records` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `section` | `text` | Required | LocalNameRecord.Section |
+| `name` | `bytea` | Required | LocalNameRecord.Name (exact UTF-8 octets) |
+| `type` | `integer` | Required | LocalNameRecord.Type |
+| `class` | `integer` | Required | LocalNameRecord.Class |
+| `ttl` | `bigint` | Required | LocalNameRecord.TTL |
+| `length` | `integer` | Required | LocalNameRecord.Length |
+| `state` | `text` | Required | LocalNameRecord.State |
+| `addresses` | `inet[]` | Nullable | LocalNameRecord.Addresses |
+| `target` | `bytea` | Nullable | LocalNameRecord.Target (exact UTF-8 octets) |
+| `nb_addresses_count` | `integer` | Required | Ordered LocalNameRecord.NBAddresses count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_llmnr_records_nb_addresses` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `ordinal_2` | `integer` | Required | Zero-based ordered child position |
+| `flags` | `integer` | Required | NBAddress.Flags |
+| `ip` | `inet` | Required | NBAddress.IP |
+
+### `pathfinder.sensor_observation_nbns` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `protocol` | `text` | Required | LocalName.Protocol |
+| `state` | `text` | Required | LocalName.State |
+| `header_present` | `boolean` | Required | Presence of LocalName.Header |
+| `header_id` | `integer` | Nullable | LocalNameHeader.ID |
+| `header_flags` | `integer` | Nullable | LocalNameHeader.Flags |
+| `header_question_count` | `integer` | Nullable | LocalNameHeader.QuestionCount |
+| `header_answer_count` | `integer` | Nullable | LocalNameHeader.AnswerCount |
+| `header_authority_count` | `integer` | Nullable | LocalNameHeader.AuthorityCount |
+| `header_additional_count` | `integer` | Nullable | LocalNameHeader.AdditionalCount |
+| `questions_count` | `integer` | Required | Ordered LocalName.Questions count; NULL preserves required nil list |
+| `records_count` | `integer` | Required | Ordered LocalName.Records count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_nbns_questions` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `name` | `bytea` | Required | LocalNameQuestion.Name (exact UTF-8 octets) |
+| `type` | `integer` | Required | LocalNameQuestion.Type |
+| `class` | `integer` | Required | LocalNameQuestion.Class |
+
+### `pathfinder.sensor_observation_nbns_records` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `section` | `text` | Required | LocalNameRecord.Section |
+| `name` | `bytea` | Required | LocalNameRecord.Name (exact UTF-8 octets) |
+| `type` | `integer` | Required | LocalNameRecord.Type |
+| `class` | `integer` | Required | LocalNameRecord.Class |
+| `ttl` | `bigint` | Required | LocalNameRecord.TTL |
+| `length` | `integer` | Required | LocalNameRecord.Length |
+| `state` | `text` | Required | LocalNameRecord.State |
+| `addresses` | `inet[]` | Nullable | LocalNameRecord.Addresses |
+| `target` | `bytea` | Nullable | LocalNameRecord.Target (exact UTF-8 octets) |
+| `nb_addresses_count` | `integer` | Required | Ordered LocalNameRecord.NBAddresses count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_nbns_records_nb_addresses` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `ordinal_2` | `integer` | Required | Zero-based ordered child position |
+| `flags` | `integer` | Required | NBAddress.Flags |
+| `ip` | `inet` | Required | NBAddress.IP |
+
+### `pathfinder.sensor_observation_eigrp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | EIGRP.State |
+| `header_present` | `boolean` | Required | Presence of EIGRP.Header |
+| `header_version` | `integer` | Nullable | EIGRPHeader.Version |
+| `header_opcode` | `integer` | Nullable | EIGRPHeader.Opcode |
+| `header_checksum` | `integer` | Nullable | EIGRPHeader.Checksum |
+| `header_flags` | `bigint` | Nullable | EIGRPHeader.Flags |
+| `header_sequence` | `bigint` | Nullable | EIGRPHeader.Sequence |
+| `header_acknowledgment` | `bigint` | Nullable | EIGRPHeader.Acknowledgment |
+| `header_virtual_router_id` | `integer` | Nullable | EIGRPHeader.VirtualRouterID |
+| `header_autonomous_system` | `integer` | Nullable | EIGRPHeader.AutonomousSystem |
+| `tlvs_count` | `integer` | Nullable | Ordered EIGRP.TLVs count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_eigrp_tlvs` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | EIGRPTLV.Type |
+| `length` | `integer` | Required | EIGRPTLV.Length |
+| `state` | `text` | Required | EIGRPTLV.State |
+| `metric_coefficients` | `bytea` | Nullable | EIGRPTLV.MetricCoefficients |
+| `hold_seconds` | `integer` | Nullable | EIGRPTLV.HoldSeconds |
+| `software_version` | `bytea` | Nullable | EIGRPTLV.SoftwareVersion |
+| `multicast_sequence` | `bigint` | Nullable | EIGRPTLV.MulticastSequence |
+
+### `pathfinder.sensor_observation_ospf` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | OSPF.State |
+| `header_present` | `boolean` | Required | Presence of OSPF.Header |
+| `header_version` | `integer` | Nullable | OSPFHeader.Version |
+| `header_type` | `integer` | Nullable | OSPFHeader.Type |
+| `header_length` | `integer` | Nullable | OSPFHeader.Length |
+| `header_router_id` | `inet` | Nullable | OSPFHeader.RouterID |
+| `header_area_id` | `inet` | Nullable | OSPFHeader.AreaID |
+| `header_checksum` | `integer` | Nullable | OSPFHeader.Checksum |
+| `header_authentication_type` | `integer` | Nullable | OSPFHeader.AuthenticationType |
+| `header_instance_id` | `integer` | Nullable | OSPFHeader.InstanceID |
+| `hello_present` | `boolean` | Required | Presence of OSPF.Hello |
+| `hello_network_mask` | `inet` | Nullable | OSPFHello.NetworkMask |
+| `hello_interface_id` | `bigint` | Nullable | OSPFHello.InterfaceID |
+| `hello_hello_interval` | `integer` | Nullable | OSPFHello.HelloInterval |
+| `hello_dead_interval` | `bigint` | Nullable | OSPFHello.DeadInterval |
+| `hello_options` | `bigint` | Nullable | OSPFHello.Options |
+| `hello_priority` | `integer` | Nullable | OSPFHello.Priority |
+| `hello_designated_router` | `inet` | Nullable | OSPFHello.DesignatedRouter |
+| `hello_backup_designated_router` | `inet` | Nullable | OSPFHello.BackupDesignatedRouter |
+| `hello_neighbors` | `inet[]` | Nullable | OSPFHello.Neighbors |
+
+### `pathfinder.sensor_observation_igmp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | IGMP.State |
+| `type` | `integer` | Nullable | IGMP.Type |
+| `code` | `integer` | Nullable | IGMP.Code |
+| `checksum` | `integer` | Nullable | IGMP.Checksum |
+| `group` | `inet` | Nullable | IGMP.Group |
+| `query_flags` | `integer` | Nullable | IGMP.QueryFlags |
+| `query_interval_code` | `integer` | Nullable | IGMP.QueryIntervalCode |
+| `sources` | `inet[]` | Nullable | IGMP.Sources |
+| `groups_count` | `integer` | Required | Ordered IGMP.Groups count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_igmp_groups` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | IGMPGroup.Type |
+| `address` | `inet` | Required | IGMPGroup.Address |
+| `auxiliary_words` | `integer` | Required | IGMPGroup.AuxiliaryWords |
+| `sources` | `inet[]` | Nullable | IGMPGroup.Sources |
+
+### `pathfinder.sensor_observation_lacp` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `state` | `text` | Required | SlowProtocol.State |
+| `subtype` | `integer` | Nullable | SlowProtocol.Subtype |
+| `version` | `integer` | Nullable | SlowProtocol.Version |
+| `tlvs_count` | `integer` | Required | Ordered SlowProtocol.TLVs count; NULL preserves required nil list |
+
+### `pathfinder.sensor_observation_lacp_tlvs` — migration 0015
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `observation_at` | `timestamptz` | Required | Existing observation timestamp |
+| `observation_id` | `uuid` | Required | Existing observation UUID |
+| `ordinal_1` | `integer` | Required | Zero-based ordered child position |
+| `type` | `integer` | Required | LACPTLV.Type |
+| `length` | `integer` | Required | LACPTLV.Length |
+| `state` | `text` | Required | LACPTLV.State |
+| `participant_present` | `boolean` | Required | Presence of LACPTLV.Participant |
+| `participant_system_priority` | `integer` | Nullable | LACPParticipant.SystemPriority |
+| `participant_system_mac` | `macaddr` | Nullable | LACPParticipant.SystemMAC |
+| `participant_key` | `integer` | Nullable | LACPParticipant.Key |
+| `participant_port_priority` | `integer` | Nullable | LACPParticipant.PortPriority |
+| `participant_port` | `integer` | Nullable | LACPParticipant.Port |
+| `participant_state` | `integer` | Nullable | LACPParticipant.State |
+| `collector_max_delay` | `integer` | Nullable | LACPTLV.CollectorMaxDelay |
+
