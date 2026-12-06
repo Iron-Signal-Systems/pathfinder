@@ -166,7 +166,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
   keys,full:=discovery.next(o.Directory,time.Now())
   if full&&o.Relational{if err=pruneRetiredCheckpoints(o);err!=nil{return err}}
   progress,err:=liveScanKeys(o,pool,keys,full)
-  discovery.deferred=progress.Deferred>0
+  discovery.deferred=progress.Deferred>progress.RetentionBlocked
   if o.Report!=nil{o.Report(progress)}
   if err!=nil{if ctx.Err()!=nil{return nil};return err}
   timer:=time.NewTimer(o.PollInterval)
@@ -206,11 +206,20 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     }
     return
    }
+   holdPath:=filepath.Join(o.StateDir,key+".retention-blocked")
+   if o.Relational&&o.Side=="a"{
+    held,x:=liveDone(holdPath,marker);if x!=nil{pool.cancel(x);return}
+    if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
+   }
    done,e=w.process(ctx,key,r);if e!=nil{
     // A known retention fence refusal is not a successful write or proof.
     // Preserve the original in READY, surface it, and continue other work.
     // All other database/constraint errors retain fail-closed behavior.
     if o.Relational&&o.Side=="a"&&liveRetentionBlocked(e){
+     // The admission floor only advances. Pin the refused original in
+     // private scheduling state rather than decoding it on every scan.
+     // A hold is never a .done checkpoint or a B verification proof.
+     if x:=livePublish(holdPath,marker);x!=nil{pool.cancel(x);return}
      mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return
     }
     // A replay/checkpoint recovery may have raced a verified retirement.
@@ -287,6 +296,7 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
   return nil
  }
  if e:=prune(o.StateDir,".done");e!=nil{return e}
+ if o.Side=="a"{if e:=prune(o.StateDir,".retention-blocked");e!=nil{return e}}
  if o.VerificationRoot!=""{return prune(o.VerificationRoot,sensoringest.VerifiedSuffix)}
  return nil
 }
