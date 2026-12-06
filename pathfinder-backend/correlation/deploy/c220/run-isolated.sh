@@ -1,0 +1,208 @@
+#!/bin/sh
+# C220 host only. Create an isolated finite test jail and three new datasets.
+# Nothing is destroyed, no network/rc configuration is changed, no existing
+# jail is stopped, and no live database connection is made.
+set -eu
+umask 022
+fail(){ echo "CORRELATION_C220_TEST_FAIL: $*" >&2; exit 1; }
+[ "$#" = 4 ] || [ "$#" = 5 ] || fail "usage: run-isolated.sh PACKAGE SOURCE_SHA MANIFEST_SHA RUN_ID [TEMPLATE_SNAPSHOT]"
+pkg=$1; commit=$2; manifest=$3; id=$4
+template=${5:-fast/jails/templates/15.1-RELEASE@p6-20261114}
+[ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
+case "$id" in ''|*[!a-z0-9_]*) fail "run ID must be lowercase letters, digits or underscore";; esac
+[ "${#id}" -le 16 ] || fail "run ID too long"
+case "$pkg" in /*) ;; *) fail "absolute package path required";; esac
+case "$pkg" in *[!a-zA-Z0-9_./-]*) fail "unsafe package path";; esac
+[ "$(realpath "$pkg")" = "$pkg" ] || fail "canonical package directory required"
+# This script itself must be obtained from a trusted source pin. Verify the
+# verifier before executing it. Pin is supplied independently by operator.
+[ "$(sha256 -q "$pkg/SHA256SUMS")" = "$manifest" ] || fail "manifest hash mismatch"
+vd=$(awk '$2=="verify-test-package.sh"{print $1}' "$pkg/SHA256SUMS")
+[ "${#vd}" -eq 64 ] && [ "$(sha256 -q "$pkg/verify-test-package.sh")" = "$vd" ] || fail "verifier hash mismatch"
+[ ! -L "$pkg/verify-test-package.sh" ] || fail "unsafe verifier"
+/bin/sh "$pkg/verify-test-package.sh" "$pkg" "$commit" "$manifest"
+jname="pathfinder-archive-test-corr-$id"
+db="pathfinder_archive_test_corr_$id"
+jds="fast/jails/roots/$jname"; jr="/fast/jails/roots/$jname"
+fast="/fast/$jname"; warm="/work/$jname"; cold="/cold/$jname"
+pgsrc="/fast/jails/roots/pathfinder-sor/usr/local"
+case "$template" in fast/jails/templates/15.1-RELEASE@*) ;; *) fail "unexpected template";; esac
+zfs list -H -t snapshot "$template" >/dev/null || fail "template snapshot missing"
+for p in fast work cold; do
+ [ "$(zpool list -H -o health "$p")" = ONLINE ] || fail "pool $p not ONLINE"
+ [ "$(zfs get -Hp -o value available "$p")" -ge 12884901888 ] || fail "pool $p lacks test headroom"
+ [ "$(zfs get -H -o value mountpoint "$p")" = "/$p" ] || fail "unexpected pool mountpoint $p"
+done
+for p in "$jr" "$fast" "$warm" "$cold"; do [ ! -e "$p" ] && [ ! -L "$p" ] || fail "test path exists $p"; done
+for ds in "$jds" "fast/$jname" "work/$jname" "cold/$jname"; do
+ if zfs list -H "$ds" >/dev/null 2>&1; then fail "dataset exists $ds"; fi
+done
+if jls -j "$jname" jid >/dev/null 2>&1; then fail "test jail exists"; fi
+[ -x "$pgsrc/bin/initdb" ] && [ -x "$pgsrc/bin/pg_ctl" ] && [ -x "$pgsrc/bin/psql" ] || fail "existing PostgreSQL runtime missing"
+for p in bin lib share libexec; do [ -d "$pgsrc/$p" ] || fail "PG runtime directory missing $p"; done
+echo "CORRELATION_C220_PREFLIGHT_PASS source=$commit jail=$jname"
+# Dedicated quota-bounded test datasets. No global property changes.
+zfs clone -o mountpoint="$jr" -o readonly=off -o sync=standard -o quota=2G "$template" "$jds"
+zfs create -o mountpoint="$fast" -o sync=standard -o quota=8G -o atime=off -o compression=lz4 "fast/$jname"
+zfs create -o mountpoint="$warm" -o sync=standard -o quota=8G -o atime=off -o compression=lz4 "work/$jname"
+zfs create -o mountpoint="$cold" -o sync=standard -o quota=8G -o atime=off -o compression=off "cold/$jname"
+mkdir -p "$jr/mnt/archive-fast" "$jr/mnt/archive-warm" "$jr/mnt/archive-cold" "$jr/opt/archive-test-package" "$jr/usr/local"
+for p in bin lib share libexec; do mkdir -p "$jr/usr/local/$p"; done
+# Mount package runtime directories only; never mount live pgdata, pgwal,
+# PostgreSQL config, service secrets, or live receiver custody.
+for p in bin lib share libexec; do mount -t nullfs -o ro "$pgsrc/$p" "$jr/usr/local/$p"; done
+mount -t nullfs "$fast" "$jr/mnt/archive-fast"
+mount -t nullfs "$warm" "$jr/mnt/archive-warm"
+mount -t nullfs "$cold" "$jr/mnt/archive-cold"
+dest="$jr/opt/archive-test-package"
+mkdir "$dest/bin" "$dest/sql" "$dest/rc.d"
+# Copy only the manifest-listed files; root-owned fresh destination.
+for f in SHA256SUMS $(awk '{print $2}' "$pkg/SHA256SUMS"); do install -o root -g wheel -m 0444 "$pkg/$f" "$dest/$f"; done
+chmod 0555 "$dest/bin/"* "$dest/rc.d/"* "$dest/"*.sh
+/bin/sh "$dest/verify-test-package.sh" "$dest" "$commit" "$manifest"
+jail -c name="$jname" path="$jr" host.hostname="$jname" persist ip4=disable ip6=disable sysvshm=new sysvsem=new sysvmsg=new mount.devfs devfs_ruleset=4
+# Deliberately no /etc/rc, no PF/epair changes, no boot enablement.
+jexec "$jname" /sbin/ldconfig -m /usr/local/lib
+jexec "$jname" /usr/local/bin/initdb --version | grep -Eq 'PostgreSQL\) 18\.' || fail "expected PostgreSQL 18"
+jexec "$jname" /usr/bin/zstd --version
+jexec "$jname" /usr/sbin/pw usermod root -s /bin/sh
+jexec "$jname" /usr/sbin/pw groupadd pfarchtestread
+for u in pfarchtestrecv pfarchtestwrite pfarchtestverify pfarchtestcat pfarchtestb pfcorrelation; do
+ jexec "$jname" /usr/sbin/pw useradd "$u" -g pfarchtestread -d /nonexistent -s /bin/sh -w no
+done
+if ! jexec "$jname" id postgres >/dev/null 2>&1; then
+ jexec "$jname" /usr/sbin/pw groupadd postgres
+ jexec "$jname" /usr/sbin/pw useradd postgres -g postgres -d /nonexistent -s /bin/sh -w no
+fi
+jexec "$jname" /usr/bin/install -d -o postgres -g postgres -m 0700 /mnt/archive-warm/pgdata
+jexec "$jname" /usr/bin/install -d -o postgres -g postgres -m 0755 /mnt/archive-warm/socket
+jexec "$jname" /usr/bin/install -o postgres -g postgres -m 0600 /dev/null /mnt/archive-warm/postgres.log
+jexec -U postgres "$jname" /usr/local/bin/initdb --no-locale --encoding=UTF8 --auth-local=peer --auth-host=scram-sha-256 -D /mnt/archive-warm/pgdata
+cat >> "$warm/pgdata/postgresql.conf" <<'PGCONF'
+listen_addresses = ''
+port = 55432
+unix_socket_directories = '/mnt/archive-warm/socket'
+fsync = on
+synchronous_commit = on
+full_page_writes = on
+shared_buffers = '128MB'
+max_connections = 20
+PGCONF
+cat > "$warm/pgdata/pg_hba.conf" <<PGHBA
+local all postgres peer
+local $db pathfinder_archive_ingester peer map=archive_fixture
+PGHBA
+printf 'archive_fixture pfarchtestcat pathfinder_archive_ingester\n' > "$warm/pgdata/pg_ident.conf"
+jexec -U postgres "$jname" /usr/local/bin/pg_ctl -D /mnt/archive-warm/pgdata -l /mnt/archive-warm/postgres.log -w -t 60 start
+psql_test(){
+ jexec -U postgres "$jname" /usr/local/bin/psql -X -v ON_ERROR_STOP=1 -h /mnt/archive-warm/socket -p 55432 -U postgres "$@"
+}
+psql_test -d postgres <<SQL
+CREATE ROLE pathfinder_archive_catalog_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE pathfinder_archive_ingester LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE DATABASE $db OWNER pathfinder_archive_catalog_owner;
+REVOKE CONNECT ON DATABASE $db FROM PUBLIC;
+GRANT CONNECT ON DATABASE $db TO pathfinder_archive_ingester;
+SQL
+psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0001-catalog.sql
+psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0002-ingester-role.sql
+# Use fixed-size bounded inputs in this first baseline. No live receiver.
+originals=16; records=5000; expected=$((originals+1)); total=$((originals*records+1))
+jexec "$jname" env PGHOST=/mnt/archive-warm/socket PGPORT=55432 PGDATABASE="$db" PGUSER=pathfinder_archive_ingester PGSSLMODE=disable FIXTURE_ORIGINALS="$originals" FIXTURE_RECORDS="$records" /bin/sh /opt/archive-test-package/seed-archive.sh /opt/archive-test-package/bin "/mnt/archive-fast/$jname" "/mnt/archive-cold/$jname" "$db"
+psql_test -d "$db" -Atqc "SELECT count(*)||':'||sum(record_count) FROM archive_catalog.archive_original" | grep -qx "$expected:$total" || fail "catalog fixture count"
+psql_test -d postgres <<SQL
+CREATE ROLE pathfinder_archive_correlation_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT CONNECT ON DATABASE $db TO pathfinder_archive_correlation_reader;
+CREATE ROLE pathfinder_correlation_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE pathfinder_correlation_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+CREATE ROLE pathfinder_correlation_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+SQL
+psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0003-correlation-discovery.sql
+psql_test -d "$db" -1 -c 'SET ROLE pathfinder_archive_catalog_owner' -f /opt/archive-test-package/sql/archive-0004-correlation-reader.sql
+# Separate test databases on the same disposable PG instance, never live.
+for workers in 1 2; do
+ target="pathfinder_correlation_test_${id}_w$workers"
+ psql_test -d postgres -c "CREATE DATABASE $target OWNER pathfinder_correlation_owner"
+ psql_test -d postgres -c "REVOKE ALL ON DATABASE $target FROM PUBLIC; GRANT CONNECT,TEMP ON DATABASE $target TO pathfinder_correlation_runtime; GRANT CONNECT ON DATABASE $target TO pathfinder_correlation_reader"
+ for sql in correlation-0001-discovery.sql correlation-0002-relationships.sql correlation-0003-runtime-boundaries.sql correlation-0004-runtime-roles.sql; do
+  psql_test -d "$target" -1 -c 'SET ROLE pathfinder_correlation_owner' -f "/opt/archive-test-package/sql/$sql"
+ done
+ printf 'local %s pathfinder_correlation_runtime peer map=correlation_runtime\n' "$target" >> "$warm/pgdata/pg_hba.conf"
+done
+printf 'local %s pathfinder_archive_correlation_reader peer map=correlation_catalog\n' "$db" >> "$warm/pgdata/pg_hba.conf"
+printf 'correlation_runtime pfcorrelation pathfinder_correlation_runtime\ncorrelation_catalog pfcorrelation pathfinder_archive_correlation_reader\n' >> "$warm/pgdata/pg_ident.conf"
+jexec -U postgres "$jname" /usr/local/bin/pg_ctl -D /mnt/archive-warm/pgdata reload
+mkdir "$jr/mnt/correlation-ready" "$jr/mnt/correlation-cold"
+mount -t nullfs -o ro "$fast/$jname/archive-test-ready" "$jr/mnt/correlation-ready"
+mount -t nullfs -o ro "$cold/$jname" "$jr/mnt/correlation-cold"
+jexec "$jname" /usr/bin/install -d -o pfcorrelation -g pfarchtestread -m 0700 /mnt/archive-warm/correlation-run
+for path in /mnt/correlation-ready /mnt/correlation-ready/retired /mnt/correlation-cold; do
+ jexec -U pfcorrelation "$jname" /bin/test -r "$path" || fail "custody read denied"
+ jexec -U pfcorrelation "$jname" /bin/test ! -w "$path" || fail "custody write allowed"
+done
+# Only the known synthetic fixture roots are mounted. Each trial starts
+# with an empty projection DB; the second trial may benefit from ARC cache.
+app=/opt/archive-test-package/bin/pathfinder-correlation
+config=/etc/pathfinder-correlation-fixture.json
+runpid="$warm/correlation-run/active.pid"
+supervisor=''
+stop_trial(){
+ if [ -n "$supervisor" ]; then
+  if [ -f "$runpid" ]; then
+   pid=$(cat "$runpid")
+   case "$pid" in ''|*[!0-9]*) ;; *) jexec "$jname" /bin/kill -TERM "$pid" 2>/dev/null || true;; esac
+  fi
+  wait "$supervisor" || true
+  supervisor=''
+ fi
+}
+trap 'stop_trial' EXIT
+trap 'exit 1' INT TERM
+for workers in 1 2; do
+ target="pathfinder_correlation_test_${id}_w$workers"
+ cat > "$jr$config" <<JSON
+{"catalog_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$db user=pathfinder_archive_correlation_reader sslmode=disable","target_dsn":"host=/mnt/archive-warm/socket port=55432 dbname=$target user=pathfinder_correlation_runtime sslmode=disable","archive_root":"/mnt/correlation-cold","ready_root":"/mnt/correlation-ready","zstd":"/usr/bin/zstd","workers":$workers}
+JSON
+ jexec "$jname" chown root:pfarchtestread "$config"
+ chmod 0440 "$jr$config"
+ jexec -U pfcorrelation "$jname" "$app" --config "$config" --preflight
+ before=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
+ rm -f "$runpid"
+ start=$(date +%s)
+ /usr/bin/time -l jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-w$workers.log" 2>&1 &
+ supervisor=$!
+ while :; do
+  kill -0 "$supervisor" 2>/dev/null || fail "correlation exited before completion"
+  count=$(psql_test -d "$target" -Atqc 'SELECT count(*) FROM correlation.projected_original')
+  [ "$count" -lt "$expected" ] || break
+  now=$(date +%s)
+  [ "$((now-start))" -lt 300 ] || fail "correlation trial timed out"
+  sleep 1
+ done
+ elapsed=$(($(date +%s)-start))
+ [ -f "$runpid" ] || fail "missing process identity"
+ pid=$(cat "$runpid"); case "$pid" in ''|*[!0-9]*) fail "invalid process identity";; esac
+ jexec "$jname" /bin/kill -TERM "$pid"
+ wait "$supervisor" || fail "correlation did not stop cleanly"
+ supervisor=''
+ psql_test -d "$target" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
+ after=$(psql_test -d "$target" -Atqc 'SELECT pg_database_size(current_database())')
+ echo "CORRELATION_TRIAL workers=$workers records=$total elapsed_seconds=$elapsed database_growth_bytes=$((after-before))"
+ awk -v n="$total" -v s="$elapsed" 'BEGIN{if(s>0)printf "CORRELATION_RATE records_per_second=%.2f (1s completion sampling)\n",n/s;else print "CORRELATION_RATE below_timer_resolution"}'
+ tail -n 25 "$warm/correlation-w$workers.log"
+ # A second startup against the already projected DB must not change counts.
+ rm -f "$runpid"
+ jexec -U pfcorrelation "$jname" /bin/sh -c "echo \$\$ > /mnt/archive-warm/correlation-run/active.pid; exec $app --config $config" > "$warm/correlation-restart-w$workers.log" 2>&1 &
+ supervisor=$!
+ sleep 7
+ kill -0 "$supervisor" 2>/dev/null || fail "restart exited"
+ pid=$(cat "$runpid"); case "$pid" in ''|*[!0-9]*) fail "invalid restart identity";; esac
+ jexec "$jname" /bin/kill -TERM "$pid"
+ wait "$supervisor" || fail "restart stop failed"
+ supervisor=''
+ psql_test -d "$target" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
+done
+zfs list -o name,used,avail,mountpoint "$jds" "fast/$jname" "work/$jname" "cold/$jname"
+echo "CORRELATION_C220_FUNCTIONAL_PASS source=$commit jail=$jname records=$total"
+echo "Synthetic low-cardinality evidence, simulated B, warm-cache order bias; not live or sustained capacity acceptance."
+echo "Test jail, cluster, and quota-bounded datasets retained; no boot or live configuration changed."
