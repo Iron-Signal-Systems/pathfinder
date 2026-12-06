@@ -56,15 +56,19 @@ done
 for path in "$ar" "$fast" "$warm" "$cold" "$fstab" "$jconf" "$rr/mnt/pathfinder-archive-completion" "$rr/mnt/pathfinder-archive-proof" "$rr/mnt/pathfinder-archive-ack"; do
  [ ! -e "$path" ] && [ ! -L "$path" ] || fail "already exists: $path"
 done
+for ds in "fast/jails/roots/$arch" fast/pathfinder-archive work/pathfinder-archive cold/pathfinder-archive; do if zfs list -H "$ds" >/dev/null 2>&1; then fail "dataset already exists: $ds"; fi; done
 if jls -j "$arch" jid >/dev/null 2>&1; then fail "archive jail already exists"; fi
 pgsrc="$sr/usr/local"
 for d in bin lib libexec share; do [ -d "$pgsrc/$d" ] || fail "missing PostgreSQL program directory"; done
 echo "ARCHIVE_LIVE_PREFLIGHT_PASS receiver_runtime=$runtime gid=$gid"
 # Provision before stopping ingress. The old receiver remains untouched.
 zfs clone -o mountpoint="$ar" -o readonly=off -o sync=standard -o quota=2G "$template" "fast/jails/roots/$arch"
-zfs create -p -o mountpoint="$fast" -o sync=standard -o atime=off -o compression=lz4 fast/data/pathfinder/archive
-zfs create -p -o mountpoint="$warm" -o sync=standard -o atime=off -o compression=lz4 work/pathfinder/archive
-zfs create -p -o mountpoint="$cold" -o sync=standard -o atime=off -o compression=off cold/pathfinder/archive
+ # Create only leaf datasets. Never create an intermediate dataset that
+# could obscure an existing ordinary directory containing live evidence.
+mkdir -p "${fast%/*}" "${warm%/*}" "${cold%/*}"
+zfs create -o mountpoint="$fast" -o sync=standard -o atime=off -o compression=lz4 fast/pathfinder-archive
+zfs create -o mountpoint="$warm" -o sync=standard -o atime=off -o compression=lz4 work/pathfinder-archive
+zfs create -o mountpoint="$cold" -o sync=standard -o atime=off -o compression=off cold/pathfinder-archive
 mkdir -p "$ar/mnt/ready" "$ar/mnt/fast" "$ar/mnt/warm" "$ar/mnt/cold" "$ar/usr/local"
 for d in bin lib libexec share; do mkdir -p "$ar/usr/local/$d"; done
 mkdir -p /etc/jail.fstab.d /etc/jail.conf.d
