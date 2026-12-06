@@ -23,9 +23,21 @@ func TestCandidateControlProjection(t *testing.T){
 }
 func TestCandidateDHCPv6TreeProjection(t *testing.T){
  e:=NewRelationalNative();p:=controlProjector{e:e,at:time.Unix(1796500000,0),id:"00000000-0000-0000-0000-000000000001"}
- p.project(&protocol.ControlEvidence{DHCPv6:&protocol.DHCPv6{State:protocol.Complete,Options:[]protocol.DHCPv6Option{
- {Code:9,State:protocol.Complete,RelayMessage:&protocol.DHCPv6{State:protocol.Complete,Options:[]protocol.DHCPv6Option{{Code:3,State:protocol.Complete,Children:[]protocol.DHCPv6Option{{Code:5,State:protocol.Complete,Addresses:[]string{"2001:db8::1"}}}}}}}},
- }}})
+ inner:=&protocol.DHCPv6{
+  State:protocol.Complete,
+  Options:[]protocol.DHCPv6Option{
+   {Code:3,State:protocol.Complete,Children:[]protocol.DHCPv6Option{
+    {Code:5,State:protocol.Complete,Addresses:[]string{"2001:db8::1"}},
+   }},
+  },
+ }
+ outer:=&protocol.DHCPv6{
+  State:protocol.Complete,
+  Options:[]protocol.DHCPv6Option{
+   {Code:9,State:protocol.Complete,RelayMessage:inner},
+  },
+ }
+ p.project(&protocol.ControlEvidence{DHCPv6:outer})
  if p.err!=nil{t.Fatal(p.err)}
  m,o:=e.Tables["sensor_observation_dhcp_v6"],e.Tables["sensor_observation_dhcp_v6_option"]
  if m.RowCount()!=2||o.RowCount()!=3{t.Fatal(m,o)}
