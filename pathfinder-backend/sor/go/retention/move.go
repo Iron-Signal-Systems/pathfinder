@@ -91,10 +91,28 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  if locked.Tier!=g.Tier||len(locked.Members)!=len(g.Members){return errors.New("cohort changed during lock acquisition")}
  for i:=range g.Members{if g.Members[i]!=locked.Members[i]{return errors.New("cohort membership changed")}}
  batch,e:=CheckRangeBatches(ctx,tx,ready,stream,r.Start,r.End,batchLimit);if e!=nil{return e}
- if !batch.Complete||!batch.Verified{return errors.New("cohort batch verification incomplete")}
+ if !batch.Complete||batch.Pending!=0{return errors.New("cohort batch verification incomplete")}
+ if batch.Checked==0{
+  for _,name:=range g.Members{
+   var hasRows bool
+   if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM ONLY "+pgx.Identifier{"pathfinder",name}.Sanitize()+")").Scan(&hasRows);e!=nil{return e}
+   if hasRows{return errors.New("nonempty cohort lacks verified batch metadata")}
+  }
+ }else if !batch.Verified{return errors.New("cohort batch verification incomplete")}
  for _,name:=range g.Members{
-  table:=pgx.Identifier{"pathfinder",name}.Sanitize()
-  space:=pgx.Identifier{r.TargetSpace}.Sanitize()
+  if e=moveLeaf(ctx,tx,"pathfinder",name,r.TargetSpace);e!=nil{return e}
+ }
+ if stream==sensoringest.Observations{
+  if e=moveCorrelationDay(ctx,tx,r.Start.UTC(),r.End.UTC(),r.TargetSpace);e!=nil{return e}
+ }
+ after,e:=get();if e!=nil{return e}
+ if after.Tier!=target{return errors.New("post-move placement verification failed")}
+ return tx.Commit(ctx)
+}
+
+func moveLeaf(ctx context.Context,tx pgx.Tx,schema,name,destination string)error{
+  table:=pgx.Identifier{schema,name}.Sanitize()
+  space:=pgx.Identifier{destination}.Sanitize()
   rows,e:=tx.Query(ctx,`SELECT n.nspname,c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE i.indrelid=$1::text::regclass ORDER BY c.oid`,table)
   if e!=nil{return e}
   var indexes []pgx.Identifier
@@ -108,8 +126,5 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
   for _,index:=range indexes{
    if _,e=tx.Exec(ctx,"ALTER INDEX "+index.Sanitize()+" SET TABLESPACE "+space);e!=nil{return fmt.Errorf("move index: %w",e)}
   }
- }
- after,e:=get();if e!=nil{return e}
- if after.Tier!=target{return errors.New("post-move placement verification failed")}
- return tx.Commit(ctx)
+ return nil
 }
