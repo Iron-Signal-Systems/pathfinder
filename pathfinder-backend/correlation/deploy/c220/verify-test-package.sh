@@ -28,6 +28,7 @@ sql/correlation-0001-discovery.sql
 sql/correlation-0002-relationships.sql
 sql/correlation-0003-runtime-boundaries.sql
 sql/correlation-0004-runtime-roles.sql
+sql/correlation-0005-performance-layout.sql
 rc.d/pathfinder_correlation'
 seen=''
 while read -r digest name extra; do
