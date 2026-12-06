@@ -61,6 +61,12 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  // become visible. A shares this lock until its batch transaction commits.
  var lockedStream string
  if e=tx.QueryRow(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream=$1 FOR UPDATE",string(stream)).Scan(&lockedStream);e!=nil{return e}
+ if stream==sensoringest.Observations{
+  roster,_,err:=controlInventoryRoster(ctx,tx,maxRetentionLeaves);if err!=nil{return err}
+  // Conntrack is a separate stream; lock only observation parents.
+  parents=parents[:0]
+  for _,n:=range roster{if n!="sensor_conntrack_event"{parents=append(parents,n)}}
+ }
  for _,parent:=range parents{
   if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{"pathfinder",parent}.Sanitize()+" IN SHARE UPDATE EXCLUSIVE MODE");e!=nil{return e}
  }
@@ -71,7 +77,7 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  dest,e:=c.ClosedCohortTier(r.Start,r.End,true);if e!=nil{return e}
  if dest!=target{return errors.New("requested destination does not match current retention policy")}
  get:=func()(Candidate,error){
-  inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{return Candidate{},e}
+  inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return Candidate{},e}
   for _,g:=range inv.Candidates{
    if g.Family==r.Family&&g.Start.Equal(r.Start)&&g.End.Equal(r.End){
     if !g.PlacementOK{return Candidate{},errors.New("incomplete or inconsistent cohort placement")}
