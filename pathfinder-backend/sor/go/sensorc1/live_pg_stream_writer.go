@@ -74,8 +74,9 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   // Historical receipts do not contain the range. Retain exact proof.
   plan,err=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
  }
+ var gate *liveControlGate
  var v7writer *candidateV7Writer
- if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err}}
+ if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err};gate=newLiveControlGate()}
  result.SourceSummaryTime=time.Since(summaryStart)
  plans:=[]sensorsor.BatchSQL{plan}
  transactionStart:=time.Now()
@@ -118,6 +119,8 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   part:=plan;part.Evidence=chunk.Evidence
   if v7writer!=nil{
    if e:=v7writer.validateWindow(chunk.Evidence);e!=nil{return e}
+   ready,e:=gate.check(ctx,tx,chunk.Evidence);if e!=nil{return e}
+   if !ready{next+=chunk.Evidence.Count;return nil}
    if e:=copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types);e!=nil{return e}
   }else{
    if e:=w.validateBulkOriginal(part);e!=nil{return e}
@@ -130,6 +133,7 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  result.CopyPreparationTime=callbackTime-result.CopyTime
  if err!=nil{return result,err}
  if !sameLiveOriginalSummary(plan,actual)||next!=plan.Evidence.Count+1{return result,errors.New("C1 live: original differs from batch metadata")}
+ if gate!=nil{if err=gate.request(ctx,tx,w.conn);err!=nil{return result,err}}
  began=time.Now()
  if err=completeBulkBatches(ctx,tx,plans);err!=nil{return result,err}
  result.CompletionTime=time.Since(began)
