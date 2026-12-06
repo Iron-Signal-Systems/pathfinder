@@ -70,7 +70,8 @@ func run()error{
   projectionKey,e=loadAckKey(rc.Projection.AckKeyFile);if e!=nil{return e}
   if bytes.Equal(projectionKey.Public().(ed25519.PublicKey),key){return errors.New("projection acknowledgment key must differ from resource key")}
  }
- preferProjection:=true
+ nextWork:=0
+ matchLimit:=rc.CorrelationMaxMatches;if matchLimit==0{matchLimit=100000}
  if len(factories)>0||rc.Projection!=nil{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
@@ -86,18 +87,32 @@ func run()error{
    if did{_ = log.Encode(map[string]any{"State":"PROJECTION_ACCEPTED","Sequence":result.Sequence,"Records":result.RecordCount})}
    return did,nil
   }
-  if preferProjection{did,e:=project();if did||e!=nil{preferProjection=false;return did,e}}
-  if len(factories)==0{return project()}
-  // Reconcile previously accepted snapshots before another publication.
-  // One shared scheduler slot, using the same resource and journal budgets.
-  q,cancel:=context.WithTimeout(ctx,timeout)
-  life,did,err:=lifecycle.Step(q,profiles,rc.ProcessingMaxJobRecords)
-  cancel()
-  if did{_ = log.Encode(life)}
-  if did||err!=nil{preferProjection=true;return did,err}
-  result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};if did||err!=nil{preferProjection=true;return did,err}
-  preferProjection=true
-  return project()
+  correlate:=func()(bool,error){
+   if rc.Projection==nil{return false,nil}
+   v:=rc.Projection
+   q,cancel:=context.WithTimeout(ctx,time.Duration(fc.Correlation.OperationTimeoutSeconds)*time.Second);defer cancel()
+   n:=min(fc.Correlation.BatchRecords,4096)
+   result,did,e:=(pgjournal.NetworkCorrelationJournal{DB:db}).Incremental(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},n,matchLimit)
+   if e!=nil{_ = log.Encode(map[string]string{"State":"INCREMENTAL_CORRELATION_UNRESOLVED"});return false,e}
+   if did{_ = log.Encode(map[string]any{"State":"INCREMENTAL_CORRELATED","Receipt":result})}
+   return did,nil
+  }
+  provider:=func()(bool,error){
+   if len(factories)==0{return false,nil}
+   q,cancel:=context.WithTimeout(ctx,timeout)
+   life,did,err:=lifecycle.Step(q,profiles,rc.ProcessingMaxJobRecords)
+   cancel()
+   if did{_ = log.Encode(life)}
+   if did||err!=nil{return did,err}
+   result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
+  }
+  work:=[]func()(bool,error){project,provider,correlate}
+  for i:=0;i<len(work);i++{
+   index:=(nextWork+i)%len(work)
+   did,e:=work[index]()
+   if did||e!=nil{nextWork=(index+1)%len(work);return did,e}
+  }
+  return false,nil
  })}
  report,e:=engine.Run(ctx,rc.Engine(fc),runner,rc.Collections,adapters,read,func(v engine.Event){_ = log.Encode(v)},steps...)
  _ = log.Encode(report)

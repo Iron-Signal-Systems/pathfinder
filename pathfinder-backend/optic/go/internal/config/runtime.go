@@ -52,6 +52,7 @@ type Runtime struct {
  ProcessingReserveMiB int `json:"processing_reserve_mib"`
  ProcessingRetrySeconds int `json:"processing_retry_seconds"`
  ProcessingMaxAttempts int `json:"processing_max_attempts"`
+ CorrelationMaxMatches int `json:"correlation_max_matches,omitempty"`
  Projection *ProjectionRuntime `json:"projection,omitempty"`
  Collections []source.Collection `json:"collections"`
 }
@@ -81,6 +82,7 @@ func(c Runtime)Validate(f Config,adapters []source.Adapter)error{
  if e:=f.Validate();e!=nil{return e}
  if c.Version!=1||c.Collections==nil||!scopeRE.MatchString(c.Scope)||c.SocketPort<1||c.SocketPort>65535||len(c.SocketDir)>81||c.ZstdLevel<1||c.ZstdLevel>19||c.StoredLimitBytes<1||c.StoredLimitBytes>2<<30||c.StoredLimitBytes>f.Storage.ArtifactsGiB<<30||c.OverheadBytes<1||c.OverheadBytes>f.Storage.RuntimeGiB<<30{return errors.New("invalid runtime configuration")}
  paths:=[]string{c.SocketDir,c.SampleDir,c.LockDir,c.ReceiptDir,c.StagingDir,c.ArtifactDir}
+ if c.CorrelationMaxMatches<0||c.CorrelationMaxMatches>1000000{return errors.New("invalid correlation match ceiling")}
  if c.Projection!=nil{v:=c.Projection;if !scopeRE.MatchString(v.Authority)||!projectionEpoch.MatchString(v.Epoch){return errors.New("invalid projection binding")};paths=append(paths,v.PendingDir,v.AckDir,v.AckKeyFile)}
  for i,p:=range paths{if !validPath(p){return errors.New("invalid runtime directory")};for _,q:=range paths[:i]{if p==q||strings.HasPrefix(p,q+"/")||strings.HasPrefix(q,p+"/"){return errors.New("runtime directories must be disjoint")}}}
  if !validPath(c.ZstdPath){return errors.New("invalid zstd executable")}
