@@ -23,10 +23,14 @@ func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(b
  tx,e:=db.Begin(ctx);if e!=nil{return false,e}
  defer func(){c,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_ = tx.Rollback(c)}()
  if _,e=tx.Exec(ctx,"SET LOCAL synchronous_commit=on");e!=nil{return false,e}
+ // Negative IDs are reserved for transaction-scoped original merge locks;
+ // the scheduler session lock uses a positive key. No UPDATE privilege
+ // on the immutable candidate table is needed to serialize exact replay.
+ if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(-$1::bigint)",id);e!=nil{return false,e}
  var same bool
  var sensor,stream string
  var records int64
- if e=tx.QueryRow(ctx,`SELECT source_pin=$2::text::jsonb,source_pin->>'sensor_id',source_pin->>'stream',(source_pin->>'record_count')::bigint FROM correlation.original_candidate WHERE discovery_id=$1 FOR UPDATE`,id,string(pin)).Scan(&same,&sensor,&stream,&records);e!=nil{return false,e}
+ if e=tx.QueryRow(ctx,`SELECT source_pin=$2::text::jsonb,source_pin->>'sensor_id',source_pin->>'stream',(source_pin->>'record_count')::bigint FROM correlation.original_candidate WHERE discovery_id=$1`,id,string(pin)).Scan(&same,&sensor,&stream,&records);e!=nil{return false,e}
  if !same||records!=result.Records||(stream=="observations")!=(result.Coverage=="supported"){return false,errors.New("projection source or coverage conflict")}
  var prior string
  e=tx.QueryRow(ctx,"SELECT result_sha256 FROM correlation.projected_original WHERE discovery_id=$1",id).Scan(&prior)
@@ -67,8 +71,8 @@ func Merge(ctx context.Context,db *pgx.Conn,id int64,pin []byte,result Result)(b
    ON CONFLICT(relationship_id,utc_hour) DO UPDATE SET observation_count=h.observation_count+excluded.observation_count,
    first_ns=least(h.first_ns,excluded.first_ns),last_ns=greatest(h.last_ns,excluded.last_ns)`,id);e!=nil{return false,e}
  }
- tag,e:=tx.Exec(ctx,"DELETE FROM correlation.pending_original WHERE discovery_id=$1",id)
- if e!=nil{return false,e};if tag.RowsAffected()!=1{return false,errors.New("pending removal conflict")}
+ var removed bool
+ if e=tx.QueryRow(ctx,"SELECT correlation.finish_pending($1)",id).Scan(&removed);e!=nil{return false,e};if !removed{return false,errors.New("pending removal conflict")}
  if e=tx.Commit(ctx);e!=nil{return false,fmt.Errorf("projection commit: %w",e)}
  return true,nil
 }
