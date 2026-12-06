@@ -17,6 +17,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/jackc/pgx/v5/pgconn"
 )
 
 // LiveOptions is one independently supervised service. A commits; B reads
@@ -36,6 +37,7 @@ type LiveOptions struct {
 type LiveProgress struct {
  Side string
  Completed, Records, Deferred int64
+ RetentionBlocked int64 // retained READY originals blocked by the admission floor
 }
 type liveWorker interface {
  process(context.Context,string,sensoringest.ReadyReceipt)(bool,error)
@@ -205,6 +207,12 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     return
    }
    done,e=w.process(ctx,key,r);if e!=nil{
+    // A known retention fence refusal is not a successful write or proof.
+    // Preserve the original in READY, surface it, and continue other work.
+    // All other database/constraint errors retain fail-closed behavior.
+    if o.Relational&&o.Side=="a"&&liveRetentionBlocked(e){
+     mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return
+    }
     // A replay/checkpoint recovery may have raced a verified retirement.
     // Only missing source with an exact receiver tombstone is harmless.
     if o.Relational&&errors.Is(e,os.ErrNotExist){if retired,x:=sensoringest.ReadRetiredReceipt(o.Directory,key);x==nil&&retired==r{return}}
@@ -281,4 +289,11 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
  if e:=prune(o.StateDir,".done");e!=nil{return e}
  if o.VerificationRoot!=""{return prune(o.VerificationRoot,sensoringest.VerifiedSuffix)}
  return nil
+}
+
+// Match only the canonical admission-fence refusal. Never treat a generic
+// check violation, timeout, or missing partition as a retention decision.
+func liveRetentionBlocked(err error)bool{
+ var pgErr *pgconn.PgError
+ return errors.As(err,&pgErr)&&pgErr.Code=="23514"&&pgErr.Message=="sensor batch outside admitted retention range"
 }
