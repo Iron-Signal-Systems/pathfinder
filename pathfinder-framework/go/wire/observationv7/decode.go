@@ -46,6 +46,23 @@ func(v *Validator) Decode(raw []byte,expectedSensorID string)(ResolvedRecord,err
  return ResolvedRecord{Base:base,Control:r.Control,UnknownText:unknown,NoRecordText:noRecord},nil
 }
 
+// DecodeVerifiedResolved uses the standard-library canonical oracle,
+// independently of the producer's direct encoder and A's Validator.
+// No source record, comparison buffer or decoded object is shared with A.
+// The common semantic rules remain intentionally identical.
+func DecodeVerifiedResolved(raw []byte,expectedSensorID string)(ResolvedRecord,error){
+ var r Record
+ if len(raw)==0||len(raw)>MaxRecordBytes||!boundedJSONDepth(raw){return ResolvedRecord{},errors.New("v7 invalid record size or depth")}
+ if err:=json.Unmarshal(raw,&r);err!=nil{return ResolvedRecord{},err}
+ if r.SchemaVersion!=Version||r.SensorID==""||r.SensorID==v5.ValueNotKnown||r.SensorID==v5.ValueNoRecord||(expectedSensorID!=""&&r.SensorID!=expectedSensorID){return ResolvedRecord{},errors.New("v7 invalid version or identity")}
+ canonical,err:=json.Marshal(r);if err!=nil{return ResolvedRecord{},err}
+ if !bytes.Equal(raw,canonical){return ResolvedRecord{},errors.New("v7 B noncanonical original")}
+ if err=validateControl(r);err!=nil{return ResolvedRecord{},err}
+ base,unknown,noRecord,err:=v6.ResolveOwnedBase(r.Record)
+ if err!=nil{return ResolvedRecord{},err}
+ return ResolvedRecord{Base:base,Control:r.Control,UnknownText:unknown,NoRecordText:noRecord},nil
+}
+
 // This cheap preflight bounds nesting before recursively decoding DHCPv6
 // relay/options. The JSON decoder still validates the full grammar.
 func boundedJSONDepth(raw []byte)bool{

@@ -156,6 +156,11 @@ func localBEqualCell(types *pgtype.Map,oid uint32,val any,actual,scratch []byte)
             if delta<0{b.Mul(b,new(big.Int).Exp(big.NewInt(10),big.NewInt(-delta),nil))}
             return a.Cmp(b)==0,scratch,nil
         }
+    case pgtype.ByteaOID:
+        if expected,ok:=val.([]byte);ok{return bytes.Equal(expected,actual),scratch,nil}
+    case pgtype.ByteaArrayOID,pgtype.InetArrayOID,pgtype.Int4ArrayOID:
+        equal,err:=candidateBArrayEqual(types,oid,val,actual)
+        return equal,scratch,err
     case pgtype.TextArrayOID:
         if expected,ok:=val.([]string);ok{
             var got pgtype.Array[pgtype.Text]
@@ -229,7 +234,10 @@ func(v *LocalPGVerifier)verifyTable(ctx context.Context,tx pgx.Tx,b sensorsor.Ba
 // Both full-table readback and bounded cursor fetch compare the exact
 // PostgreSQL binary column contract and every expected cell.
 func(v *LocalPGVerifier)compareTableRows(rows pgx.Rows,table *sensorsor.Columns,name string,expectedCount int)error{
-    oids:=v.types[name]
+    return v.compareTableRowsWithContract(rows,table,name,expectedCount,v.types[name],localSchema(v.relational)[name])
+}
+func(v *LocalPGVerifier)compareTableRowsWithContract(rows pgx.Rows,table *sensorsor.Columns,name string,expectedCount int,oids []uint32,columns []string)error{
+    if len(oids)==0||len(columns)!=len(oids){return errors.New("C1 local B: absent SQL comparison contract")}
     fields:=rows.FieldDescriptions()
     if len(fields)!=len(oids){
         // Query can return Rows before a server-side execution error is
@@ -239,7 +247,7 @@ func(v *LocalPGVerifier)compareTableRows(rows pgx.Rows,table *sensorsor.Columns,
         return fmt.Errorf("C1 local B: %s SQL column count drift: got %d want %d",name,len(fields),len(oids))
     }
     for j,f:=range fields{
-        if f.DataTypeOID!=oids[j]||f.Format!=pgtype.BinaryFormatCode||f.Name!=localSchema(v.relational)[name][j]{
+        if f.DataTypeOID!=oids[j]||f.Format!=pgtype.BinaryFormatCode||f.Name!=columns[j]{
             return errors.New("C1 local B: SQL field type or format drift")
         }
     }

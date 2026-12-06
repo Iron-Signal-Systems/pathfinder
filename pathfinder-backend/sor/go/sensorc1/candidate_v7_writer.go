@@ -62,6 +62,12 @@ func(w *candidateV7Writer)validateWindow(e *sensorsor.Evidence)error{
 // record count, LF framing and timestamp range. Every emitted window is
 // provisional; a late failure must roll back the whole transaction.
 func projectCandidateOriginal(ctx context.Context,input io.Reader,plan sensorsor.BatchSQL,expectedSensor string,maxRecords,maxBytes int,emit func(*sensorsor.Evidence)error)error{
+ return projectCandidateOriginalMode(ctx,input,plan,expectedSensor,maxRecords,maxBytes,false,emit)
+}
+
+// Share only source framing/digest/window mechanics with B. The typed
+// decoder is explicitly selected for each independent original read.
+func projectCandidateOriginalMode(ctx context.Context,input io.Reader,plan sensorsor.BatchSQL,expectedSensor string,maxRecords,maxBytes int,independent bool,emit func(*sensorsor.Evidence)error)error{
  if ctx==nil||input==nil||emit==nil||plan.Evidence==nil||!safeID.MatchString(expectedSensor)||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return errors.New("V7 candidate: invalid projection limits")}
  h:=sha256.New()
  limited:=&io.LimitedReader{R:input,N:int64(plan.Bytes)}
@@ -92,7 +98,9 @@ func projectCandidateOriginal(ctx context.Context,input io.Reader,plan sensorsor
   pc:=sensorsor.Context{SensorUUID:plan.SensorUUID,BatchUUID:plan.BatchUUID,StartOrdinal:total-e.Count+1}
   // Expected source identity is supplied separately by the registered
   // sensor caller through the wrapper below, never inferred from UUID.
-  if err:=e.AppendV7Candidate(pc,int64(total+1),raw,expectedSensor,&validator);err!=nil{return err}
+  var err error
+  if independent{err=e.AppendVerifiedV7Candidate(pc,int64(total+1),raw,expectedSensor)}else{err=e.AppendV7Candidate(pc,int64(total+1),raw,expectedSensor,&validator)}
+  if err!=nil{return err}
   total++;size+=need;windowBytes+=need
  }
  if err:=scan.Err();err!=nil{return err}

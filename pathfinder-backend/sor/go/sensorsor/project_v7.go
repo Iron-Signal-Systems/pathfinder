@@ -5,6 +5,7 @@ import (
  "fmt"
  "net"
  "net/netip"
+ "sort"
  "time"
  protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
  v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
@@ -19,6 +20,20 @@ func(e *Evidence) AppendV7Candidate(ctx Context,segmentOrdinal int64,raw []byte,
  order:=ctx.StartOrdinal+e.Count
  if order<1||segmentOrdinal<1{return fmt.Errorf("invalid source ordinals")}
  r,err:=validator.Decode(raw,expectedSensor);if err!=nil{return err}
+ return e.appendV7Resolved(ctx,segmentOrdinal,raw,r)
+}
+
+// B uses its own source decode and standard JSON oracle. For now both
+// sides share the typed field mapping, as with V6. An independent
+// mapping/roundtrip audit is required before candidate proof admission.
+func(e *Evidence) AppendVerifiedV7Candidate(ctx Context,segmentOrdinal int64,raw []byte,expectedSensor string)error{
+ if !e.IsRelational(){return fmt.Errorf("V7 B requires relational evidence")}
+ r,err:=v7.DecodeVerifiedResolved(raw,expectedSensor);if err!=nil{return err}
+ return e.appendV7Resolved(ctx,segmentOrdinal,raw,r)
+}
+func(e *Evidence) appendV7Resolved(ctx Context,segmentOrdinal int64,raw []byte,r v7.ResolvedRecord)error{
+ order:=ctx.StartOrdinal+e.Count
+ if order<1||segmentOrdinal<1{return fmt.Errorf("invalid source ordinals")}
  if r.Control!=nil{
   p:=controlProjector{e:e,at:time.Unix(0,r.Base.TimestampNS).UTC(),id:sourceRecordID(ctx.BatchUUID,order)}
   p.project(r.Control)
@@ -95,7 +110,22 @@ func(p *controlProjector) project(c *protocol.ControlEvidence){
  if x:=c.CDP;x!=nil{p.project_cdp(*x)}
  if x:=c.LLDP;x!=nil{p.project_lldp(*x)}
  if x:=c.DHCPv4;x!=nil{p.project_dhcp_v4(*x)}
- if x:=c.DHCPv6;x!=nil{next:=0;p.dhcpMessage(*x,&next,nil,nil,0)}
+ if x:=c.DHCPv6;x!=nil{
+  // The recursive traversal interleaves relay message options with the
+  // outer message's later siblings. Normalize only this observation's
+  // option rows to the SQL cursor order, without sorting the entire window.
+  const table="sensor_observation_dhcp_v6_option"
+  start:=p.e.Tables[table].RowCount()
+  next:=0;p.dhcpMessage(*x,&next,nil,nil,0)
+  if p.err==nil&&p.e.Tables[table]!=nil{
+   rows:=p.e.Tables[table].NativeRows[start:]
+   sort.Slice(rows,func(i,j int)bool{
+    a,b:=rows[i],rows[j]
+    if a[2].(int)!=b[2].(int){return a[2].(int)<b[2].(int)}
+    return a[3].(int)<b[3].(int)
+   })
+  }
+ }
  if x:=c.ND;x!=nil{p.project_nd(*x)}
  if x:=c.EAPOL;x!=nil{p.project_eapol(*x)}
  if x:=c.RADIUS;x!=nil{p.project_radius(*x)}

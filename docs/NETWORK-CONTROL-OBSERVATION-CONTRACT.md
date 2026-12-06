@@ -317,6 +317,22 @@ candidate completions do not notify the running V6 verifier. Replays are
 deliberately rejected in this candidate entry until independent proof is
 available. Compilation, SQL execution and B integration remain open.
 
+## Candidate B streaming comparison
+
+The candidate B worker independently rereads the original using the
+standard-library canonical JSON oracle, rather than A's direct encoder
+comparison. It opens one repeatable-read, read-only snapshot and advances
+one forward cursor per applicable base/child table (all 34 control tables
+are covered). Every typed cell, exact order and row count is checked;
+one final fetch per cursor detects unexpected rows even for absent types.
+New array comparators preserve dimensions, order, NULL vs empty and host
+address prefix semantics. DHCPv6 option rows are ordered per observation
+by message and option ordinal, correcting interleaved relay traversal.
+The current candidate still shares typed projection and semantic mapping
+with A, as V6 does. Independent mapping/roundtrip coverage and executed
+tamper/SQL acceptance tests are required before a real B custody proof.
+No live verifier registration, receipt or retirement proof is enabled.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
