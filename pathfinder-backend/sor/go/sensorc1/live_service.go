@@ -9,6 +9,7 @@ import (
  "io"
  "os"
  "path/filepath"
+ "sort"
  "strings"
  "sync"
  "sync/atomic"
@@ -27,6 +28,7 @@ import (
 type LiveOptions struct {
  Directory, StateDir, Socket, Role, Side, Authorization string
  Sensor LiveSensor
+ Sensors []LiveSensor // explicit multi-sensor roster, exclusive with legacy single identity
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
  ExpirationDisposition bool // explicit B-only expired-original disposition
@@ -49,7 +51,8 @@ type liveWorker interface {
 }
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
-func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt)(bool,error){
+func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+ sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
   if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
@@ -64,7 +67,8 @@ func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt
 }
 type liveB struct{v *LocalPGVerifier;o LiveOptions}
 func(b *liveB)close(){_ = b.v.Close(context.Background())}
-func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+ sensor,ok:=b.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};b.o.Sensor=sensor
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
@@ -108,7 +112,8 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
 // Marker is a local scheduling checkpoint, not canonical acceptance.
 // Bind the exact immutable receipt and registered UUID to the service side.
 func liveMarker(o LiveOptions,r sensoringest.ReadyReceipt) ([]byte,error){
- data,err:=json.Marshal(struct{Side,UUID string;Receipt sensoringest.ReadyReceipt}{o.Side,o.Sensor.SensorUUID,r});if err!=nil{return nil,err}
+ sensor,ok:=o.sensorFor(r.SensorID);if !ok{return nil,errors.New("C1 live: unregistered READY sensor")}
+ data,err:=json.Marshal(struct{Side,UUID string;Receipt sensoringest.ReadyReceipt}{o.Side,sensor.SensorUUID,r});if err!=nil{return nil,err}
  h:=sha256.Sum256(data);return []byte(hex.EncodeToString(h[:])+"\n"),nil
 }
 func liveDone(path string,want []byte)(bool,error){
@@ -145,10 +150,14 @@ func liveDirectory(path string,mode os.FileMode)error{
  return nil
 }
 func liveRegister(ctx context.Context,o LiveOptions,query func(context.Context,string,...any)pgx.Row)(string,error){
- var id,oid string
- err:=query(ctx,"SELECT sensor_id::text,(SELECT oid::text FROM pg_database WHERE datname=current_database()) FROM pathfinder.sensor WHERE sensor_key=$1",o.Sensor.SensorID).Scan(&id,&oid)
- if err!=nil{return "",err}
- if id!=o.Sensor.SensorUUID{return "",errors.New("C1 live: registered sensor UUID differs")}
+ var oid string
+ for _,sensor:=range o.roster(){
+  var id,actualOID string
+  err:=query(ctx,"SELECT sensor_id::text,(SELECT oid::text FROM pg_database WHERE datname=current_database()) FROM pathfinder.sensor WHERE sensor_key=$1",sensor.SensorID).Scan(&id,&actualOID)
+  if err!=nil{return "",err}
+  if id!=sensor.SensorUUID||actualOID==""||(oid!=""&&oid!=actualOID){return "",errors.New("C1 live: registered sensor or database UUID differs")}
+  oid=actualOID
+ }
  return oid,nil
 }
 
@@ -160,7 +169,7 @@ func liveRegister(ctx context.Context,o LiveOptions,query func(context.Context,s
 func RunLive(ctx context.Context,o LiveOptions)(err error){
  minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
  if ctx==nil||!valid||o.PollInterval<time.Second||o.PollInterval>time.Minute||o.Authorization!=CloneWriteAuthorization||
- (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
+ (o.Side!="a"&&o.Side!="b")||!o.validRoster(){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
  if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
@@ -179,6 +188,12 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  binding,err:=json.Marshal([]string{"pathfinder-live-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
  if o.Relational{
   binding,err=json.Marshal([]string{"pathfinder-live-relational-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
+ }
+ if len(o.Sensors)>0{
+  roster:=append([]LiveSensor(nil),o.Sensors...);sort.Slice(roster,func(i,j int)bool{return roster[i].SensorID<roster[j].SensorID})
+  parts:=[]string{"pathfinder-live-relational-roster-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role}
+  for _,s:=range roster{parts=append(parts,s.SensorID,s.SensorUUID)}
+  binding,err=json.Marshal(parts);if err!=nil{return err}
  }
  path:=filepath.Join(o.StateDir,".binding")
  ok,err:=liveDone(path,binding);if err!=nil{return err}
@@ -227,7 +242,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
     pool.cancel(e);return
    }
-   if r.SensorID!=o.Sensor.SensorID{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
+   if _,ok:=o.sensorFor(r.SensorID);!ok{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
    path:=filepath.Join(o.StateDir,key+".done")
    done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
@@ -357,3 +372,24 @@ func liveRetentionBlocked(err error)bool{
 // published its distinct proof; the generic .verified path must not run.
 type liveMixedOutcome struct{Retained int}
 func(e *liveMixedOutcome)Error()string{return "C1 live: mixed original retained subset complete"}
+
+
+func(o LiveOptions)roster()[]LiveSensor{
+ if len(o.Sensors)>0{return o.Sensors}
+ return []LiveSensor{o.Sensor}
+}
+func(o LiveOptions)sensorFor(id string)(LiveSensor,bool){
+ for _,s:=range o.roster(){if s.SensorID==id{return s,true}}
+ return LiveSensor{},false
+}
+func(o LiveOptions)validRoster()bool{
+ if len(o.Sensors)>0&&(!o.Relational||o.Sensor!=(LiveSensor{})){return false}
+ if len(o.Sensors)>256{return false}
+ ids,uuids:=map[string]bool{},map[string]bool{}
+ for _,s:=range o.roster(){
+  u:=strings.ToLower(s.SensorUUID)
+  if !safeID.MatchString(s.SensorID)||!uuidPattern.MatchString(s.SensorUUID)||ids[s.SensorID]||uuids[u]{return false}
+  ids[s.SensorID]=true;uuids[u]=true
+ }
+ return true
+}
