@@ -4,6 +4,8 @@ import (
  "context"
  "errors"
  "fmt"
+ "strings"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -111,17 +113,25 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  // Parent-level foreign keys are retained. Drop children first, then
  // detach the parent using PostgreSQL's FK-aware partition machinery.
  var observation string
+ controls:=map[string]bool{}
+ for _,n:=range sensorsor.CandidateControlCopyOrder{controls[n]=true}
+ controlLeaves:=[]string{}
+ controlSet:=map[string]bool{}
  for _,name:=range g.Members{
   var parent string
   if e=tx.QueryRow(ctx,`SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE i.inhrelid=$1::text::regclass`,pgx.Identifier{"pathfinder",name}.Sanitize()).Scan(&parent);e!=nil{return e}
+  if controls[parent]{controlLeaves=append(controlLeaves,name);controlSet[name]=true}
   if parent==root{
    if observation!=""{return errors.New("ambiguous observation leaf")}
    observation=name
   }
  }
  if observation==""{return errors.New("observation leaf missing")}
+ if stream==sensoringest.Observations{
+  if e=dropControlDay(ctx,tx,r.Start.UTC(),controlLeaves);e!=nil{return e}
+ }
  for _,name:=range g.Members{
-  if name==observation{continue}
+  if name==observation||controlSet[name]{continue}
   if _,e=tx.Exec(ctx,"DROP TABLE "+pgx.Identifier{"pathfinder",name}.Sanitize()+" RESTRICT");e!=nil{return fmt.Errorf("expire child %s: %w",name,e)}
  }
  leaf:=pgx.Identifier{"pathfinder",observation}.Sanitize()
@@ -136,3 +146,21 @@ func expireAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces ma
  return tx.Commit(ctx)
 }
 
+
+
+// Drop the dependency-closed protocol set together, not one table at a
+// time: DHCPv6 messages/options deliberately have a cyclic deferred FK.
+// RESTRICT remains mandatory. Catalog/manifest checks and leaf locks are
+// owned by the enclosing expiration transaction.
+func dropControlDay(ctx context.Context,tx pgx.Tx,day time.Time,leaves []string)error{
+ var manifest bool
+ if e:=tx.QueryRow(ctx,"SELECT to_regclass('pathfinder.sensor_control_cohort') IS NOT NULL").Scan(&manifest);e!=nil{return e}
+ if !manifest{if len(leaves)>0{return errors.New("control leaves without manifest")};return nil}
+ if len(leaves)>0{
+  names:=make([]string,0,len(leaves));for _,n:=range leaves{names=append(names,pgx.Identifier{"pathfinder",n}.Sanitize())}
+  if _,e:=tx.Exec(ctx,"DROP TABLE "+strings.Join(names,",")+" RESTRICT");e!=nil{return fmt.Errorf("expire control cohort: %w",e)}
+ }
+ tag,e:=tx.Exec(ctx,"DELETE FROM pathfinder.sensor_control_cohort WHERE cohort_day=($1::timestamptz AT TIME ZONE 'UTC')::date",day);if e!=nil{return e}
+ if len(leaves)>0&&tag.RowsAffected()!=1{return errors.New("control membership removal mismatch")}
+ return nil
+}
