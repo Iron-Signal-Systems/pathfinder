@@ -74,10 +74,7 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDedicatedSocketIntegration
-        if: always()
-        run: docker rm -fv optic-pg18 || true
-
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDedicatedSocketIntegration$'
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
