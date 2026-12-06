@@ -4,7 +4,6 @@ import (
  "context"
  "errors"
  "fmt"
- "strings"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "time"
 
@@ -157,8 +156,26 @@ func dropControlDay(ctx context.Context,tx pgx.Tx,day time.Time,leaves []string)
  if e:=tx.QueryRow(ctx,"SELECT to_regclass('pathfinder.sensor_control_cohort') IS NOT NULL").Scan(&manifest);e!=nil{return e}
  if !manifest{if len(leaves)>0{return errors.New("control leaves without manifest")};return nil}
  if len(leaves)>0{
-  names:=make([]string,0,len(leaves));for _,n:=range leaves{names=append(names,pgx.Identifier{"pathfinder",n}.Sanitize())}
-  if _,e:=tx.Exec(ctx,"DROP TABLE "+strings.Join(names,",")+" RESTRICT");e!=nil{return fmt.Errorf("expire control cohort: %w",e)}
+  byParent:=map[string]string{}
+  for _,n:=range leaves{
+   var p string
+   if e:=tx.QueryRow(ctx,"SELECT p.relname::text FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE i.inhrelid=$1::text::regclass",pgx.Identifier{"pathfinder",n}.Sanitize()).Scan(&p);e!=nil{return e}
+   if byParent[p]!=""{return errors.New("duplicate control leaf")};byParent[p]=n
+  }
+  // Only the expiring message leaf owns this cycle edge; dropping it
+  // cannot alter constraints on retained cohorts.
+  if n:=byParent["sensor_observation_dhcp_v6"];n!=""{
+   if _,e:=tx.Exec(ctx,"ALTER TABLE "+pgx.Identifier{"pathfinder",n}.Sanitize()+" DROP CONSTRAINT pf_dhcpv6_relay_parent_local RESTRICT");e!=nil{return e}
+  }
+  order:=sensorsor.CandidateControlCopyOrder
+  for i:=len(order)-1;i>=0;i--{
+   p:=order[i];n:=byParent[p];if n==""{continue}
+   leaf:=pgx.Identifier{"pathfinder",n}.Sanitize()
+   if _,e:=tx.Exec(ctx,"ALTER TABLE "+pgx.Identifier{"pathfinder",p}.Sanitize()+" DETACH PARTITION "+leaf);e!=nil{return fmt.Errorf("detach control %s: %w",n,e)}
+   if _,e:=tx.Exec(ctx,"DROP TABLE "+leaf+" RESTRICT");e!=nil{return fmt.Errorf("drop control %s: %w",n,e)}
+   delete(byParent,p)
+  }
+  if len(byParent)!=0{return errors.New("unknown control expiration leaves")}
  }
  tag,e:=tx.Exec(ctx,"DELETE FROM pathfinder.sensor_control_cohort WHERE cohort_day=($1::timestamptz AT TIME ZONE 'UTC')::date",day);if e!=nil{return e}
  if len(leaves)>0&&tag.RowsAffected()!=1{return errors.New("control membership removal mismatch")}
