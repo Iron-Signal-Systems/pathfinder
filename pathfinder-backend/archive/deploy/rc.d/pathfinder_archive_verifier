@@ -20,7 +20,7 @@ procname="$runtime/pathfinder-archive"
 start_precmd=validate_start
 validate_start(){
  [ -n "$app_flags" ] && [ -n "$runtime" ] || { warn "explicit runtime and flags required"; return 1; }
- case "$runtime" in /usr/local/libexec/pathfinder-archive-*) ;; *) return 1;; esac
+ case "$runtime" in /opt/pathfinder-archive-*) ;; *) return 1;; esac
  case "$runtime" in *[!a-zA-Z0-9_./-]*|*/../*|*/..|*/./*) return 1;; esac
  case "$app_flags" in *[!a-zA-Z0-9_./:=\ -]*) warn "unsafe application flags"; return 1;; esac
  [ -x "$procname" ] && [ ! -L "$procname" ] || return 1

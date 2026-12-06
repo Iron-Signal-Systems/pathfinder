@@ -144,7 +144,7 @@ local pathfinder_archive_catalog pathfinder_archive_ingester peer map=archive_ca
 PGHBA
 printf 'archive_catalog pfarchivecat pathfinder_archive_ingester\n' > "$warm/pgdata/pg_ident.conf"
 # Root-owned service script for the dedicated socket-only cluster.
-mkdir -p "$ar/etc/rc.conf.d" "$ar/usr/local/etc/rc.d" "$ar/usr/local/libexec/pathfinder-archive-$sha" "$ar/opt/archive-sql"
+mkdir -p "$ar/etc/rc.conf.d" "$ar/usr/local/etc/rc.d" "$ar/opt/pathfinder-archive-$sha" "$ar/opt/archive-sql"
 cat > "$ar/usr/local/etc/rc.d/pathfinder_archive_pg" <<'RC'
 #!/bin/sh
 # PROVIDE: pathfinder_archive_pg
@@ -166,7 +166,7 @@ run_rc_command "$1"
 RC
 chmod 0555 "$ar/usr/local/etc/rc.d/pathfinder_archive_pg"
 for f in "$pkg"/rc.d/pathfinder_archive_*; do install -o root -g wheel -m 0555 "$f" "$ar/usr/local/etc/rc.d/${f##*/}"; done
-install -o root -g wheel -m 0555 "$pkg/bin/pathfinder-archive" "$ar/usr/local/libexec/pathfinder-archive-$sha/pathfinder-archive"
+install -o root -g wheel -m 0555 "$pkg/bin/pathfinder-archive" "$ar/opt/pathfinder-archive-$sha/pathfinder-archive"
 for f in "$pkg"/sql/*.sql; do install -o root -g wheel -m 0444 "$f" "$ar/opt/archive-sql/${f##*/}"; done
 jexec "$arch" service pathfinder_archive_pg onestart
 psql_archive(){ jexec -U postgres "$arch" /usr/local/bin/psql -X -v ON_ERROR_STOP=1 -h /mnt/warm/socket -p 55432 -U postgres "$@"; }
@@ -186,7 +186,7 @@ for pair in writer:completion verifier:proof catalog:ack; do
  verifier) af="--ready /mnt/ready --cold /mnt/cold/originals --completion /mnt/fast/completion --proof /mnt/fast/proof --state /mnt/fast/state-$state";;
  catalog) af="--ready /mnt/ready --cold /mnt/cold/originals --completion /mnt/fast/completion --proof /mnt/fast/proof --ack /mnt/fast/ack --state /mnt/fast/state-$state --database $db";;
  esac
- printf '%s_enable="NO"\n%s_runtime="/usr/local/libexec/pathfinder-archive-%s"\n%s_flags="%s"\n' "$svc" "$svc" "$sha" "$svc" "$af" > "$ar/etc/rc.conf.d/$svc"
+ printf '%s_enable="NO"\n%s_runtime="/opt/pathfinder-archive-%s"\n%s_flags="%s"\n' "$svc" "$svc" "$sha" "$svc" "$af" > "$ar/etc/rc.conf.d/$svc"
 done
 cat >> "$ar/etc/rc.conf.d/pathfinder_archive_catalog" <<'RC'
 pathfinder_archive_catalog_pghost="/mnt/warm/socket"
