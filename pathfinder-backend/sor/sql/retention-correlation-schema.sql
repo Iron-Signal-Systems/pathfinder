@@ -63,14 +63,19 @@ AS $name$
 $name$;
 
 CREATE FUNCTION pathfinder_correlation.host_address(value text)
-RETURNS inet LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+RETURNS inet LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
 SET search_path=pg_catalog,pg_temp
 AS $ip$
- SELECT CASE WHEN position('/' in value)=0 AND position('%' in value)=0
- AND pg_input_is_valid(value,'inet') THEN
-  CASE WHEN masklen(value::inet)=CASE family(value::inet) WHEN 4 THEN 32 ELSE 128 END
-   AND (family(value::inet)=6 OR value ~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
-  THEN value::inet END END
+DECLARE parsed inet;
+BEGIN
+ IF position('/' in value)<>0 OR position('%' in value)<>0
+ OR NOT pg_input_is_valid(value,'inet') THEN RETURN NULL; END IF;
+ parsed:=value::inet;
+ IF masklen(parsed)<>CASE family(parsed) WHEN 4 THEN 32 ELSE 128 END
+ OR (family(parsed)=4 AND value !~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+ THEN RETURN NULL; END IF;
+ RETURN parsed;
+END
 $ip$;
 
 -- The caller supplies exact batch identity and inclusive observed bounds
