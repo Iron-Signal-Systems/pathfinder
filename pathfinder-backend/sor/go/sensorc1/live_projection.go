@@ -8,6 +8,7 @@ import(
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
 )
 
 const liveProjectionRecords=4096
@@ -32,6 +33,7 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
  var zero sensorsor.BatchSQL
  if ctx==nil||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("C1 live: invalid registered sensor")}
  if emit!=nil&&(maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes){return zero,errors.New("C1 live: invalid projection window")}
+ var validator v7.Validator
  var plan sensorsor.BatchSQL
  var projection *sensorsor.Evidence
  first,sourceBytes,total:=1,0,0
@@ -63,11 +65,7 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
   }
   if first+projection.Count!=ordinal{return errors.New("C1 live: source ordinal mismatch")}
   pc:=sensorsor.Context{SensorUUID:sensor.SensorUUID,BatchUUID:plan.BatchUUID,StartOrdinal:first}
-  if meta.Stream==sensoringest.Observations{
-   if independent{return projection.AppendVerifiedV6Native(pc,int64(ordinal),raw,sensor.SensorID)}
-   return projection.AppendV6Native(pc,int64(ordinal),raw,sensor.SensorID)
-  }
-  return projection.AppendValidatedNative(string(meta.Stream),pc,int64(ordinal),raw,sensor.SensorID)
+  return appendLiveRecord(projection,pc,meta,ordinal,raw,sensor,independent,&validator)
  })
  if err!=nil{return zero,err}
  if err=flush();err!=nil{return zero,err}
@@ -89,7 +87,8 @@ func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveS
 func liveOriginalPlan(meta sensoringest.ReadyReceipt,key string,sensor LiveSensor)(sensorsor.BatchSQL,error){
    if meta.SensorID!=sensor.SensorID||!localDigest(meta.SHA256){return sensorsor.BatchSQL{},errors.New("C1 live: custody identity mismatch")}
    version,e:=localSegmentVersion(meta.Stream,meta.SchemaVersion)
-   if e!=nil||version!=meta.SchemaVersion||(meta.Stream==sensoringest.Observations&&version!="6"){return sensorsor.BatchSQL{},errors.New("C1 live: managed wire profile mismatch")}
+   if meta.Stream==sensoringest.Observations&&meta.SchemaVersion=="7"{version="7";e=nil}
+   if e!=nil||version!=meta.SchemaVersion||(meta.Stream==sensoringest.Observations&&version!="6"&&version!="7"){return sensorsor.BatchSQL{},errors.New("C1 live: managed wire profile mismatch")}
    plan:=sensorsor.BatchSQL{
     SensorUUID:sensor.SensorUUID,SegmentUUID:sensorsor.ID("receiver-live-segment-v1",sensor.SensorUUID,string(meta.Stream),meta.SHA256),
     BatchUUID:sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID),
@@ -98,4 +97,15 @@ func liveOriginalPlan(meta sensoringest.ReadyReceipt,key string,sensor LiveSenso
     SHA:meta.SHA256,Reference:receiverBatchReference(key),Bytes:meta.PayloadBytes,PreservedAt:meta.PreservedAt,
    }
  return plan,nil
+}
+
+func appendLiveRecord(e *sensorsor.Evidence,pc sensorsor.Context,meta sensoringest.ReadyReceipt,ordinal int,raw []byte,sensor LiveSensor,independent bool,validator *v7.Validator)error{
+ if meta.Stream==sensoringest.Observations{
+  switch meta.SchemaVersion{
+  case "6":if independent{return e.AppendVerifiedV6Native(pc,int64(ordinal),raw,sensor.SensorID)};return e.AppendV6Native(pc,int64(ordinal),raw,sensor.SensorID)
+  case "7":if independent{return e.AppendVerifiedV7Candidate(pc,int64(ordinal),raw,sensor.SensorID)};return e.AppendV7Candidate(pc,int64(ordinal),raw,sensor.SensorID,validator)
+  default:return errors.New("C1 live: unsupported observation schema")
+  }
+ }
+ return e.AppendValidatedNative(string(meta.Stream),pc,int64(ordinal),raw,sensor.SensorID)
 }
