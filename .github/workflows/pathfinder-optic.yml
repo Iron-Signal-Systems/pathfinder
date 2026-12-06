@@ -95,10 +95,12 @@ jobs:
           pg < 0011-provider-binding.sql
           pg < 0012-provider-freshness.sql
           pg < 0013-snapshot-membership.sql
+          pg < 0014-observation-projection.sql
+          pg < tests/0014-projection-fixture.sql
           pg < tests/0012-provider-proof.sql
           pg < tests/0011-dispatch-rebind.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 13
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 14
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu
@@ -115,7 +117,7 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration|PublicationSocketIntegration)$'
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration|PublicationSocketIntegration|ProjectionSocketIntegration)$'
       - name: Verify native publication and rollback as database owner
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0009-publication-proof.sql
       - name: Remove disposable direct-publication grant
@@ -128,6 +130,8 @@ jobs:
           go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDispatchSocketIntegration$'
       - name: Verify dispatch receipts as database owner
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0010-dispatch-proof.sql
+      - name: Verify projection receipts and native coverage
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0014-projection-proof.sql
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true

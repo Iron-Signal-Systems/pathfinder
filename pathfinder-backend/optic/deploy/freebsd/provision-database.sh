@@ -66,4 +66,4 @@ su -m pathfinder_optic -c "/usr/local/bin/pathfinder-optic -foundation /usr/loca
 su -m pathfinder_optic -c "test -r /var/db/optic/resource/sample.json || test -x /var/db/optic/resource"
 su -m postgres -c "/usr/local/bin/pg_ctl -D $data -m fast -w stop"
 trap - EXIT
-echo "OPTIC_DATABASE_PROVISIONED revision=13 services_disabled=true"
+echo "OPTIC_DATABASE_PROVISIONED revision=14 services_disabled=true"

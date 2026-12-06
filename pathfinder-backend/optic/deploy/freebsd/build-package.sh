@@ -25,6 +25,6 @@ cp "$base/deploy/freebsd/INSTALL.md" "$base/deploy/freebsd/"*.sh "$out/"
 # The package is not a source checkout; the builder is not needed there.
 rm "$out/build-package.sh"
 chmod 0555 "$out/bin/"* "$out/rc.d/"* "$out/"*.sh
-printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSCHEMA_REVISION=13\nACTIVATION=false\n' "$want" > "$out/BUILD-INFO"
+printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSCHEMA_REVISION=14\nACTIVATION=false\n' "$want" > "$out/BUILD-INFO"
 (cd "$out"; sh package-manifest.sh > SHA256SUMS; sh verify-package.sh "$want")
 echo "OPTIC_PACKAGE_PASS source=$want activation=false"
