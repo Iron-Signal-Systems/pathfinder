@@ -118,6 +118,20 @@ values are excluded; vendor ID and attribute headers remain visible.
 No authentication decision is inferred. Identity collection policy, further
 attribute support, transport dispatch and wire/SoR admission remain open.
 
+## Routing, multicast and aggregation implementation
+
+EIGRP header and ordered TLV metadata include autonomous system, virtual router,
+sequence and acknowledgment, metric coefficients, hold time and software
+version. Route TLV bodies and authentication values are not yet decoded.
+OSPFv2/v3 headers and Hello messages retain router/area IDs, neighbor lists,
+priority, timers, designated and backup router fields. Other OSPF message
+bodies and authentication material remain excluded. IGMP v1/v2 group messages
+and v3 queries/reports preserve ordered group/source lists and raw timing
+codes, not arbitrary auxiliary payloads. LACP v1 actor/partner and collector
+TLVs retain system and port identity, key and state flags. Other slow protocol
+subtypes/versions remain unsupported. Checksums are observations, not verified
+integrity. All are standalone parsers awaiting frame and wire/SoR admission.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
