@@ -38,6 +38,14 @@ func Poll(ctx context.Context,source,target *pgx.Conn)(Result,error){
   // The target also compares semantic JSONB equality under its row lock.
   if string(currentAnchor)!=string(anchor){return out,errors.New("source anchor conflicts with local checkpoint")}
  }
+ // A bound, unchanged head has no work. The source UUID and exact anchor
+ // were still checked in this snapshot. Avoid a zero-row query, JSON
+ // encoding and a target row-lock/write every idle poll. An unbound empty
+ // catalog must still pass through stage_page to persist its identity.
+ if catalog!=nil&&out.Head==out.Cursor{
+  if e=tx.Commit(ctx);e!=nil{return out,e}
+  return out,nil
+ }
  rows,e:=tx.Query(ctx,"SELECT discovery_id,to_jsonb(d) FROM archive_catalog.correlation_discovery d WHERE discovery_id>$1 AND discovery_id<=$2 ORDER BY discovery_id LIMIT $3",out.Cursor,out.Head,PageSize)
  if e!=nil{return out,e}
  page:=make([]json.RawMessage,0,PageSize)
