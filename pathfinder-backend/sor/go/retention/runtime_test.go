@@ -38,3 +38,17 @@ func TestPeriodicOnceAndCancellation(t *testing.T){
  e=RunPeriodic(ctx,time.Hour,time.Minute,false,func(context.Context)error{called++;return nil},func(error){cancel()})
  if !errors.Is(e,context.Canceled)||called!=1{t.Fatalf("cancel: %v %d",e,called)}
 }
+
+func TestRuntimeExpirationActivation(t *testing.T){
+ _,s,_,_,e:=ParseRuntime([]byte(runtimeFixture))
+ if e!=nil||s.MaxExpirationsPerPass!=0{t.Fatalf("existing runtime must stay non-destructive: %+v %v",s,e)}
+ for _,v:=range []string{"0","1","16"}{
+  raw:=strings.Replace(runtimeFixture,`"max_moves_per_pass":1`,`"max_moves_per_pass":1,"max_expirations_per_pass":`+v,1)
+  _,s,_,_,e=ParseRuntime([]byte(raw))
+  if e!=nil||s.MaxExpirationsPerPass<0||s.MaxExpirationsPerPass>16{t.Fatalf("valid activation %s: %+v %v",v,s,e)}
+ }
+ for _,v:=range []string{"-1","17","null","true"}{
+  raw:=strings.Replace(runtimeFixture,`"max_moves_per_pass":1`,`"max_moves_per_pass":1,"max_expirations_per_pass":`+v,1)
+  if _,_,_,_,e=ParseRuntime([]byte(raw));e==nil{t.Fatalf("invalid expiration limit accepted: %s",v)}
+ }
+}
