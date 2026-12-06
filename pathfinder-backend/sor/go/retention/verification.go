@@ -3,6 +3,7 @@ package retention
 import (
  "errors"
  "strings"
+ "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
 )
@@ -19,6 +20,9 @@ type BatchPin struct {
  PayloadBytes int64
  RecordCount int64
  IndexedRecords int64
+ MixedFloor *time.Time
+ OriginalRecords *int64
+ OrdinalDigest *string
 }
 
 // VerifyRetiredBatch binds existing B-accepted receiver custody to the
@@ -45,8 +49,14 @@ func VerifyRetiredBatch(ready string,p BatchPin)(bool,error){
  if expired{return false,errors.New("expired disposition cannot verify an admitted relational batch")}
  if r.SensorID!=p.SensorKey||r.Stream!=p.Stream||r.BatchID!=p.WireBatchID||
  r.SchemaVersion!=p.SchemaVersion||r.SHA256!=p.PayloadSHA256||
- int64(r.PayloadBytes)!=p.PayloadBytes||int64(r.RecordCount)!=p.RecordCount{
+ int64(r.PayloadBytes)!=p.PayloadBytes{
   return false,errors.New("retired receiver receipt differs from canonical batch")
+ }
+ mixed,hasMixed,e:=sensoringest.ReadMixedDisposition(ready,key,r);if e!=nil{return false,e}
+ if p.MixedFloor==nil&&p.OriginalRecords==nil&&p.OrdinalDigest==nil{
+  if hasMixed||int64(r.RecordCount)!=p.RecordCount{return false,errors.New("normal retired receipt count or disposition mismatch")}
+ }else{
+  if p.MixedFloor==nil||p.OriginalRecords==nil||p.OrdinalDigest==nil||!hasMixed||!mixed.Floor.Equal(*p.MixedFloor)||int64(r.RecordCount)!=*p.OriginalRecords||int64(mixed.RetainedRecords)!=p.RecordCount||mixed.OrdinalSHA256!=*p.OrdinalDigest{return false,errors.New("mixed retired disposition differs from canonical batch")}
  }
  return true,nil
 }
