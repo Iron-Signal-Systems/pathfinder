@@ -47,7 +47,7 @@ func TestCorrelatePostgres(t *testing.T){
  if e!=nil||created{t.Fatalf("correlation provisioning replay %v: %v",created,e)}
  created,e=ProvisionCorrelationDay(ctx,conn,spaces,day.AddDate(0,0,20))
  if e==nil||created{t.Fatalf("unbacked correlation day accepted %v: %v",created,e)}
- out,e:=run();if e!=nil||out.Records!=2||out.Keys!=2||out.Sightings!=3||out.AlreadyComplete{t.Fatalf("first publication %+v: %v",out,e)}
+ out,completed,e:=ProcessCorrelation(ctx,conn,ready,spaces,100,16);if e!=nil||completed!=1||out.Records!=2||out.Keys!=2||out.Sightings!=3{t.Fatalf("scheduled publication %+v batches=%d: %v",out,completed,e)}
  out,e=run();if e!=nil||!out.AlreadyComplete||out.Sightings!=3{t.Fatalf("replay %+v: %v",out,e)}
  var sightings int
  if e=conn.QueryRow(ctx,"SELECT count(*),sum(sightings) FROM pathfinder_correlation.hourly_relationship").Scan(&n,&sightings);e!=nil||n!=2||sightings!=3{t.Fatalf("duplicate aggregate %d %d: %v",n,sightings,e)}
