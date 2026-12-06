@@ -54,3 +54,12 @@ func ReadExpiredDisposition(directory,key string,r ReadyReceipt)(bool,error){
  if !bytes.Equal(actual,want){return false,ErrCustodyCorrupt}
  return true,nil
 }
+
+func ExpirationProofPublished(root,key string,r ReadyReceipt)(bool,error){
+ expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return false,ErrInvalidBatch}
+ actual,e:=readReadyFile(filepath.Join(root,key+ExpiredSuffix),65)
+ if errors.Is(e,os.ErrNotExist){return false,nil};if e!=nil{return false,e}
+ want,e:=ExpirationProof(r);if e!=nil{return false,e}
+ if !bytes.Equal(actual,want){return false,ErrCustodyCorrupt}
+ return true,nil
+}
