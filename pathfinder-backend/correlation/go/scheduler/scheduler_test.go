@@ -70,6 +70,14 @@ func TestPersistentDispatchIntegration(t *testing.T){
  mu.Lock();for id,n:=range calls{if n!=1{t.Errorf("duplicate attempt %d: %d",id,n)}};if peak!=2{t.Error(peak)};mu.Unlock()
  var n int
  if e=observer.QueryRow(ctx,"SELECT count(*) FROM correlation.pending_original WHERE attempts=1 AND next_attempt_at>clock_timestamp()").Scan(&n);e!=nil||n!=2{t.Fatal(n,e)}
- if e=observer.QueryRow(ctx,"SELECT pg_try_advisory_lock($1)",lockKey).Scan(&locked);e!=nil||!locked{t.Fatal("lock not released",locked,e)}
+ // PostgreSQL can observe a canceled session disconnect asynchronously.
+ // Require bounded reacquisition, not instantaneous network teardown.
+ deadline:=time.Now().Add(3*time.Second)
+ for {
+  if e=observer.QueryRow(ctx,"SELECT pg_try_advisory_lock($1)",lockKey).Scan(&locked);e!=nil{t.Fatal(e)}
+  if locked{break}
+  if time.Now().After(deadline){t.Fatal("scheduler lock not released within 3 seconds")}
+  time.Sleep(20*time.Millisecond)
+ }
  if _,e=observer.Exec(ctx,"SELECT pg_advisory_unlock($1)",lockKey);e!=nil{t.Fatal(e)}
 }
