@@ -58,6 +58,8 @@ func sameLiveOriginalSummary(a,b sensorsor.BatchSQL)bool{
 // Existing bulk helpers retain identical lock, inspection, registration,
 // completion and notification semantics. No completion precedes final
 // source proof, and any later error rolls back all earlier COPY units.
+var errLiveOriginalConflict=errors.New("C1 live: original metadata conflict")
+
 func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
  if w==nil||w.conn==nil||!w.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("C1 live: invalid streaming writer")}
  summaryStart:=time.Now()
@@ -95,6 +97,7 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   result.TransactionTime=time.Since(transactionStart)
   return result,nil
  case SQLNew:
+ case SQLConflict:return result,fmt.Errorf("%w: %s",errLiveOriginalConflict,plan.BatchUUID)
  default:return result,fmt.Errorf("C1 live: refuse %s original %s",states[0],plan.BatchUUID)
  }
  began=time.Now()
