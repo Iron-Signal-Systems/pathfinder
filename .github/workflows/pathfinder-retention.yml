@@ -158,6 +158,18 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/retention-snapshot-test.sql
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestSnapshotsPostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestMixedAdmissionPostgres$' -v ./sensorc1)
+          if [ "$GITHUB_REF_NAME" = dev/backend-v7-integration-20261206 ]; then
+            for version in 0015 0016 0017; do
+              set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+              test "$#" -eq 1 && test -f "$1"
+              pg -1 -f - < "$1"
+            done
+            prepare_control() { pg -1 -v day=2026-12-07 -v fast_space=pg_default -v members="$1" -f - < pathfinder-backend/sor/sql/candidate-control-prepare-cohort.sql; }
+            prepare_control sensor_observation_lldp_tlvs
+            prepare_control sensor_observation_dhcp_v6_option
+            prepare_control sensor_observation_lldp_tlvs
+            pg -c "DO \$\$ BEGIN IF (SELECT cardinality(members) FROM pathfinder.sensor_control_cohort WHERE cohort_day='2026-12-07') IS DISTINCT FROM 5 THEN RAISE EXCEPTION 'unexpected sparse cohort membership'; END IF; END \$\$;"
+          fi
 
   c220-upgrade-package:
     runs-on: ubuntu-latest
