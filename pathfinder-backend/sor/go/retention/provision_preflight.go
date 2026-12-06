@@ -41,13 +41,13 @@ func provisionedHorizon(ctx context.Context,conn *pgx.Conn,spaces map[string]Tie
  day:=dayStartUTC(at).Add(offset);if at.Before(day){day=day.AddDate(0,0,-1)}
  var admitted bool
  if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream=$2",day,family).Scan(&admitted);e!=nil{return false,e}
- if !admitted{return false,errors.New("refusing to provision below admission floor")}
+ if !admitted{if family=="observations"{return false,errors.New("refusing to provision below observation admission floor")};return false,errors.New("refusing to provision below conntrack admission floor")}
  for i:=0;i<=ahead;i++{
   start:=day.AddDate(0,0,i);end:=start.AddDate(0,0,1)
   found:=false
   for _,g:=range inv.Candidates{
    if g.Family!=family||!g.Start.Before(end)||!start.Before(g.End){continue}
-   if !g.Start.Equal(start)||!g.End.Equal(end)||!g.PlacementOK||g.Tier!=Fast{return false,errors.New("overlapping or incomplete FAST cohort")}
+   if !g.Start.Equal(start)||!g.End.Equal(end)||!g.PlacementOK||g.Tier!=Fast{if family=="observations"{return false,errors.New("overlapping or incomplete FAST observation cohort")};return false,errors.New("overlapping or non-FAST conntrack cohort")}
    found=true
   }
   if !found{return false,nil}
