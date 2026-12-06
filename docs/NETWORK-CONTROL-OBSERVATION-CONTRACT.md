@@ -286,6 +286,22 @@ Retention must delete the whole affected tree transactionally. The schema
 dictionary checker now includes digits in table names (DHCPv4 and DHCPv6).
 SQL execution and live storage admission are not yet performed.
 
+## Candidate A typed row projection
+
+The candidate writer projects the expanded record into native row values
+and a separate, explicit 34-table COPY roster. Reuse the existing base
+observation projection and deterministic observation identity, with no
+second JSON decode or legacy V5 conversion. Only present protocol rows
+are allocated; absent singleton fields retain SQL NULL and explicit
+presence, and repeated rows use ordered keys. DHCPv6 uses message and
+option preorder ordinals without duplicating ancestor paths. Protocol
+hex and address conversions fail closed on noncanonical source values.
+No runtime reflection, JSONB, SQL-per-record or protocol workers.
+The row projection is not yet wired into the live COPY transaction,
+catalog checks, completion counts or retention; keep V7 admission closed.
+On any projection error discard the entire candidate window, as with
+existing native projection failures. SQL and Go acceptance remain open.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
