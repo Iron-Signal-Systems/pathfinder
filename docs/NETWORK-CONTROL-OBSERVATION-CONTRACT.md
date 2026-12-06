@@ -214,6 +214,24 @@ it must not be silently substituted for the deployed schema-6 producer.
 A benchmark compares the candidate with the former double traversal.
 Device measurements, full wire admission and verification remain required.
 
+## Candidate expanded wire record
+
+Schema 7 is a separate, unadmitted candidate. It reuses the native base
+canonical encoder and appends a sparse typed control extension into the
+same caller-owned buffer. Complete ordinary untagged observations omit
+the extension entirely. Frame-state is omitted for complete framing;
+optional pointers preserve observed zero; required collection null/empty
+semantics and child order follow the typed JSON roster. Generic IP and
+EtherType identifiers are not repeated in the extension. Raw ordered VLAN
+TPID/TCI words preserve additional evidence beyond the legacy VLAN projection.
+ND type/code currently overlap generic ICMP metadata; eliminating that
+overlap requires an explicit reconstruction contract. The direct encoder
+uses no per-protocol JSON marshal or reflection. Independent standard JSON
+parity tests cover field order, escaping, zero and nested collections.
+Schema 6 producer/admission remains unchanged. The candidate does not yet
+have receiver semantic validation, independent B decode, archive admission,
+typed SoR persistence or live deployment approval.
+
 ## Acceptance
 
 For every protocol: use positive, malformed, truncated and unknown fixtures,
