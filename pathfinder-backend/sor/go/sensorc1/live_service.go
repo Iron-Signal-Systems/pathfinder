@@ -81,7 +81,10 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
     return false,&liveMixedOutcome{Retained:pin.Retained}
    }
   }
-  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  var pins []mixedBatchPin
+  if b.o.MixedAdmission{pins=append(pins,mixedBatchPin{})}
+  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes,pins...)
+  if errors.Is(err,errLiveMixedPending){return false,nil}
   if errors.Is(err,errLiveOriginalNotCommitted){
    if b.o.ExpirationDisposition{
     expired,e:=b.expireUnadmittedOriginal(ctx,key,r);if e!=nil{return false,e}
