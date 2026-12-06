@@ -69,3 +69,20 @@ func(s *Scheduler)NextWake()(time.Time,bool){
  var next time.Time;for _,e:=range s.entries{if e.active==0&&(next.IsZero()||e.Due.Before(next)){next=e.Due}}
  return next,!next.IsZero()
 }
+
+// Resolve releases a lease with an authoritative next-due time. A zero due
+// removes the collection from dispatch until a new recovery pass. It is not
+// a database schedule mutation.
+func(s *Scheduler)Resolve(lease Lease,due time.Time)error{
+ s.mu.Lock();defer s.mu.Unlock()
+ e:=s.entries[lease.Key];if e==nil||lease.owner!=s||lease.serial==0||e.active!=lease.serial{return errors.New("invalid or stale lease resolution")}
+ s.running--
+ if due.IsZero(){delete(s.entries,lease.Key);return nil}
+ e.Due=due;e.active=0;e.started=time.Time{};return nil
+}
+// Pending reports due work independently of the current worker limit.
+func(s *Scheduler)Pending(now time.Time)bool{
+ s.mu.Lock();defer s.mu.Unlock()
+ for _,e:=range s.entries{if e.active==0&&!e.Due.After(now){return true}}
+ return false
+}

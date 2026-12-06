@@ -5,13 +5,16 @@ Branch: `dev/optic-engine-20261205`; synchronized with main `03015e131dad169bbf7
 
 ## Current implementation
 
-Source lives under `pathfinder-backend/optic/go`, an independent Go 1.27.4 module. Implemented foundation: configuration, source registry, HTTPS transport, Zstandard artifact custody, scheduler, storage admission, adaptive pressure policy, acquisition runner, terminal receipts and replay, PostgreSQL journal adapter and six schema migrations. A bounded startup recovery pass restores approved database schedules, verifies and replays terminal receipts and removes only acknowledged local receipts. Unresolved active slots block their own collections; orphaned artifacts and partial receipt files remain preserved. A read-only FreeBSD host sampler now measures RACCT, host CPU/VM pressure and ZFS used/available/quota; measured availability is an additional storage admission bound. Exclusive supervisor ownership, authenticated host sample delivery and runtime wiring, runtime database driver wiring, normalization, live sources, verified projection, correlation and assessment are pending. No service executable or deployment exists. The receiver, SoR, sensor, platform CISA KEV foundation and common framework retain their main implementations unchanged.
+Source lives under `pathfinder-backend/optic/go`, an independent Go 1.27.4 module. Implemented foundation: configuration, source registry, HTTPS transport, Zstandard artifact custody, scheduler, storage admission, adaptive pressure policy, acquisition runner, terminal receipts and replay, PostgreSQL journal adapter and six schema migrations. A bounded startup recovery pass restores approved database schedules, verifies and replays terminal receipts and removes only acknowledged local receipts. Unresolved active slots block their own collections; orphaned artifacts and partial receipt files remain preserved. A read-only FreeBSD host sampler now measures RACCT, host CPU/VM pressure and ZFS used/available/quota; measured availability is an additional storage admission bound. Local exclusive ownership, signed resource handoff and acquisition coordination are implemented as library packages. Host publisher scheduling, database driver and service entrypoints, normalization, live sources, verified projection, correlation and assessment remain pending. No service executable or deployment exists. The receiver, SoR, sensor, platform CISA KEV foundation and common framework retain their main implementations unchanged.
 
 ```mermaid
 flowchart TD
   S[Approved source registry] --> A[Bounded acquisition runner]
-  D[Independent scheduler] --> A
-  B[Storage admission and pressure policy] --> A
+  H0[FreeBSD host resource sampler] --> W[Signed resource handoff]
+  W --> B[Storage admission and pressure policy]
+  D[Independent scheduler] --> E[Acquisition coordinator]
+  B --> E
+  E --> A
   A --> J[PostgreSQL attempt journal]
   A --> H[HTTPS transport]
   H --> C[Verified Zstandard custody]
@@ -92,3 +95,9 @@ Acceptance is not design approval. Require schema constraints, malformed/oversiz
 ## 10. Remaining decisions
 
 Review earlier CISA KEV and source-preservation code; reconcile configuration defaults; approve provider licenses; define projection protocol/ownership/retention/placement; measure storage and host controls; establish benchmark thresholds. No deployment or acceptance is implied by this contract.
+
+## Acquisition runtime coordination
+
+The acquisition engine holds an exclusive persistent local lock across startup recovery, scheduling, execution and shutdown. Recovery restores approved database deadlines. The coordinator consumes authenticated host measurements, evaluates CPU, memory and storage pressure, applies adaptive worker limits and dispatches bounded collection leases. Successful or recorded-failure outcomes restore the exact durable next-due time from PostgreSQL; uncertain outcomes block only the affected collection until reconciliation. Storage admission denials defer local dispatch without manufacturing a failed retrieval or advancing a durable schedule. Storage refresh requires a newer sample after the last workers drain. Pressure stops new admission, not in-flight custody. Shutdown cancels bounded work and drains worker completion and journal settlement before releasing ownership.
+
+Host publication uses a versioned Ed25519-signed sample scoped to one deployment. The host owns the private key and publication directory. The jail receives only a pinned public key and read-only mount. Samples are atomically replaced and checked for signature, scope, consistency and freshness; replaying a timestamp does not ramp workers. Failed sampling does not freshen old measurements. Local ownership assumes a protected persistent lock directory and one authorized service identity. Host hard-limit provisioning, supervisor cadence, runtime command, database driver and target installation remain pending. Library tests use controlled journal/worker fixtures, not live HTTPS or C220.

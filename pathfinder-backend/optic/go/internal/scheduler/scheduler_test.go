@@ -46,3 +46,17 @@ func TestLeaseScopeAndLimit(t *testing.T){
  if err:=a.SetLimit(2);err==nil{t.Fatal("exceeded configured maximum")}
  if _,err:=a.Complete(l,base.Add(time.Minute),true);err!=nil{t.Fatal(err)}
 }
+
+func TestResolveDurableSchedule(t *testing.T){
+ s,e:=New([]Collection{{Key:"one",Interval:time.Hour,Retry:time.Minute,Due:base},{Key:"two",Interval:time.Hour,Retry:time.Minute,Due:base}},2);if e!=nil{t.Fatal(e)}
+ if e=s.SetLimit(0);e!=nil||!s.Pending(base){t.Fatal("paused scheduler hid due work",e)}
+ if e=s.SetLimit(2);e!=nil{t.Fatal(e)}
+ l:=s.Take(base);if len(l)!=2{t.Fatal(l)}
+ due:=base.Add(17*time.Minute)
+ if e=s.Resolve(l[0],due);e!=nil{t.Fatal(e)}
+ if e=s.Resolve(l[1],time.Time{});e!=nil{t.Fatal(e)}
+ if e=s.Resolve(l[0],base);e==nil{t.Fatal("accepted stale resolution")}
+ if s.Pending(base)||len(s.Take(base))!=0{t.Fatal("early dispatch")}
+ next,ok:=s.NextWake();if !ok||!next.Equal(due){t.Fatal(next,ok)}
+ l=s.Take(due);if len(l)!=1||l[0].Key!="one"{t.Fatal(l)}
+}
