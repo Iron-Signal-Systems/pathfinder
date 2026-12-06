@@ -97,3 +97,19 @@ No schema or projection digest changes; no source/receiver/archive authority cha
 ### RP2 completed-database plan diagnostic (C220, 2026-12-06)
 
 On W6 and W8 retained databases (300,270 relationships, one 2,040-row stage reconstructed from original 201), original SELECT used nested loop + relationship_name_lookup (2,040 index searches); analyzed stage used memoize (270 hits, 1,770 index searches); parameterized LATERAL candidate used same name index and memoize. W6 execution times respectively 10.986/12.466/12.287 ms; W8 10.664/12.579/12.355 ms. W6 shared buffers 8,163/7,080/7,080; W8 approximately 8,164/7,082/7,082. Sorts used 160 KiB in memory; no permanent full scan or temporary spill in these samples. Contribution read used primary key, 32/33 shared hits and 0.566/0.563 ms. The completed-database read-side proxy does not reproduce actual concurrent write transactions, earlier cardinalities, or cached-plan evolution. Do not force LATERAL or add indexes on this evidence. Stage statistics reduce repeated lookups here, but increase sampled latency; their net effect requires a full RP3 benchmark. Compare all five workers with the first optimization tranche, same fixture profile, same PG settings. If temporary I/O persists, isolate actual statement-level spill attribution in a separate disposable diagnostic trial, not in the measured baseline.
+
+### RP3 native result (2026-12-06, C220)
+
+Source `4fbd149081d9d0d86736cc37050086d5242df45b`; manifest `c228fe933b62aac6701383c615938abdf4f9d515dfda765964ea0908d401c02e`. All five exact reference and restart checks passed; no deadlocks. Performance regression relative to RP2 peak, so RP3 is not a replacement performance reference.
+
+| Workers | Monotonic rec/s | Completion sec | Process CPU sec | Peak RSS KiB | Buffer hits | Temp files | Temp bytes | Cluster WAL bytes | DB growth bytes |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|1|10559.24|94.704|38.99|23704|28104069|114|305005675|463420991|241631232|
+|2|14320.85|69.828|39.46|25312|57554834|0|0|472857664|242974720|
+|4|40628.25|24.613|40.81|29880|25743469|0|0|532316993|246177792|
+|6|36266.99|27.573|42.11|39900|64162752|0|0|495935971|245252096|
+|8|30569.53|32.712|42.77|46296|109466692|0|0|483164133|244916224|
+
+### RP4 controlled planner comparison and attribution
+
+Select `CORRELATION_PROFILE=rp4` with a fresh run ID. Same million-record mixed fixture as RP2, unchanged worker limits and PostgreSQL memory settings. Six fresh databases compare analysis on/off at W4, W6 and W8; W6 runs off first to partly counterbalance trial ordering. The root-controlled `disable_stage_analysis` boolean defaults to false, preserving RP3 behavior when omitted. Both paths preserve exact source verification, atomicity, idempotence, and persistent stage lifecycle; regression test exercises both. No production settings changed. If pg_stat_statements shared library and extension control are already present in the mounted PostgreSQL runtime, enable it only in the isolated new cluster and report statement call counts, execution time, shared/local/temp blocks and WAL, distinguishing nested vs top-level statements (do not sum nested with parent). Otherwise use isolated runtime-role/database statement duration and temp-file logging, preserving raw output; fallback has no per-statement buffer counters. Both modes add diagnostic overhead, so compare paired trials within the same instrumentation mode rather than treating RP4 rates as an uninstrumented baseline. Sequential cache and concurrent host load remain uncontrolled. No additional packages are installed. Full exact reference and restart validation remains required. Native comparison pending.
