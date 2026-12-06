@@ -53,3 +53,13 @@ func(j MaintenanceJournal)ExpireObsoleteAssertions(ctx context.Context,days,limi
  if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
  if r.CollectionID<1||r.Versions<1||r.Versions>int64(limit)||r.SemanticBytes<1{return r,false,errors.New("invalid assertion expiration receipt")};return r,true,nil
 }
+
+type ObservableReclamation struct{Family string;Examined,Reclaimed int64}
+func(j MaintenanceJournal)ReclaimObservableDictionary(ctx context.Context,limit int)(ObservableReclamation,bool,error){
+ var r ObservableReclamation
+ if j.DB==nil||limit<1||limit>4096{return r,false,errors.New("invalid observable reclamation limit")}
+ e:=j.DB.QueryRowContext(ctx,"SELECT family,examined,reclaimed FROM optic_runtime.reclaim_observable_dictionary($1)",limit).Scan(&r.Family,&r.Examined,&r.Reclaimed)
+ if errors.Is(e,sql.ErrNoRows){return r,false,nil};if e!=nil{return r,false,e}
+ switch r.Family{case "ENDPOINT","IP_ADDRESS","NETWORK_RANGE","DOMAIN","URL","FILE_HASH","CERTIFICATE","CVE","ASN","EMAIL":default:return r,false,errors.New("invalid observable reclamation family")}
+ if r.Examined<1||r.Examined>int64(limit)||r.Reclaimed<0||r.Reclaimed>r.Examined{return r,false,errors.New("invalid observable reclamation receipt")};return r,true,nil
+}

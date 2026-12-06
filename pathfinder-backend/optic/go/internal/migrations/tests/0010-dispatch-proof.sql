@@ -31,7 +31,7 @@ $test$;
 DO $test$
 DECLARE i integer; j bigint; r bigint; art bigint; base_time timestamptz;
  ordinal bigint; payload bytea; body json; n bigint; b bigint; bytes bigint;
- digest bytea; empty_art bigint; release_time timestamptz; result record; old_version bigint; original_source bigint; original_revision bigint; original_semantic jsonb; binding bigint; run bigint;
+ digest bytea; empty_art bigint; release_time timestamptz; result record; old_version bigint; original_source bigint; original_revision bigint; original_semantic jsonb; binding bigint; run bigint; shared_domain bigint;
 BEGIN
  SELECT completed_at INTO STRICT base_time FROM optic_source.retrieval WHERE retrieval_id=9001;
  INSERT INTO optic_source.artifact(sha256,original_bytes,stored_bytes,compression)
@@ -68,6 +68,7 @@ BEGIN
   END IF;
   IF i=1 THEN
    SELECT assertion_version_id,source_record_id,revision,semantic_payload INTO STRICT old_version,original_source,original_revision,original_semantic FROM optic_intelligence.assertion_version WHERE collection_id=9001;
+   SELECT domain_id INTO STRICT shared_domain FROM optic_intelligence.assertion_version WHERE assertion_version_id=old_version;
    UPDATE optic_intelligence.assertion_version SET recorded_at=statement_timestamp()-interval '100 days' WHERE assertion_version_id=old_version;
    UPDATE optic_lifecycle.snapshot_receipt SET reconciled_at=statement_timestamp()-interval '100 days' WHERE collection_id=9001;
    IF EXISTS(SELECT 1 FROM optic_runtime.expire_obsolete_assertions(90,1)) THEN RAISE EXCEPTION 'listed assertion expired'; END IF;
@@ -84,6 +85,9 @@ BEGIN
    SELECT * INTO STRICT result FROM optic_runtime.expire_obsolete_assertions(90,1);
    IF result.expired_versions<>1 OR result.reclaimed_semantic_bytes<=0 OR NOT EXISTS(SELECT 1 FROM optic_intelligence.assertion_version WHERE assertion_version_id=old_version AND expired_at IS NOT NULL AND semantic_payload IS NULL AND domain_id IS NULL AND octet_length(expired_semantic_sha512)=64 AND source_record_id=original_source AND revision=original_revision) THEN RAISE EXCEPTION 'expired version receipt'; END IF;
    IF EXISTS(SELECT 1 FROM optic_runtime.expire_obsolete_assertions(90,1)) THEN RAISE EXCEPTION 'assertion expiration replay'; END IF;
+   IF NOT EXISTS(SELECT 1 FROM optic_runtime.observable_reclamation_queue WHERE family='DOMAIN' AND observable_id=shared_domain) THEN RAISE EXCEPTION 'released observable not queued'; END IF;
+   SELECT * INTO STRICT result FROM optic_runtime.reclaim_observable_dictionary(1);
+   IF result.family<>'DOMAIN' OR result.examined<>1 OR result.reclaimed<>0 OR NOT EXISTS(SELECT 1 FROM optic_intelligence.domain_name WHERE domain_id=shared_domain) OR NOT EXISTS(SELECT 1 FROM optic_intelligence.assertion_version WHERE collection_id=9002 AND domain_id=shared_domain) THEN RAISE EXCEPTION 'shared observable reclamation'; END IF;
    IF NOT optic_runtime.accept_processing_job(j,100,1048576) OR optic_lifecycle.reconcile_snapshot(j,100)<>0 THEN RAISE EXCEPTION 'expired assertion historical receipt replay'; END IF;
   ELSIF i=3 THEN
    IF NOT EXISTS(SELECT 1 FROM optic_intelligence.assertion_version WHERE assertion_version_id=old_version AND expired_at IS NULL AND expired_semantic_sha512 IS NULL AND semantic_payload=original_semantic AND domain_id IS NOT NULL AND source_record_id=original_source AND revision=original_revision) THEN RAISE EXCEPTION 'assertion version rehydration'; END IF;
