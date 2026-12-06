@@ -65,7 +65,7 @@ BEGIN
  INSERT INTO optic_runtime.processing_dispatch(token,job_id,attempt_no,started_at,lease_until,retry_at)
  VALUES(p_token,v_job,v_attempt,v_now,v_now+make_interval(secs=>p_lease),v_now+make_interval(secs=>p_lease+p_retry));
  RETURN QUERY SELECT j.job_id,j.retrieval_id,j.collection_id,a.artifact_id,a.sha256,a.original_bytes,a.stored_bytes,j.process_profile,
- EXISTS(SELECT 1 FROM optic_runtime.processing_stage_seal s WHERE s.job_id=j.job_id)
+ (EXISTS(SELECT 1 FROM optic_runtime.processing_stage_seal s WHERE s.job_id=j.job_id) AND (EXISTS(SELECT 1 FROM optic_source.provider_contract k WHERE k.collection_id=j.collection_id AND k.metadata_kind='NONE') OR EXISTS(SELECT 1 FROM optic_runtime.provider_release_metadata m WHERE m.job_id=j.job_id)))
  FROM optic_runtime.processing_job j JOIN optic_source.retrieval r ON r.retrieval_id=j.retrieval_id
  JOIN optic_source.artifact a ON a.artifact_id=r.artifact_id WHERE j.job_id=v_job;
 END

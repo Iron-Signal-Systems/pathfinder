@@ -27,6 +27,12 @@ jobs:
           go test -mod=readonly -race -count=1 ./...
           go vet -mod=readonly ./...
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly ./...
+      - name: Verify pinned FreeBSD installation package
+        run: |
+          set -eu
+          for f in pathfinder-backend/optic/deploy/freebsd/*.sh pathfinder-backend/optic/deploy/freebsd/rc.d/*; do sh -n "$f"; done
+          sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/optic-package"
+          sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
   optic-postgres18:
     runs-on: ubuntu-24.04
     steps:

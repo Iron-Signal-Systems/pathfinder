@@ -1,5 +1,4 @@
-// pathfinder-optic runs the unprivileged acquisition service. Provider
-// activation is intentionally unavailable until compiled adapters arrive.
+// pathfinder-optic runs the unprivileged acquisition and processing service.
 package main
 
 import (
@@ -23,7 +22,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/hostsample"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/pgjournal"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/resourcewire"
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/source"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/providers"
 )
 
 func main(){if e:=run();e!=nil{fmt.Fprintln(os.Stderr,"OPTIC:",e);os.Exit(1)}}
@@ -34,10 +33,9 @@ func run()error{
  flag.Parse();if flag.NArg()!=0||*foundation==""||*runtimePath==""{return errors.New("foundation and runtime configuration paths required")}
  f,e:=os.Open(*foundation);if e!=nil{return e};fc,e:=config.Decode(f);f.Close();if e!=nil{return e}
  file,e:=os.Open(*runtimePath);if e!=nil{return e}
- // No live source adapter is compiled in this development slice. The
- // allowlist must be established by provider code, not supplied as input.
- adapters:=[]source.Adapter{}
+ adapters:=providers.Adapters()
  rc,e:=config.DecodeRuntime(file,fc,adapters);file.Close();if e!=nil{return e}
+ profiles,e:=providers.EnabledProfiles(rc.Collections);if e!=nil{return e}
  if *check{fmt.Println("OPTIC_CONFIGURATION=VALID");return nil}
  if os.Geteuid()==0{return errors.New("OPTIC runtime must not run as root")}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
@@ -46,6 +44,7 @@ func run()error{
  timeout:=time.Duration(rc.JournalTimeoutSeconds)*time.Second
  db,e:=pgjournal.Connect(ctx,rc.SocketDir,rc.SocketPort,fc.Workers.Database.Max,timeout);if e!=nil{return e};defer db.Close()
  j:=pgjournal.Journal{DB:db}
+ for _,c:=range rc.Collections{if c.Enabled{q,stop:=context.WithTimeout(ctx,timeout);e=j.Approve(q,c);stop();if e!=nil{return fmt.Errorf("provider %s/%s not approved: %w",c.Provider,c.Key,e)}}}
  key,e:=rc.PublicKey();if e!=nil{return e}
  reader:=resourcewire.Reader{Dir:rc.SampleDir,Scope:rc.Scope,Key:key,MaxAge:time.Duration(rc.SampleMaxAgeSeconds)*time.Second}
  read:=func(ctx context.Context)(hostsample.Reading,error){
@@ -55,11 +54,12 @@ func run()error{
  }
  runner:=acquisition.Runner{Budget:b,Store:custody.Store{StagingDir:rc.StagingDir,ArtifactDir:rc.ArtifactDir,ZstdPath:rc.ZstdPath,Level:rc.ZstdLevel},Journal:j,Receipts:acquisition.ReceiptStore{Dir:rc.ReceiptDir},Approve:j.Approve,OperationTimeout:time.Duration(rc.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,StoredLimit:rc.StoredLimitBytes,OverheadBytes:rc.OverheadBytes}
  log:=json.NewEncoder(os.Stdout)
- // Compiled provider parser profiles will populate this registry in the next slice.
- parsers:=map[string]processing.Parser{}
- d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},Parsers:parsers}
+ factories:=map[string]dispatch.MetadataFactory{}
+ framers:=map[string]processing.Framer{}
+ for _,profile:=range profiles{factories[profile]=providers.MetadataSession(profile);if profile==providers.KEVProfile{framers[profile]=processing.CSVFrame}}
+ d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},MetadataFactories:factories,Framers:framers}
  var steps []engine.ProcessStep
- if len(parsers)>0{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
+ if len(factories)>0{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
   if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}

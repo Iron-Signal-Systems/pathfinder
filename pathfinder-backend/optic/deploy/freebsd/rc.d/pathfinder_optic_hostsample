@@ -1,0 +1,28 @@
+#!/bin/sh
+# PROVIDE: pathfinder_optic_hostsample
+# REQUIRE: LOGIN jail
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_optic_hostsample
+rcvar=pathfinder_optic_hostsample_enable
+load_rc_config "$name"
+: "${pathfinder_optic_hostsample_enable:=NO}"
+: "${pathfinder_optic_hostsample_foundation:=/usr/local/etc/pathfinder-optic/foundation.json}"
+: "${pathfinder_optic_hostsample_parent:=}"
+: "${pathfinder_optic_hostsample_jail:=pathfinder-optic}"
+: "${pathfinder_optic_hostsample_dir:=/var/run/optic-resource}"
+: "${pathfinder_optic_hostsample_scope:=}"
+: "${pathfinder_optic_hostsample_key:=/usr/local/etc/pathfinder-optic/resource.seed}"
+pidfile=/var/run/pathfinder_optic_hostsample.pid
+command=/usr/sbin/daemon
+command_args="-p $pidfile -S -T pathfinder_optic_hostsample /usr/local/bin/pathfinder-optic-hostsample -foundation $pathfinder_optic_hostsample_foundation -parent $pathfinder_optic_hostsample_parent -jail $pathfinder_optic_hostsample_jail -sample-dir $pathfinder_optic_hostsample_dir -scope $pathfinder_optic_hostsample_scope -key-file $pathfinder_optic_hostsample_key"
+required_files="$pathfinder_optic_hostsample_foundation $pathfinder_optic_hostsample_key"
+start_precmd=optic_host_prestart
+optic_host_prestart(){
+ [ "$(sysctl -n security.jail.jailed)" = 0 ] || return 1
+ [ "$(sysctl -n kern.racct.enable)" = 1 ] || return 1
+ [ -n "$pathfinder_optic_hostsample_parent" ] && [ -n "$pathfinder_optic_hostsample_scope" ] || return 1
+ [ -d "$pathfinder_optic_hostsample_dir" ] || return 1
+ jls -j "$pathfinder_optic_hostsample_jail" jid >/dev/null
+}
+run_rc_command "$1"

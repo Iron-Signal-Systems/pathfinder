@@ -18,3 +18,26 @@ func ValidateBinding(c source.Collection,profile string)error{
  }
  return errors.New("unknown provider collection")
 }
+
+func Candidates()[]Candidate{return append(DropCandidates(),KEVCandidate())}
+func Adapters()[]source.Adapter{
+ var out []source.Adapter
+ for _,c:=range Candidates(){out=append(out,c.Adapter)}
+ return out
+}
+// EnabledProfiles admits only exact, explicitly configured candidates.
+// No provider becomes enabled merely because its parser is compiled.
+func EnabledProfiles(collections []source.Collection)([]string,error){
+ out:=[]string{}
+ for _,c:=range collections{
+  if !c.Enabled{continue}
+  matched:=false
+  for _,v:=range Candidates(){
+   if c.Provider!=v.Provider||c.Key!=v.Collection{continue}
+   if e:=ValidateBinding(c,v.Profile);e!=nil{return nil,e}
+   out=append(out,v.Profile);matched=true;break
+  }
+  if !matched{return nil,errors.New("unknown enabled provider")}
+ }
+ return out,nil
+}

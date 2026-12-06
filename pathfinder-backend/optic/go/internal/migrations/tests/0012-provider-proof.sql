@@ -4,7 +4,7 @@ DO $test$
 DECLARE
  c bigint;pol bigint;j bigint;r bigint;aid bytea:=decode(repeat('ab',16),'hex');tok bytea:=decode(repeat('cd',16),'hex');
  cfg jsonb;rawcfg bytea;d bytea;raw bytea:=convert_to(E'{"type":"metadata","records":0}\n','UTF8');
- started timestamptz:=clock_timestamp();released timestamptz:=clock_timestamp()-interval '90 days';
+ started timestamptz:=statement_timestamp()-interval '2 seconds';released timestamptz:=clock_timestamp()-interval '90 days';
  jd jsonb;rec jsonb;payload bytea;
 BEGIN
  SELECT cc.collection_id INTO STRICT c FROM optic_source.collection cc JOIN optic_source.provider p USING(provider_id) WHERE p.provider_key='spamhaus' AND cc.collection_key='drop-v4';
@@ -33,7 +33,7 @@ BEGIN
   RAISE EXCEPTION 'cadence bypass accepted' USING ERRCODE='XX000';
  EXCEPTION WHEN raise_exception THEN NULL;END;
  IF NOT optic_runtime.begin_acquisition(aid,'spamhaus','drop-v4','spamhaus-drop-v4','fixture-review',d,started,86400,86400) THEN RAISE EXCEPTION 'approved attempt denied'; END IF;
- IF NOT optic_runtime.finish_acquisition(aid,d,started,clock_timestamp(),sha256(raw),octet_length(raw),32,NULL) THEN RAISE EXCEPTION 'retrieval failed'; END IF;
+ IF NOT optic_runtime.finish_acquisition(aid,d,started,statement_timestamp()-interval '1 second',sha256(raw),octet_length(raw),32,NULL) THEN RAISE EXCEPTION 'retrieval failed'; END IF;
  SELECT job_id,retrieval_id INTO STRICT j,r FROM optic_runtime.acquisition_terminal WHERE attempt_id=aid;
  IF NOT EXISTS(SELECT 1 FROM optic_runtime.claim_processing(tok,ARRAY['spamhaus-drop-v4-jsonl-v1'],120,60,3) q WHERE q.job_id=j) THEN RAISE EXCEPTION 'bound processing denied'; END IF;
  jd:=optic_runtime.stage_job_identity(j);
