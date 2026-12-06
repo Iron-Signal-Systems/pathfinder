@@ -34,3 +34,5 @@ Do not deploy yet: compiled provider/parser code, service provisioning, hard res
 ## Observable normalization
 
 `go/internal/observable` implements `optic-native-v1` canonical identities for ten typed families. It rejects ambiguous network prefixes, zone-scoped and mapped IPv6, unsupported URL forms, unvalidated IDNA, wildcard domains and unsupported mailbox syntax. It preserves URL path/query/fragment spelling and local mailbox case; digests remain algorithm-qualified. No DNS, HTTP, database operation or threat classification is performed. Source evidence is retained separately. Record parsing and transactional assertion persistence remain pending.
+
+`go/internal/processing` supplies collection-scoped assertion identity, semantic revision comparison, bounded line framing and deterministic private staging batches. A final stream proof requires the original acquired artifact length and digest. No database staging writer, snapshot acceptance or withdrawal authority is implemented yet.
