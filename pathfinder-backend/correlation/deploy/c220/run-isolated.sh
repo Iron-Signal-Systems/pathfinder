@@ -11,7 +11,7 @@ template=${5:-fast/jails/templates/15.1-RELEASE@p6-20261114}
 profile=${CORRELATION_PROFILE:-rp1}
 case "$profile" in
  rp1) originals=16; records=5000; trial_workers="1 2"; mixed=false;;
- rp2) originals=200; records=5000; trial_workers="1 2 4"; mixed=true;;
+ rp2) originals=200; records=5000; trial_workers="1 2 4 6 8"; mixed=true;;
  *) fail "unknown benchmark profile";;
 esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
@@ -211,7 +211,7 @@ JSON
  awk -v n="$total" -v s="$elapsed" 'BEGIN{if(s>0)printf "CORRELATION_RATE records_per_second=%.2f (1s completion sampling)\n",n/s;else print "CORRELATION_RATE below_timer_resolution"}'
  ns=$(awk '/outcome=projected changed=true error=false elapsed_ns=/{for(i=1;i<=NF;i++)if($i~/^elapsed_ns=/){split($i,a,"=");if(a[2]+0>m)m=a[2]+0}} END{printf "%.0f",m}' "$warm/correlation-w$workers.log")
  [ "$ns" -gt 0 ] || fail "missing monotonic completion time"
- awk -v n="$total" -v ns="$ns" 'BEGIN{printf "CORRELATION_MONOTONIC records=%d elapsed_ns=%.0f records_per_second=%.2f\\n",n,ns,n*1e9/ns}'
+ awk -v n="$total" -v ns="$ns" 'BEGIN{printf "CORRELATION_MONOTONIC records=%d elapsed_ns=%.0f records_per_second=%.2f\n",n,ns,n*1e9/ns}'
  tail -n 25 "$warm/correlation-w$workers.log"
  # Oracle runs outside the measured projection interval.
  psql_test -d "$target" -v mixed="$mixed" -v originals="$originals" -v records="$records" -f /opt/archive-test-package/reference.sql
