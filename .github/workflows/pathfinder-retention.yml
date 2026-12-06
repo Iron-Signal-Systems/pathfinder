@@ -3,7 +3,11 @@ on:
   push:
     branches:
       - dev/tiered-storage-20261205
+      - dev/backend-v7-integration-20261206
     paths:
+      - 'pathfinder-framework/go/**'
+      - 'pathfinder-backend/sor/go/sensorsor/**'
+      - 'pathfinder-backend/platform/go/cmd/pathfinder/migrations/**'
       - 'pathfinder-backend/sor/go/retention/**'
       - 'pathfinder-backend/sor/go/sensorc1/**'
       - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
@@ -42,7 +46,7 @@ jobs:
         with:
           go-version-file: pathfinder-backend/sor/go/go.mod
           cache: false
-      - run: go test -count=1 -race ./retention
+      - run: go test -count=1 -race ./retention ./sensorsor ./sensorc1
       - run: go test -count=1 -race -run '^(TestLiveRetention(AdmissionDeferral|Hold)|TestLateSelection.*)$' ./sensorc1
       - run: go vet ./retention ./cmd/sensor-retention
       - run: go test ./cmd/sensor-retention
