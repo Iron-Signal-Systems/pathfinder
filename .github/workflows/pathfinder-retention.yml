@@ -173,6 +173,9 @@ jobs:
             pg -c "SELECT pathfinder.request_sensor_control_cohort('2026-12-07',ARRAY['sensor_observation_lacp_tlvs']); SELECT pathfinder.request_sensor_control_cohort('2026-12-07',ARRAY['sensor_observation_lacp']); SELECT pathfinder.request_sensor_control_cohort('2026-12-07',ARRAY['sensor_observation_lacp_tlvs']);"
             (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestControlDemandPostgres$' -v ./retention)
             pg -c "DO \$\$ BEGIN IF (SELECT cardinality(members) FROM pathfinder.sensor_control_cohort WHERE cohort_day='2026-12-07') IS DISTINCT FROM 7 THEN RAISE EXCEPTION 'unexpected sparse cohort membership'; END IF; END \$\$;"
+            pg -c "CREATE ROLE pf_v7_fixture_a NOLOGIN; CREATE ROLE pf_v7_fixture_b NOLOGIN; GRANT USAGE ON SCHEMA pathfinder TO pf_v7_fixture_a,pf_v7_fixture_b; GRANT SELECT ON pathfinder.sensor TO pf_v7_fixture_a; GRANT SELECT,INSERT ON pathfinder.sensor_segment,pathfinder.sensor_batch,pathfinder.sensor_batch_index_completion,pathfinder.sensor_observation,pathfinder.sensor_dns_question,pathfinder.sensor_dns_record,pathfinder.sensor_enrichment_name TO pf_v7_fixture_a; GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder TO pf_v7_fixture_b; GRANT EXECUTE ON FUNCTION pathfinder.lock_sensor_retention_floor(text) TO pf_v7_fixture_a;"
+            pg -1 -v authorization=I_APPROVE_V7_RELATIONAL_ADMISSION -v writer_role=pf_v7_fixture_a -v verifier_role=pf_v7_fixture_b -f - < pathfinder-backend/sor/sql/retention-v7-admission.sql
+            (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestLiveV7Postgres$' -v ./sensorc1)
           fi
 
   c220-upgrade-package:
