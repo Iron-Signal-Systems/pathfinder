@@ -21,7 +21,7 @@ are aligned under a versioned contract. Do not reinterpret earlier evidence.
 | --- | --- |
 | STP, RSTP, PVST | BPDU protocol/version/type, raw flags, root and bridge identifiers, path cost, port ID, exact timer values, independently asserted PVST PVID |
 | CDP | Version, TTL, device/port ID, platform, capability bits, address TLVs |
-| LLDP | Chassis/port ID and subtype, TTL, system name, capability bits, management addresses |
+| LLDP / LLDP-MED | Chassis/port ID and subtype, TTL, system name, capability bits, management addresses |
 | EAPOL / 802.1X | EAPOL version/type, EAP code/type/identifier and observable non-secret identity; no credential material |
 | RADIUS | Observable message code/identifier and selected non-secret attributes; no authentication secrets or authenticators retained |
 | DHCPv6 | Transaction ID, client/server DUID, IA addresses, lifetimes and selected non-secret options |
@@ -67,6 +67,21 @@ Malformed and truncated framing are explicit; no advertised count controls
 allocation. Additional TLVs and checksum verification remain open.
 CDP assertions do not establish authoritative identity or native VLAN.
 Frame integration and wire/SoR admission remain pending.
+
+## LLDP and LLDP-MED implementation
+
+The standalone decoder consumes EtherType 0x88cc payloads, checks mandatory
+TLV order, and stops at the End TLV rather than interpreting Ethernet padding.
+Ordered TLVs preserve repeated claims, identifier subtypes and exact identifier
+bytes, TTL, system descriptions/capabilities, management addresses and their
+interface/OID context. Organizational extensions cover IEEE port VLAN ID,
+MED capabilities/device class, application policy (including VLAN, tagging,
+priority and DSCP), and MED inventory text. Unknown organizational OUI/subtype
+and TLV headers remain visible; unsupported values are not retained wholesale.
+MED location and power, further 802.1/802.3 extensions and full semantic
+validation remain open. Advertised VLAN and management address are claims,
+not evidence of the actual forwarding configuration. No active discovery.
+Frame integration, wire/SoR admission and acceptance remain pending.
 
 ## Acceptance
 
