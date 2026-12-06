@@ -23,3 +23,21 @@ func TestCandidateMoves(t *testing.T){
  s.ColdSpace=s.WarmSpace
  if _,_,_,e=candidateMoves(c,inv,s);e==nil{t.Fatal("ambiguous storage mapping accepted")}
 }
+
+func TestOldestPartitionExpirations(t *testing.T){
+ p,e:=Parse([]byte(approved));if e!=nil{t.Fatal(e)}
+ now:=time.Date(2026,12,6,16,0,0,0,time.UTC)
+ c,e:=p.At(now);if e!=nil{t.Fatal(e)}
+ mk:=func(f string,days int,ok bool)Candidate{
+  end:=now.AddDate(0,0,-days)
+  return Candidate{Family:f,Start:end.AddDate(0,0,-1),End:end,Tier:Cold,PlacementOK:ok}
+ }
+ inv:=Inventory{Candidates:[]Candidate{mk("observations",91,true),mk("conntrack",90,true),mk("observations",92,false),mk("conntrack",91,true)}}
+ got:=oldestPartitionExpirations(c,inv)
+ if len(got)!=1||got[0].Family!="conntrack"||!got[0].End.Equal(now.AddDate(0,0,-91)){t.Fatalf("must not skip invalid older range: %+v",got)}
+ inv.Candidates[2].PlacementOK=true
+ got=oldestPartitionExpirations(c,inv)
+ if len(got)!=2||got[0].Family!="observations"||got[1].Family!="conntrack"{t.Fatalf("oldest first: %+v",got)}
+ c.ExpirationEnabled=false
+ if got=oldestPartitionExpirations(c,inv);len(got)!=0{t.Fatalf("disabled: %+v",got)}
+}
