@@ -43,7 +43,7 @@ jobs:
           go-version-file: pathfinder-backend/sor/go/go.mod
           cache: false
       - run: go test -count=1 -race ./retention
-      - run: go test -count=1 -race -run '^TestLiveRetentionAdmissionDeferral$' ./sensorc1
+      - run: go test -count=1 -race -run '^TestLiveRetention(AdmissionDeferral|Hold)$' ./sensorc1
       - run: go vet ./retention ./cmd/sensor-retention
       - run: go test ./cmd/sensor-retention
       - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sensor-retention ./cmd/sensor-retention
