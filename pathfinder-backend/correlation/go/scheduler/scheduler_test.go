@@ -12,6 +12,7 @@ import (
  "unicode/utf8"
 
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/correlation/go/projection"
 )
 
 func TestRetryBounds(t *testing.T){
@@ -49,9 +50,8 @@ func TestPersistentDispatchIntegration(t *testing.T){
   select{case <-release:case <-c.Done():return false,false,c.Err()}
   if id==1{return false,false,nil}
   if id==2{return false,false,errors.New("fixture conflict")}
-  // Test scheduler only: stand-in for the separately tested atomic merge.
-  _,e:=db.Exec(c,"DELETE FROM correlation.pending_original WHERE discovery_id=$1",id)
-  return e==nil,e==nil,e
+  changed,e:=projection.Merge(c,db,id,pin,projection.Result{Records:2,Coverage:"supported",Rows:[]projection.Row{}})
+  return e==nil,changed,e
  }
  events:=make(chan Event,5)
  cfg:=Config{Idle:time.Minute,JobTimeout:10*time.Second,Report:func(e Event){events<-e},Classify:func(error)string{return "conflict"}}
