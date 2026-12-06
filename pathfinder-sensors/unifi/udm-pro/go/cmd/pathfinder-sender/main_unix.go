@@ -17,6 +17,7 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/sender"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 
 func readCredential(path string,private bool)([]byte,error){
@@ -77,9 +78,10 @@ func run(args []string)error{
   switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return errors.New("unsafe custody entry")}
   default:return errors.New("unexpected managed root entry")}
  }
+ if err:=managedprofile.CheckCustody(c.Root,c.ReleaseBytes);err!=nil{return err}
  budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return err}
  var lanes []*sender.ReleaseSpool
- for _,stream:=range streams{
+ for _,stream:=range c.enabledStreams(){
   release:=filepath.Join(c.Root,"release",stream);active:=filepath.Join(c.Root,"active",stream)
   if err=privateDirectory(release);err!=nil{return err}
   if err=privateDirectory(active);err!=nil{return err}

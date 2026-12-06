@@ -10,6 +10,7 @@ import(
  "regexp"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 
 type managedLaneConfig struct{
@@ -40,21 +41,24 @@ type managedConfig struct{
  HostsPath string `json:"hosts_path"`
  Lanes map[string]managedLaneConfig `json:"lanes"`
 }
-var managedStreams=[]string{"observations","conntrack","identity","health"}
+var managedStreams=managedprofile.Streams()
+func(c managedConfig) enabledStreams()[]string{return managedprofile.Enabled(c.Lanes)}
 var managedSensorID=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func managedDuration(n int64)bool{return n>=1&&n<=86400}
 func(c managedConfig) validate()error{
  if !managedSensorID.MatchString(c.SensorID)||c.SensorID=="not_known"||c.SensorID=="no_record"||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||c.Root=="/"||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
  len(c.Interfaces)==0||c.ObservationQueue<1||c.ObservationQueue>262144||c.PacketSocketBytes<1||c.PacketSocketBytes>128<<20||
- c.ConntrackSocketBytes<1||c.ConntrackSocketBytes>128<<20||!managedDuration(c.IdentityIntervalSeconds)||!managedDuration(c.HealthIntervalSeconds)||
- !filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath)||len(c.Lanes)!=4{
+ !managedDuration(c.HealthIntervalSeconds){
   return errors.New("invalid managed sensor configuration")
  }
+ if err:=managedprofile.Validate(c.Lanes);err!=nil{return err}
+ if _,ok:=c.Lanes["conntrack"];ok{if c.ConntrackSocketBytes<1||c.ConntrackSocketBytes>128<<20{return errors.New("invalid conntrack socket buffer")}}else if c.ConntrackSocketBytes!=0{return errors.New("disabled conntrack lane has socket configuration")}
+ if _,ok:=c.Lanes["identity"];ok{if !managedDuration(c.IdentityIntervalSeconds)||!filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath){return errors.New("invalid identity source configuration")}}else if c.IdentityIntervalSeconds!=0||c.LeasePath!=""||c.HostsPath!=""{return errors.New("disabled identity lane has source configuration")}
  if c.ObservationWriteBytes!=0&&(c.ObservationWriteBytes<4<<10||c.ObservationWriteBytes>256<<10||c.Lanes["observations"].BatchSafetyBytes==0||c.Lanes["observations"].PipelineReleases){return errors.New("invalid managed observation write coalescing")}
  seen:=map[string]bool{}
  for _,name:=range c.Interfaces{if name==""||seen[name]{return errors.New("invalid or duplicate capture interface")};seen[name]=true}
- for _,name:=range managedStreams{
+ for _,name:=range c.enabledStreams(){
   l,ok:=c.Lanes[name]
   if !ok||!l.validBatchPolicy()||
    l.ReleaseBytes<int64(l.byteCeiling())+(16<<10)+4||!managedDuration(l.RolloverSeconds)||!managedDuration(l.SyncSeconds)||l.SyncSeconds>l.RolloverSeconds||!validAdmissionPolicy(l){
