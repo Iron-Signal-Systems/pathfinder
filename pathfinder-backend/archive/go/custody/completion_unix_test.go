@@ -18,7 +18,7 @@ import (
 func TestCompletionRecoveryAndIndependentConsumption(t *testing.T){
  codec,e:=exec.LookPath("zstd");if e!=nil{t.Skip("zstd unavailable")}
  root,ready,feed,proofs:=dir(t,"cold"),dir(t,"ready"),dir(t,"feed"),dir(t,"proofs")
- cfg:=Config{Root:root,CompletionRoot:feed,ZstdPath:codec,MinFreeBytes:1}
+ cfg:=Config{Root:root,ReadyRoot:ready,CompletionRoot:feed,ZstdPath:codec,MinFreeBytes:1}
  s,e:=Open(cfg);if e!=nil{t.Fatal(e)};defer s.Close()
  receiver,e:=sensoringest.OpenReadyCustodyV6(ready);if e!=nil{t.Fatal(e)}
  raw:=[]byte(`{"observed_at":"2026-12-05T10:45:25Z","schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]}`+"\n")
@@ -57,9 +57,14 @@ func TestCompletionRecoveryAndIndependentConsumption(t *testing.T){
 func TestCompletionRootAndInvalidMarker(t *testing.T){
  codec,e:=exec.LookPath("zstd");if e!=nil{t.Skip("zstd unavailable")}
  root,ready,feed:=dir(t,"cold"),dir(t,"ready"),dir(t,"feed")
- if s,e:=Open(Config{Root:root,CompletionRoot:root,ZstdPath:codec,MinFreeBytes:1});e==nil{s.Close();t.Fatal("overlapping roots accepted")}
- s,e:=Open(Config{Root:root,CompletionRoot:ready,ZstdPath:codec,MinFreeBytes:1});if e!=nil{t.Fatal(e)};defer s.Close()
- if _,_,e=s.ArchiveAndPublish(context.Background(),ready,strings.Repeat("0",64));!errors.Is(e,ErrConflict){t.Fatal("READY overlaps feed",e)}
+ if s,e:=Open(Config{Root:root,ReadyRoot:ready,CompletionRoot:root,ZstdPath:codec,MinFreeBytes:1});e==nil{s.Close();t.Fatal("overlapping roots accepted")}
+ sentinel:=filepath.Join(ready,completionTemp+"sentinel")
+ if e=os.WriteFile(sentinel,[]byte("must not remove"),0600);e!=nil{t.Fatal(e)}
+ if s,e:=Open(Config{Root:root,ReadyRoot:ready,CompletionRoot:ready,ZstdPath:codec,MinFreeBytes:1});e==nil{s.Close();t.Fatal("READY overlaps feed at startup")}
+ if _,e=os.Stat(sentinel);e!=nil{t.Fatal("unsafe recovery altered READY",e)}
+ s,e:=Open(Config{Root:root,ReadyRoot:ready,CompletionRoot:feed,ZstdPath:codec,MinFreeBytes:1});if e!=nil{t.Fatal(e)};defer s.Close()
+ other:=dir(t,"other-ready")
+ if _,_,e=s.ArchiveAndPublish(context.Background(),other,strings.Repeat("0",64));!errors.Is(e,ErrConflict){t.Fatal("unpinned READY root accepted",e)}
  key:=strings.Repeat("1",64)
  p:=filepath.Join(feed,key+CompletionSuffix)
  if e=os.WriteFile(p,[]byte("{}"),0440);e!=nil{t.Fatal(e)}

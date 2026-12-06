@@ -39,6 +39,7 @@ var (
 
 type Config struct {
  Root string
+ ReadyRoot string // required when CompletionRoot is configured
  CompletionRoot string // optional for isolated library tests; required for ArchiveAndPublish
  ZstdPath string
  Level int
@@ -125,7 +126,8 @@ func Open(cfg Config)(*Store,error){
  if e:=canonicalDir(cfg.Root,0750);e!=nil{return nil,e}
  if cfg.CompletionRoot!=""{
   if e:=canonicalDir(cfg.CompletionRoot,0750);e!=nil{return nil,e}
-  if sameOrNested(cfg.Root,cfg.CompletionRoot){return nil,ErrConflict}
+  if e:=canonicalDir(cfg.ReadyRoot,0750);e!=nil{return nil,e}
+  if sameOrNested(cfg.Root,cfg.CompletionRoot)||sameOrNested(cfg.Root,cfg.ReadyRoot)||sameOrNested(cfg.ReadyRoot,cfg.CompletionRoot){return nil,ErrConflict}
  }
  lp:=filepath.Join(cfg.Root,".writer.lock")
  fd,e:=syscall.Open(lp,syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW,0600);if e!=nil{return nil,e}
@@ -247,7 +249,7 @@ func(s *Store)archiveLocked(ctx context.Context,ready,key string)(Manifest,error
  if s.lock==nil{return zero,errors.New("archive: store closed")}
  if e:=ctx.Err();e!=nil{return zero,e}
  if e:=canonicalDir(ready,0750);e!=nil{return zero,e}
- if sameOrNested(ready,s.cfg.Root)||(s.cfg.CompletionRoot!=""&&sameOrNested(ready,s.cfg.CompletionRoot)){return zero,ErrConflict}
+ if sameOrNested(ready,s.cfg.Root)||(s.cfg.CompletionRoot!=""&&(ready!=s.cfg.ReadyRoot||sameOrNested(ready,s.cfg.CompletionRoot))){return zero,ErrConflict}
  r,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{return zero,e}
  if e=validateReceipt(key,r);e!=nil{return zero,e}
  rd,e:=receiptDigest(r);if e!=nil{return zero,e}
