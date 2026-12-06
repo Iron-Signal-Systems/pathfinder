@@ -24,6 +24,7 @@ func provisionObservationsAt(ctx context.Context,conn *pgx.Conn,spaces map[strin
  if e:=conn.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return 0,e}
  if !fixtureNow.IsZero(){now=fixtureNow}
  now=now.UTC()
+ ready,e:=provisionedHorizon(ctx,conn,spaces,fastSpace,"observations",now,aheadDays);if e!=nil{return 0,e};if ready{return 0,nil}
  day:=time.Date(now.Year(),now.Month(),now.Day(),0,0,0,0,time.UTC)
  created:=0
  for i:=0;i<=aheadDays;i++{

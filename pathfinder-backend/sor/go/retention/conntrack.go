@@ -42,6 +42,7 @@ func provisionConntrackAt(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  if e:=conn.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return 0,e}
  if !fixtureNow.IsZero(){now=fixtureNow}
  now=now.UTC()
+ ready,e:=provisionedHorizon(ctx,conn,spaces,fastSpace,"conntrack",now,aheadDays);if e!=nil{return 0,e};if ready{return 0,nil}
  created:=0
  for i:=0;i<=aheadDays;i++{
   if e:=ctx.Err();e!=nil{return created,e}

@@ -53,7 +53,11 @@ type liveWorker interface {
 }
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
-func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if a.o.V7Admission&&r.Stream==sensoringest.Observations{
+  release,e:=enterLiveObservationGate(ctx,a.w.conn);if e!=nil{return false,e}
+  defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
+ }
  sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
@@ -69,7 +73,11 @@ func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
 }
 type liveB struct{v *LocalPGVerifier;o LiveOptions}
 func(b *liveB)close(){_ = b.v.Close(context.Background())}
-func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if b.o.V7Admission&&r.Stream==sensoringest.Observations{
+  release,e:=enterLiveObservationGate(ctx,b.v.conn);if e!=nil{return false,e}
+  defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
+ }
  sensor,ok:=b.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};b.o.Sensor=sensor
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
@@ -263,7 +271,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
    done,e=w.process(ctx,key,r);if e!=nil{
-    if o.Side=="a"&&o.V7Admission&&errors.Is(e,errLiveControlPending){mu.Lock();progress.Deferred++;progress.ControlPending++;mu.Unlock();return}
+    if o.V7Admission&&e==errLiveControlPending{mu.Lock();progress.Deferred++;progress.ControlPending++;mu.Unlock();return}
     var mixed *liveMixedOutcome
     if o.MixedAdmission&&errors.As(e,&mixed){
      if mixed.Retained<1||mixed.Retained>=r.RecordCount{pool.cancel(errors.New("C1 live: invalid mixed outcome"));return}

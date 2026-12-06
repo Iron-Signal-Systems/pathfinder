@@ -22,6 +22,7 @@ done
 # V7 candidate assets are staged only, never applied by packaging.
 if [ -f pathfinder-backend/sor/sql/retention-v7-admission.sql ]; then
  cp pathfinder-backend/sor/sql/retention-v7-admission.sql "$out/sql/"
+ cp pathfinder-backend/sor/sql/retention-v7-maintenance-gate.sql "$out/sql/"
  for version in 0015 0016 0017 0018; do
   set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
   [ "$#" = 1 ] && [ -f "$1" ]
