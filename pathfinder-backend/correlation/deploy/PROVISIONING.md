@@ -75,3 +75,21 @@ Keep RP1 intact. Explicitly select `CORRELATION_PROFILE=rp2` when invoking the s
 - 3,000,000 relationship observations
 
 The 1, 2 and 4 worker trials use independent fresh projection databases, same original set, and unchanged production processing architecture. The executable logs monotonic elapsed nanoseconds on completion; the driver waits for all committed completions and reports the final completion rate in addition to wall-clock sampling. Process and PostgreSQL CPU/RSS samples, DB growth, WAL and PG stats are retained. Oracle execution occurs after the measurement interval. No global cache flush; sequential order still creates potential cache effects. This remains synthetic fixture B and not live ingestion contention or real production workload acceptance. No live deployment. Native RP2 acceptance and resource comparison must pass before worker scaling.
+
+### RP2 native result (2026-12-06, C220)
+
+Source `86c14a6bff15bfcf42df7e9288cd46c40953a815`, manifest `72cbb58e546de1c31a555c7105ee8d8e5a7a635bf6a68b73791d7a78ec7e6f9f`. Operator ran 1/2/4 workers then added isolated empty databases for 6/8. All five exact reference and restart checks passed. The reference session required JIT off (isolated runtime lacked LLVM); measured projection settings remained unchanged. Shared buffers 128 MiB, work_mem 4 MiB, synchronous commit on. All zero deadlocks.
+
+| Workers | Monotonic rec/s | Completion sec | Process CPU sec | Peak RSS KiB | Buffer hits | Temp files | Temp bytes | Cluster WAL bytes | DB growth bytes |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|1|10935.04|91.449|39.64|22312|17015896|288|675396089|469154566|242434048|
+|2|19424.08|51.483|40.02|24680|16798689|806|1909388351|468505963|245547008|
+|4|35760.92|27.964|41.34|31624|17106347|798|1887003808|472461356|246218752|
+|6|49527.13|20.191|43.51|40352|17866450|568|1429880662|498793637|242450432|
+|8|40728.84|24.553|43.07|44340|29058428|806|1829130935|477689349|249962496|
+
+W6 is the provisional measured peak, not a permanent default. W8 buffer hits rose 62.6% versus W6 while throughput declined 17.8%. Counters are per target database (WAL cluster-wide); separate PostgreSQL CPU is not included in executable CPU. Sequential cache effects and uncontrolled concurrent host activity prevent causal attribution to a specific plan. Dataset and test databases retained.
+
+### RP3 first optimization tranche
+
+No schema or projection digest changes; no source/receiver/archive authority changes. Reuse session-private temporary staging with ON COMMIT DELETE ROWS, analyze actual stage after COPY, combine original source/replay/pending checks under the original lock, avoid target write when bound archive head and verified anchor are unchanged, and strictly decode each candidate once. Regression checks must prove stable stage identity, empty contents after commit and rollback, conflict rejection and retry. Retain all original completeness and atomic publication gates. Do not increase workers or PostgreSQL memory for this comparison. Use `diagnose-rp2.sql` against retained isolated RP2 databases to compare the join plan without stage statistics, with statistics, and parameterized unique-key lookups. This read-only permanent-table diagnostic uses a temporary stage, rolls back, and disables JIT only in that session. It is a SELECT proxy, not a complete insert/update execution plan; actual RP3 benchmark is still required. No forced join method until measured. RP3 native acceptance pending.
