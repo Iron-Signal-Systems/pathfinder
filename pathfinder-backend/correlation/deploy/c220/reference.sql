@@ -1,3 +1,6 @@
+-- The isolated native jail does not require LLVM/JIT dependencies.
+-- Disable JIT in the reference session only; projection settings unchanged.
+SET jit=off;
 \if :mixed
 -- Independently derive the expected RP2 rows from the fixture contract.
 SELECT set_config('fixture.originals', :'originals', false);
