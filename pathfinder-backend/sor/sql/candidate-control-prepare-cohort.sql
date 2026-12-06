@@ -114,11 +114,11 @@ BEGIN
  regexp_match(pg_get_expr(c.relpartbound,c.oid),$re$^FOR VALUES FROM \('([^']+)'\) TO \('([^']+)'\)$re$) b
  FROM pg_inherits h JOIN pg_class p ON p.oid=h.inhparent JOIN pg_class c ON c.oid=h.inhrelid
  WHERE p.relnamespace='pathfinder'::regnamespace AND p.relname::text=ANY(table_roster)
- ), overlaps AS (
+ ), overlapping_leaves AS (
  SELECT parent,leaf,b FROM leaves WHERE b[1]::timestamptz<hi AND b[2]::timestamptz>lo
  )
  SELECT coalesce(array_agg(parent ORDER BY array_position(table_roster,parent)),ARRAY[]::text[])
- INTO actual FROM overlaps;
+ INTO actual FROM overlapping_leaves;
  IF declared IS DISTINCT FROM actual THEN RAISE EXCEPTION 'control cohort membership drift: %',d; END IF;
 
  -- Recursively close the requested set under the exact FK dependencies.
