@@ -14,7 +14,7 @@ import (
 )
 
 const TieredPolicyFile=".retirement-policy"
-const tieredEpoch="pathfinder-retirement-archive-catalog-v1"
+const tieredEpoch="pathfinder-retirement-archive-catalog-v2"
 const TieredAuthorizationSuffix=".tiered-authorized.json"
 
 type TieredRetirementConfig struct {
@@ -102,9 +102,9 @@ func readCanonicalTiered(root,key,suffix string,out any)([]byte,error){
 }
 
 // Called under the receiver retirement lock. No cold payload read or
-// SQL transaction occurs under this lock. Require actual input proof
-// files even during recovery; they must not be reclaimed until READY
-// retirement is complete and a future cleanup protocol permits it.
+// SQL transaction occurs under this lock. Actual input proof files
+// are required before the receiver creates a durable recovery intent.
+// Only a validated receiver-owned intent permits subsequent recovery.
 func(s *ReadyCustody)requireTieredProofs(key string,r ReadyReceipt,bExpected []byte)error{
  c:=s.tiered
  if c==nil||!validRetirementKey(key){return ErrInvalidBatch}

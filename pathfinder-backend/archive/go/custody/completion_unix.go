@@ -132,7 +132,9 @@ func VisitCompletions(ctx context.Context,root string,visit func(Completion)erro
    if strings.HasPrefix(name,completionTemp)&&entry.Type().IsRegular(){continue}
    key:=strings.TrimSuffix(name,CompletionSuffix)
    if key==name||!validKey(key)||!entry.Type().IsRegular(){return ErrConflict}
-   c,e:=readCompletion(root,key);if e!=nil{return e}
+   c,e:=readCompletion(root,key)
+   // Writer-owned reclamation may race read-only downstream discovery.
+   if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
    if e=visit(c);e!=nil{return e}
   }
   if errors.Is(x,io.EOF){return nil};if x!=nil{return x}

@@ -62,10 +62,20 @@ func TestTieredRetirementRequiresAllProofsAndSurvivesRestart(t *testing.T){
  if n,e:=ReclaimTieredFeed(context.Background(),ready,cfg.CompletionRoot,WriterFeed);e!=nil||n!=0{t.Fatal("premature writer cleanup",n,e)}
  if n,e:=restart.ReapVerified(cfg.BRoot);e!=nil||n!=1{t.Fatal("completion recovery",n,e)}
  if ok,e:=RetiredComplete(ready,key);e!=nil||!ok{t.Fatal("completion missing",ok,e)}
+ // Model the power-loss window: completion has become visible but its
+ // directory sync did not survive. The durable intent is still present.
+ if e=restart.beginTieredRecovery(key,r);e!=nil{t.Fatal(e)}
  for _,tc:=range []struct{root string;role FeedRole;count int}{{cfg.CompletionRoot,WriterFeed,1},{cfg.ArchiveProofRoot,ArchiveVerifierFeed,2},{cfg.CatalogAckRoot,CatalogFeed,1}}{
   if n,e:=ReclaimTieredFeed(context.Background(),ready,tc.root,tc.role);e!=nil||n!=tc.count{t.Fatal(tc.role,n,e)}
   if n,e:=ReclaimTieredFeed(context.Background(),ready,tc.root,tc.role);e!=nil||n!=0{t.Fatal("cleanup replay",n,e)}
  }
  if ok,e:=RetiredComplete(ready,key);e!=nil||!ok{t.Fatal("retirement lost after cleanup",ok,e)}
+ if e=os.Remove(filepath.Join(cfg.BRoot,key+VerifiedSuffix));e!=nil{t.Fatal(e)}
+ if e=os.Remove(marker);e!=nil{t.Fatal(e)}
+ if ok,e:=RetiredComplete(ready,key);e!=nil||ok{t.Fatal("missing marker considered complete",ok,e)}
+ restart,e=OpenReadyCustodyV6(ready);if e!=nil{t.Fatal(e)}
+ if e=restart.EnableTieredRetirement(cfg);e!=nil{t.Fatal("recover without external proofs",e)}
+ if ok,e:=RetiredComplete(ready,key);e!=nil||!ok{t.Fatal("recovered completion missing",ok,e)}
+ if _,e=os.Stat(filepath.Join(ready,tieredPendingPrefix+key));!errors.Is(e,os.ErrNotExist){t.Fatal("intent retained",e)}
  if result,e:=restart.Preserve(batch);e!=nil||!result.AlreadyPreserved{t.Fatal("lost ACK replay",e)}
 }

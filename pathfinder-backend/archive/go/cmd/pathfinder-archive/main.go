@@ -97,12 +97,12 @@ func feedScan(root string)scan{
 
 func pass(ctx context.Context,c config,discover scan,work job,root string,role sensoringest.FeedRole)(stats,error){
  var s stats
- // Until the receiver completion-marker crash window is resolved, the
- // runtime must not automatically reclaim proof files. Explicit test-only
- // library reclamation remains covered by the existing acceptance tests.
- _=root
- _=role
- e:=discover(ctx,func(key string)error{
+ // Receiver v2 durable recovery intent fences power loss across
+ // independent feed owners. Reclaim only exact authorized objects.
+ n,e:=sensoringest.ReclaimTieredFeed(ctx,c.ready,root,role)
+ s.cleaned=n
+ if e!=nil{return s,e}
+ e=discover(ctx,func(key string)error{
   if e:=ctx.Err();e!=nil{return e}
   _,complete,e:=sensoringest.ReadTieredCleanupPins(c.ready,key)
   if e!=nil{s.failed++;log.Printf("PATHFINDER_ARCHIVE_ITEM_FAILED role=%s key=%s error=%v",c.role,key,e);return nil}

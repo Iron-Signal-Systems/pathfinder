@@ -79,7 +79,11 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if !bytes.Equal(proof,want){return false,fmt.Errorf("%w: B proof differs from exact custody receipt",ErrCustodyCorrupt)}
  if s.tiered!=nil{
-  if e=s.requireTieredProofs(key,r,want);errors.Is(e,os.ErrNotExist){return false,nil}else if e!=nil{return false,e}
+  pending,x:=s.hasTieredRecovery(key,r);if x!=nil{return false,x}
+  if pending&&!retired{return false,ErrCustodyCorrupt}
+  if !pending{
+   if e=s.requireTieredProofs(key,r,want);errors.Is(e,os.ErrNotExist){return false,nil}else if e!=nil{return false,e}
+  }
  }
  root:=filepath.Join(s.directory,RetiredDirectory)
  dest:=filepath.Join(root,key+".receipt.json")
@@ -102,12 +106,19 @@ func(s *ReadyCustody)RetireVerified(key string,proof []byte)(bool,error){
  }
  // Repeat this barrier even after restart with an existing tombstone.
  if e=syncDirectory(root);e!=nil{return false,e}
+ // The pending intent is durable BEFORE any READY unlink. It survives
+ // loss of the externally visible completion marker until that marker
+ // has itself passed its directory durability barrier.
+ if s.tiered!=nil{
+  if e=s.beginTieredRecovery(key,r);e!=nil{return false,e}
+ }
  for _,suffix:=range []string{".ready.json",".ndjson",".receipt.json"}{
   if e=os.Remove(filepath.Join(s.directory,key+suffix));e!=nil&&!errors.Is(e,os.ErrNotExist){return false,e}
  }
  if e=syncDirectory(s.directory);e!=nil{return false,e}
  if s.tiered!=nil{
   if e=s.publishTieredCompletion(key,r);e!=nil{return false,e}
+  if e=s.endTieredRecovery(key);e!=nil{return false,e}
  }
  return true,nil
 }
@@ -166,6 +177,9 @@ func PublishVerificationProof(root,key string,r ReadyReceipt)error{
 // finish cleanup at startup without requiring B to recreate its proof.
 // Only pending temporary names are scanned, not the retired history.
 func(s *ReadyCustody) RecoverRetired()error{
+ if s.tiered!=nil{
+  if e:=s.recoverTieredPending();e!=nil{return e}
+ }
  f,e:=os.Open(s.directory);if e!=nil{return e};defer f.Close()
  for{
   entries,err:=f.ReadDir(128)
@@ -178,9 +192,9 @@ func(s *ReadyCustody) RecoverRetired()error{
    r,e:=ReadRetiredReceipt(s.directory,key)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return e}
    proof,e:=VerificationProof(r);if e!=nil{return e}
-   // Tiered recovery requires the real B proof and archive/catalog
-   // authority, even for a legacy receipt tombstone. Never synthesize
-   // archive permission from a legacy tombstone.
+   // A legacy receipt tombstone without a validated recovery intent
+   // still requires the real external proofs. Never infer archive
+   // authority from a legacy B-only tombstone.
    done,e:=s.RetireVerified(key,proof);if e!=nil{return e};if !done{return fmt.Errorf("%w: incomplete retirement authorization for %s",ErrCustodyCorrupt,key)}
   }
   if err!=nil{if errors.Is(err,io.EOF){return nil};return err}
