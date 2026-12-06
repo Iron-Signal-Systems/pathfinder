@@ -117,6 +117,27 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM optic_assessment.finding WHERE finding_id=fid AND investigation_status='INVESTIGATING' AND investigation_revision=3) OR (SELECT count(*) FROM optic_assessment.finding_decision WHERE finding_id=fid AND actor=session_user)<>3 OR EXISTS(SELECT 1 FROM optic_assessment.evidence WHERE membership<>'LISTED' OR NOT authorized) THEN RAISE EXCEPTION 'decision audit or original assessment changed'; END IF;
  IF has_function_privilege('pathfinder_optic','optic_assessment.decide_finding(bigint,bigint,uuid,text,text)','EXECUTE') OR has_table_privilege('pathfinder_optic','optic_assessment.finding_decision','INSERT') OR has_table_privilege('pathfinder_optic','optic_assessment.finding_current_evidence','SELECT') THEN RAISE EXCEPTION 'investigation owner authority'; END IF;
  RAISE NOTICE 'OPTIC current reassessment, original evidence preservation, audited decisions and explicit reopen: PASS';
+ -- Disposable owner fixture makes two already completed windows old.
+ -- The first has evidence references; only the second is eligible.
+ UPDATE optic_correlation.projection_receipt SET accepted_at=statement_timestamp()-interval '100 days' WHERE binding_id=b;
+ UPDATE optic_correlation.projected_observation SET observed_ns=(extract(epoch FROM statement_timestamp()-interval '100 days')*1000000000)::bigint WHERE binding_id=b;
+ SELECT * INTO STRICT result FROM optic_runtime.expire_projection_window('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90);
+ IF result.sequence<>2 OR result.expired_records<>2 OR (SELECT count(*) FROM optic_correlation.projected_observation WHERE binding_id=b)<>1 OR (SELECT count(*) FROM optic_correlation.projection_receipt WHERE binding_id=b AND expired_at IS NOT NULL)<>1 THEN RAISE EXCEPTION 'projection retention coverage'; END IF;
+ IF EXISTS(SELECT 1 FROM optic_runtime.expire_projection_window('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',90)) OR (SELECT count(*) FROM optic_assessment.finding_evidence)<>7 THEN RAISE EXCEPTION 'referenced observation expiration'; END IF;
+ -- Requeue historical obligations in this rollback-only test; prove B
+ -- scans the retained window and accounts for the expired receipt.
+ DELETE FROM optic_correlation.historical_run_work;
+ DELETE FROM optic_correlation.historical_run;
+ UPDATE optic_runtime.acquisition_approval SET enabled=true WHERE collection_id=9001;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',4096,100,20,0);
+ IF result.sequence<>1 OR result.examined<>1 OR result.expired<>0 OR result.inserted<>0 THEN RAISE EXCEPTION 'retained historical coverage'; END IF;
+ SELECT * INTO STRICT result FROM optic_runtime.correlate_historical_network('projection-fixture','ci-optic','00000000-0000-4000-8000-000000000010',1,100,20,0);
+ IF result.sequence<>2 OR result.examined<>0 OR result.expired<>2 OR NOT result.finished OR NOT EXISTS(SELECT 1 FROM optic_correlation.historical_run WHERE binding_id=b AND examined_records=1 AND expired_records=2 AND completed_at IS NOT NULL) THEN RAISE EXCEPTION 'expired historical coverage'; END IF;
+ UPDATE optic_runtime.processing_acceptance SET accepted_at=statement_timestamp()-interval '100 days' WHERE job_id=9001;
+ SELECT * INTO STRICT result FROM optic_runtime.reclaim_accepted_stage(7);
+ IF result.job_id<>9001 OR result.reclaimed_bytes<=0 OR NOT EXISTS(SELECT 1 FROM optic_runtime.processing_batch WHERE job_id=9001 AND batch_ordinal=result.batch_ordinal) OR EXISTS(SELECT 1 FROM optic_runtime.processing_stage_batch WHERE job_id=9001 AND batch_ordinal=result.batch_ordinal) THEN RAISE EXCEPTION 'accepted stage reclamation'; END IF;
+ IF NOT optic_runtime.accept_processing_job(9001,100,1048576) THEN RAISE EXCEPTION 'acceptance replay after reclamation'; END IF;
+ RAISE NOTICE 'OPTIC retention, protected evidence, historical expired coverage and accepted stage reclamation: PASS';
 END
 $test$;
 ROLLBACK;

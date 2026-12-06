@@ -102,11 +102,12 @@ jobs:
           pg < 0018-evidence-assessment.sql
           pg < 0019-finding-aggregation.sql
           pg < 0020-finding-lifecycle.sql
+          pg < 0021-retention.sql
           pg < tests/0014-projection-fixture.sql
           pg < tests/0012-provider-proof.sql
           pg < tests/0011-dispatch-rebind.sql
           pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
-          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 20
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 21
       - name: Provision disposable runtime role and restricted grants
         run: |
           set -eu

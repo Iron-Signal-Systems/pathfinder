@@ -18,7 +18,7 @@ import (
 
 const databaseName="pathfinder_optic"
 const loginName="pathfinder_optic"
-const schemaRevision=20
+const schemaRevision=21
 var socketPattern=regexp.MustCompile("^/[A-Za-z0-9_./-]{1,80}$")
 
 // Connect accepts only the dedicated instance's local Unix socket. No DSN,

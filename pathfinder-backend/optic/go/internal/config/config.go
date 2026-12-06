@@ -78,6 +78,8 @@ type ValidityDays struct {
 }
 
 type RetentionDays struct {
+ // Zero (including omission) disables projection deletion until explicitly configured.
+ Observations int `json:"observations,omitempty"`
 	Assertions int `json:"assertions"`
 	SourceArtifacts int `json:"source_artifacts"`
 	ProcessingHistory int `json:"processing_history"`
@@ -186,6 +188,7 @@ func (c Config) Validate() error {
 	for _, n := range []int{c.RetentionDays.Assertions,c.RetentionDays.SourceArtifacts,c.RetentionDays.ProcessingHistory,c.RetentionDays.CompletedWork,c.RetentionDays.Assessments,c.RetentionDays.RuntimeLogs} {
 		if n < 1 || n > 36500 { return fmt.Errorf("invalid retention period") }
 	}
+	if c.RetentionDays.Observations<0||c.RetentionDays.Observations>36500{return fmt.Errorf("invalid observation retention period")}
 	q := c.Correlation
 	if !validBatch(q.BatchRecords, q.MaxBatchMiB, q.OperationTimeoutSeconds) ||
 		q.ObservationRefreshSeconds < 1 || q.ObservationRefreshSeconds > 86400 ||

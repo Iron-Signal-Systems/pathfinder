@@ -71,10 +71,10 @@ func run()error{
   if bytes.Equal(projectionKey.Public().(ed25519.PublicKey),key){return errors.New("projection acknowledgment key must differ from resource key")}
  }
  nextWork:=0
- var nextAssessment time.Time
+ var nextAssessment,nextMaintenance time.Time
  matchLimit:=rc.CorrelationMaxMatches;if matchLimit==0{matchLimit=100000}
  historyWork:=rc.HistoricalWorkBatch;if historyWork==0{historyWork=256}
- if len(factories)>0||rc.Projection!=nil{steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
+ {steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
   if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}
@@ -134,7 +134,24 @@ func run()error{
    if did{_ = log.Encode(map[string]any{"State":"FINDINGS_AGGREGATED","Receipt":result})}
    return did,e
   }
-  work:=[]func()(bool,error){project,provider,correlate,historical,assess,findings}
+  maintain:=func()(bool,error){
+   if time.Now().Before(nextMaintenance){return false,nil}
+   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
+   m:=pgjournal.MaintenanceJournal{DB:db}
+   // One bounded operation, rotating with the other work. Reclamation
+   // keeps receipts and never removes pending/active processing.
+   if rc.Projection!=nil&&fc.RetentionDays.Observations>0{
+    v:=rc.Projection
+    result,did,e:=m.Expire(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.Observations)
+    if did{_ = log.Encode(map[string]any{"State":"PROJECTION_EXPIRED","Receipt":result})}
+    if did||e!=nil{return did,e}
+   }
+   result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
+   if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
+   if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}
+   return did,e
+  }
+  work:=[]func()(bool,error){project,provider,correlate,historical,assess,findings,maintain}
   for i:=0;i<len(work);i++{
    index:=(nextWork+i)%len(work)
    did,e:=work[index]()

@@ -68,6 +68,7 @@
     "certificate": 365
   },
   "retention_days": {
+    "observations": 90,
     "assertions": 1095,
     "source_artifacts": 365,
     "processing_history": 365,
