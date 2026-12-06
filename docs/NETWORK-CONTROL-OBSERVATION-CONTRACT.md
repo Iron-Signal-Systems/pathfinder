@@ -177,9 +177,9 @@ LLDP paths. Tagged and selected protocol records may allocate only as needed
 for their observed evidence.
 
 Before live integration:
-- Share one bounded frame-header traversal with generic evidence decoding;
-  the current candidate FrameWithProtocols wrapper traverses the frame twice
-  and is not approved for the live hot path.
+- Share one bounded frame-header traversal with generic evidence decoding.
+  The candidate now uses ScanFrame for both projections; it remains gated
+  on versioned wire admission and measured device acceptance.
 - Encode directly to a reusable bounded buffer, omit absent blocks and
   redundant header facts, avoid marshal/unmarshal roundtrips, per-record
   compression, per-record sync or unbounded packet retention.
@@ -198,6 +198,21 @@ Before live integration:
 The inline candidate presence flags are not a final wire representation.
 The canonical schema must preserve absence versus observed zero without
 serializing redundant booleans or duplicate protocol identifiers per record.
+
+## Single-pass candidate decoder
+
+ScanFrame returns a scalar layout with a fixed-size VLAN tag array, validated
+offsets, addresses, network fields and transport fields. No packet bytes
+or heap-backed collections are retained by the layout. DecodeScannedProtocols
+and FrameWithProtocols consume that layout in the same synchronous ownership
+scope; neither re-walks Ethernet, IP or TCP/UDP headers. Generic DNS/TLS and
+new protocol parsers consume only bounded payload ranges. Generic ARP and
+unrecognized LLC retain their existing dedicated parsers. Fragmented payloads
+are not decoded without reassembly. The candidate intentionally improves
+generic metadata for stacked tags, IPv6 extensions and declared lengths;
+it must not be silently substituted for the deployed schema-6 producer.
+A benchmark compares the candidate with the former double traversal.
+Device measurements, full wire admission and verification remain required.
 
 ## Acceptance
 
