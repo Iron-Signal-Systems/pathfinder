@@ -18,12 +18,13 @@ BEGIN
  OR (SELECT count(*) FROM pathfinder.sensor_observation_20261207)<>1
  OR EXISTS(SELECT 1 FROM pathfinder.sensor_connection_observation_evidence)
  THEN RAISE EXCEPTION 'disposable retention fixture required'; END IF;
- -- RESTRICT throughout. Never disable triggers or drop constraints to
- -- bypass incoming references. If PostgreSQL cannot drop a partition with
- -- its parent-level FK topology, the fixture fails and rolls back.
+ -- First remove matching child partitions. Detach the observation leaf
+ -- through PostgreSQL's FK-aware partition machinery before dropping it.
+ -- RESTRICT throughout; no trigger or constraint bypass.
  DROP TABLE pathfinder.sensor_dns_question_20261206 RESTRICT;
  DROP TABLE pathfinder.sensor_dns_record_20261206 RESTRICT;
  DROP TABLE pathfinder.sensor_enrichment_name_20261206 RESTRICT;
+ ALTER TABLE pathfinder.sensor_observation DETACH PARTITION pathfinder.sensor_observation_20261206;
  DROP TABLE pathfinder.sensor_observation_20261206 RESTRICT;
  IF (SELECT count(*) FROM pathfinder.sensor_observation)<>1 OR
     (SELECT count(*) FROM pathfinder.sensor_dns_question)<>1 OR
