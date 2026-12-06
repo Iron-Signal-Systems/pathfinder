@@ -26,10 +26,12 @@ func run()error{
  feed:=flag.String("completion","","writer feed")
  proof:=flag.String("proof","","verifier feed")
  ack:=flag.String("ack","","catalog ack")
+ profile:=flag.String("profile","rp1","rp1 or rp2")
  originals:=flag.Int("originals",16,"number of observation originals")
  records:=flag.Int("records",5000,"even observations per original")
  flag.Parse()
- if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*originals>32||*records<2||*records>sensoringest.MaxBatchRecords||*records%2!=0||int64(*originals)*int64(*records)>2000000{return errors.New("invalid fixture bounds")}
+ if flag.NArg()!=0||os.Geteuid()==0||*originals<2||*originals>256||*records<2||*records>sensoringest.MaxBatchRecords||*records%2!=0||int64(*originals)*int64(*records)>2000000{return errors.New("invalid fixture bounds")}
+ if *profile!="rp1"&&*profile!="rp2"||*profile=="rp2"&&*records%200!=0{return errors.New("invalid fixture profile or mixed-hour alignment")}
  if filepath.Base(*ready)!="archive-test-ready"{return errors.New("fixture-only READY root required")}
  if _,e:=os.Stat(filepath.Join(*ready,".archive-acceptance"));e!=nil{return e}
  batches:=make([]sensoringest.Batch,0,*originals+1)
@@ -45,7 +47,7 @@ func run()error{
  if e=s.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*b,CompletionRoot:*feed,ArchiveProofRoot:*proof,CatalogAckRoot:*ack});e!=nil{return e}
  switch *action{
  case "seed","replay":
-  for _,batch:=range batches{
+  for i,batch:=range batches{
    if batch.Stream==sensoringest.Identity{
     batch.Payload=[]byte(`{"observed_at":"2026-12-06T12:00:00Z","schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]}`+"\n")
    }else{
@@ -66,6 +68,17 @@ func run()error{
      // include exact nanosecond boundaries and duplicate DNS answers.
      o.ObservedAt=edge.Add(time.Duration(j%(*records/2))*time.Nanosecond)
      if j>=*records/2{o.ObservedAt=o.ObservedAt.Add(time.Hour)}
+     if *profile=="rp2"{
+      k:=j%100
+      host:=fmt.Sprintf("s%02d.fixture.example",k)
+      if j%10==9{k=i*(*records)+j;host=fmt.Sprintf("u%07d.fixture.example",k)}
+      octet:=k%200+1
+      o.Observed.Network.DestinationIP=fmt.Sprintf("192.0.2.%d",octet)
+      o.Observed.TLS.SNI=host
+      o.Observed.DNS.Answers[0].Name=host+".";o.Observed.DNS.Answers[1].Name=host;o.Observed.DNS.Answers[2].Name=host
+      o.Observed.DNS.Answers[0].Value=fmt.Sprintf("198.51.100.%d",octet);o.Observed.DNS.Answers[1].Value=o.Observed.DNS.Answers[0].Value
+      o.Observed.DNS.Answers[2].Value=fmt.Sprintf("2001:db8::%x",octet)
+     }
      row,e:=v6.Encode(o);if e!=nil{return e}
      if raw.Len()+len(row)+1>sensoringest.MaxBatchBytes{return errors.New("fixture exceeds receiver single-batch byte bound")}
      raw.Write(row);raw.WriteByte('\n')
