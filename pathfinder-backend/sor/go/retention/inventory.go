@@ -97,6 +97,22 @@ func Inspect(ctx context.Context,conn *pgx.Conn,ready string,c Cutoffs,spaces ma
  for _,q:=range []string{"SET LOCAL timezone='UTC'","SET LOCAL datestyle='ISO, YMD'","SET LOCAL statement_timeout='15s'","SET LOCAL lock_timeout='2s'"}{
   if _,e=tx.Exec(ctx,q);e!=nil{return Inventory{},e}
  }
+ out,e:=inspectPlacement(ctx,tx,spaces,leafLimit)
+ if e!=nil{return Inventory{},e}
+ for i:=range out.Candidates{
+  g:=&out.Candidates[i]
+  if !g.PlacementOK||g.End.After(c.FastBefore){continue}
+  stream:=sensoringest.Observations;if g.Family=="conntrack"{stream=sensoringest.Conntrack}
+  g.Batches,e=CheckRangeBatches(ctx,tx,ready,stream,g.Start,g.End,batchLimit)
+  if e!=nil{return Inventory{},fmt.Errorf("%s cohort %s: %w",g.Family,g.Start,e)}
+  g.BatchCheckPerformed=true
+ }
+ if e=tx.Commit(ctx);e!=nil{return Inventory{},e}
+ return out,nil
+}
+
+ // inspectPlacement is shared by read-only discovery and locked relocation.
+ func inspectPlacement(ctx context.Context,tx pgx.Tx,spaces map[string]Tier,leafLimit int)(Inventory,error){
  rows,e:=tx.Query(ctx,`WITH db AS (SELECT dattablespace FROM pg_database WHERE datname=current_database()),
  leaves AS (
  SELECT p.relname::text parent,c.relname::text name,c.oid,c.reltoastrelid,
@@ -107,7 +123,7 @@ func Inspect(ctx context.Context,conn *pgx.Conn,ready string,c Cutoffs,spaces ma
  JOIN pg_namespace n ON n.oid=p.relnamespace
  CROSS JOIN db
  WHERE n.nspname='pathfinder' AND p.relname IN ('sensor_observation','sensor_dns_question','sensor_dns_record','sensor_enrichment_name','sensor_conntrack_event')
- AND c.relkind='r'
+ AND c.relkind='r' AND c.relnamespace=n.oid
  )
  SELECT l.parent,l.name,l.bounds[1]::timestamptz,l.bounds[2]::timestamptz,t.spcname::text,
  NOT EXISTS(SELECT 1 FROM pg_index i JOIN pg_class x ON x.oid=i.indexrelid
@@ -127,14 +143,5 @@ func Inspect(ctx context.Context,conn *pgx.Conn,ready string,c Cutoffs,spaces ma
  e=rows.Err();rows.Close();if e!=nil{return Inventory{},e}
  if len(ls)>leafLimit{return Inventory{},errors.New("partition inventory exceeded bound")}
  out,e:=groupLeaves(ls,spaces);if e!=nil{return Inventory{},e}
- for i:=range out.Candidates{
-  g:=&out.Candidates[i]
-  if !g.PlacementOK||g.End.After(c.FastBefore){continue}
-  stream:=sensoringest.Observations;if g.Family=="conntrack"{stream=sensoringest.Conntrack}
-  g.Batches,e=CheckRangeBatches(ctx,tx,ready,stream,g.Start,g.End,batchLimit)
-  if e!=nil{return Inventory{},fmt.Errorf("%s cohort %s: %w",g.Family,g.Start,e)}
-  g.BatchCheckPerformed=true
- }
- if e=tx.Commit(ctx);e!=nil{return Inventory{},e}
  return out,nil
 }
