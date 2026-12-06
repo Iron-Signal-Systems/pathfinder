@@ -74,10 +74,17 @@ func MergeWithStageAnalysis(ctx context.Context,db *pgx.Conn,id int64,pin []byte
   if _,e=tx.Exec(ctx,`INSERT INTO correlation.relationship(sensor_id,interface_name,interface_index,vlan,kind,name,ip)
    SELECT DISTINCT sensor_id,interface_name,interface_index,vlan,kind,name,ip::inet FROM pg_temp.correlation_stage
    ORDER BY 1,2,3,4,5,6,7 ON CONFLICT(sensor_id,interface_name,interface_index,vlan,kind,name,ip) DO NOTHING`);e!=nil{return false,e}
+  // Resolve only staged keys. The lateral boundary prevents the planner from
+  // flattening this into a join that hashes or scans the growing relationship
+  // table as a whole. The full unique key and deterministic write order stay
+  // unchanged. The row-count gate rejects any unresolved contribution.
   tag,e:=tx.Exec(ctx,`INSERT INTO correlation.original_contribution(discovery_id,relationship_id,utc_hour,observation_count,first_ns,last_ns)
    SELECT $1,r.relationship_id,s.utc_hour,s.observation_count,s.first_ns,s.last_ns
-   FROM pg_temp.correlation_stage s JOIN correlation.relationship r
-    ON (r.sensor_id,r.interface_name,r.interface_index,r.vlan,r.kind,r.name,r.ip)=(s.sensor_id,s.interface_name,s.interface_index,s.vlan,s.kind,s.name,s.ip::inet)
+   FROM pg_temp.correlation_stage s CROSS JOIN LATERAL (
+    SELECT relationship_id FROM correlation.relationship r
+    WHERE (r.sensor_id,r.interface_name,r.interface_index,r.vlan,r.kind,r.name,r.ip)=(s.sensor_id,s.interface_name,s.interface_index,s.vlan,s.kind,s.name,s.ip::inet)
+    OFFSET 0
+   ) r
    ORDER BY r.relationship_id,s.utc_hour`,id)
   if e!=nil{return false,e};if tag.RowsAffected()!=n{return false,errors.New("incomplete contribution merge")}
   if _,e=tx.Exec(ctx,`INSERT INTO correlation.hourly_activity AS h(relationship_id,utc_hour,observation_count,first_ns,last_ns)
