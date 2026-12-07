@@ -245,3 +245,7 @@ The independent CI acceptance exercises the real restricted PostgreSQL source ex
 ## Existing installation upgrade boundary
 
 Existing OPTIC installations at revision 12 or newer use a pinned, explicitly quiescent incremental migration path to revision 27, not fresh database provisioning. The upgrade plan is read-only; apply requires zero open work and other database clients, validates existing configuration, preserves a logical database/file backup, applies sequential guarded migrations and restricted grants, and leaves runtime stopped. A full consistent custody backup is an independent operator requirement. No SoR, receiver, provider policy, existing mount or signing key changes are part of this upgrade. Live acceptance and performance testing remain mandatory.
+
+## Existing source Unix socket compatibility
+
+The source publisher may use the exact canonical root-owned sticky /tmp directory when the Unix socket is owned by the local postgres OS identity. It revalidates the filesystem contract on dial; peer HBA and explicit database identity remain required. No writable custody directory is permitted and no SoR restart is needed for this compatibility path. The target's native batch/ordinal index supports bounded export; live execution cost, archive partitions and overall catch-up rate still require target acceptance.
