@@ -157,7 +157,7 @@ jobs:
           docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_publisher_ci'
           docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci < pathfinder-backend/optic/go/publisher/testdata/source-fixture.sql
           docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci -v publisher_database=pathfinder_publisher_ci < pathfinder-backend/optic/deploy/sql/publisher-grants.sql
-          chmod 0755 "$RUNNER_TEMP/optic-pg"
+          docker exec --user postgres optic-pg18 chmod 0755 /var/run/postgresql
       - name: Verify independent V6 and V7 publisher source export
         working-directory: pathfinder-backend/optic/go
         run: |
