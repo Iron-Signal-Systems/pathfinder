@@ -3,10 +3,6 @@ package main
 
 import (
  "context"
- "crypto/ed25519"
- "bytes"
- "encoding/hex"
- "io"
  "encoding/json"
  "errors"
  "flag"
@@ -65,40 +61,12 @@ func run()error{
  d:=dispatch.Dispatcher{Config:dispatch.Config{Limits:processing.Limits{MaxRecordBytes:1<<20,MaxBatchRecords:fc.Processing.MaxBatchRecords,MaxBatchBytes:fc.Processing.MaxBatchMiB<<20,MaxRecords:int64(rc.ProcessingMaxJobRecords),MaxArtifactBytes:1<<30},Timeout:time.Duration(fc.Processing.OperationTimeoutSeconds)*time.Second,JournalTimeout:timeout,Retry:time.Duration(rc.ProcessingRetrySeconds)*time.Second,MaxAttempts:rc.ProcessingMaxAttempts,MaxJobRecords:rc.ProcessingMaxJobRecords,MaxJobPayloadBytes:int64(rc.ProcessingMaxJobMiB)<<20},Store:runner.Store,Journal:pgjournal.DispatchJournal{DB:db},MetadataFactories:factories,Framers:framers}
  lifecycle:=pgjournal.LifecycleJournal{DB:db}
  var steps []engine.ProcessStep
- var projectionKey ed25519.PrivateKey
- if rc.Projection!=nil{
-  projectionKey,e=loadAckKey(rc.Projection.AckKeyFile);if e!=nil{return e}
-  if bytes.Equal(projectionKey.Public().(ed25519.PublicKey),key){return errors.New("projection acknowledgment key must differ from resource key")}
- }
  nextWork:=0
- var nextAssessment,nextMaintenance time.Time
- matchLimit:=rc.CorrelationMaxMatches;if matchLimit==0{matchLimit=100000}
- historyWork:=rc.HistoricalWorkBatch;if historyWork==0{historyWork=256}
+ var nextMaintenance time.Time
  {steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
   if v.Database.Available<reserve||v.Parent.Available<reserve||v.Pool.Available<poolReserve+reserve{return false,nil}
-  // Share a single bounded processing slot. An unavailable projection
-  // never prevents provider work. Alternate when both have work.
-  project:=func()(bool,error){
-   if rc.Projection==nil{return false,nil}
-   v:=rc.Projection
-   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
-   result,did,e:=(pgjournal.ProjectionJournal{DB:db}).StepPending(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},v.PendingDir,v.AckDir,projectionKey)
-   if e!=nil{_ = log.Encode(map[string]string{"State":"PROJECTION_UNRESOLVED"});return false,nil}
-   if did{_ = log.Encode(map[string]any{"State":"PROJECTION_ACCEPTED","Sequence":result.Sequence,"Records":result.RecordCount})}
-   return did,nil
-  }
-  correlate:=func()(bool,error){
-   if rc.Projection==nil{return false,nil}
-   v:=rc.Projection
-   q,cancel:=context.WithTimeout(ctx,time.Duration(fc.Correlation.OperationTimeoutSeconds)*time.Second);defer cancel()
-   n:=min(fc.Correlation.BatchRecords,4096)
-   result,did,e:=(pgjournal.NetworkCorrelationJournal{DB:db}).Incremental(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},n,matchLimit)
-   if e!=nil{_ = log.Encode(map[string]string{"State":"INCREMENTAL_CORRELATION_UNRESOLVED"});return false,e}
-   if did{_ = log.Encode(map[string]any{"State":"INCREMENTAL_CORRELATED","Receipt":result})}
-   return did,nil
-  }
   provider:=func()(bool,error){
    if len(factories)==0{return false,nil}
    q,cancel:=context.WithTimeout(ctx,timeout)
@@ -108,59 +76,15 @@ func run()error{
    if did||err!=nil{return did,err}
    result,did,err:=d.Step(ctx);if did{_ = log.Encode(result)};return did,err
   }
-  historical:=func()(bool,error){
-   if rc.Projection==nil{return false,nil}
-   v:=rc.Projection
-   q,cancel:=context.WithTimeout(ctx,time.Duration(fc.Correlation.OperationTimeoutSeconds)*time.Second);defer cancel()
-   result,did,e:=(pgjournal.NetworkCorrelationJournal{DB:db}).Historical(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096),matchLimit,historyWork,*fc.Correlation.LookbackDays)
-   if e!=nil{_ = log.Encode(map[string]string{"State":"HISTORICAL_CORRELATION_UNRESOLVED"});return false,e}
-   if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_CORRELATED","Receipt":result})}
-   return did,nil
-  }
-  assess:=func()(bool,error){
-   if rc.Projection==nil||time.Now().Before(nextAssessment){return false,nil}
-   v:=rc.Projection
-   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
-   count,did,e:=(pgjournal.AssessmentJournal{DB:db}).Step(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096))
-   if e!=nil{return false,e}
-   if did{_ = log.Encode(map[string]any{"State":"EVIDENCE_ASSESSED","Records":count})}else{nextAssessment=time.Now().Add(time.Duration(fc.Assessment.RefreshSeconds)*time.Second)}
-   return did,nil
-  }
-  findings:=func()(bool,error){
-   if rc.Projection==nil{return false,nil}
-   v:=rc.Projection
-   q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
-   result,did,e:=(pgjournal.AssessmentJournal{DB:db}).Aggregate(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},min(fc.Correlation.BatchRecords,4096),fc.Assessment.GroupingHours)
-   if did{_ = log.Encode(map[string]any{"State":"FINDINGS_AGGREGATED","Receipt":result})}
-   return did,e
-  }
   maintain:=func()(bool,error){
    if time.Now().Before(nextMaintenance){return false,nil}
    q,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
    m:=pgjournal.MaintenanceJournal{DB:db}
    // One bounded operation, rotating with the other work. Reclamation
    // keeps receipts and never removes pending/active processing.
-   if rc.Projection!=nil&&fc.RetentionDays.Observations>0{
-    v:=rc.Projection
-    result,did,e:=m.Expire(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.Observations)
-    if did{_ = log.Encode(map[string]any{"State":"PROJECTION_EXPIRED","Receipt":result})}
-    if did||e!=nil{return did,e}
-   }
-   if rc.Projection!=nil{
-    v:=rc.Projection
-    result,did,e:=m.ExpireFinding(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.Assessments,min(fc.Correlation.BatchRecords,4096))
-    if did{_ = log.Encode(map[string]any{"State":"FINDING_RETENTION","Receipt":result})}
-    if did||e!=nil{return did,e}
-   }
    result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
    if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
    if did||e!=nil{return did,e}
-   if rc.Projection!=nil{
-    v:=rc.Projection
-    compacted,did,e:=m.CompactHistoricalWork(q,pgjournal.ProjectionBinding{Authority:v.Authority,Scope:rc.Scope,Epoch:v.Epoch},fc.RetentionDays.CompletedWork)
-    if did{_ = log.Encode(map[string]any{"State":"HISTORICAL_WORK_COMPACTED","Receipt":compacted})}
-    if did||e!=nil{return did,e}
-   }
    expired,did,e:=m.ExpireObsoleteAssertions(q,fc.RetentionDays.Assertions,min(fc.Correlation.BatchRecords,4096))
    if did{_ = log.Encode(map[string]any{"State":"OBSOLETE_ASSERTIONS_EXPIRED","Receipt":expired})}
    if did||e!=nil{return did,e}
@@ -175,7 +99,7 @@ func run()error{
    if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}
    return did,e
   }
-  work:=[]func()(bool,error){project,provider,correlate,historical,assess,findings,maintain}
+  work:=[]func()(bool,error){provider,maintain}
   for i:=0;i<len(work);i++{
    index:=(nextWork+i)%len(work)
    did,e:=work[index]()
@@ -188,12 +112,3 @@ func run()error{
  return e
 }
 
-func loadAckKey(path string)(ed25519.PrivateKey,error){
- before,e:=os.Lstat(path);if e!=nil{return nil,e}
- if !before.Mode().IsRegular()||before.Mode().Perm()!=0600||before.Size()!=64{return nil,errors.New("invalid projection acknowledgment seed file")}
- f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close()
- info,e:=f.Stat();if e!=nil||!os.SameFile(before,info){return nil,errors.New("acknowledgment seed replaced")}
- raw,e:=io.ReadAll(io.LimitReader(f,65));if e!=nil||len(raw)!=64{return nil,errors.New("invalid acknowledgment seed length")}
- seed,e:=hex.DecodeString(string(raw));if e!=nil||len(seed)!=ed25519.SeedSize||hex.EncodeToString(seed)!=string(raw)||bytes.Equal(seed,make([]byte,ed25519.SeedSize)){return nil,errors.New("invalid acknowledgment seed")}
- return ed25519.NewKeyFromSeed(seed),nil
-}
