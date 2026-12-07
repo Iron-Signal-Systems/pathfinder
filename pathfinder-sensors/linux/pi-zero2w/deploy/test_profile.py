@@ -20,7 +20,12 @@ for n,l in v6["lanes"].items():
     assert l["link_releases"] and not l["pipeline_releases"]
 assert s["pool_bytes"]>=s["bulk_bytes"]+(4<<20)
 for unit in p.glob("*.service"):
-    assert "[Install]" not in unit.read_text().replace("# Candidate static unit: intentionally no Install section.","")
+    body=unit.read_text()
+    if "-v7-" in unit.name:
+        assert "[Install]" in body and "WantedBy=multi-user.target" in body
+        assert "Restart=on-failure" in body and "RestartSec=10s" in body
+    else:
+        assert "[Install]" not in body.replace("# Candidate static unit: intentionally no Install section.","")
 assert "--candidate-local-only" in (p/"pathfinder-pi-v7-sensor.service").read_text()
 s7=json.loads((p/"sender-v7.example.json").read_text())
 for k in ("sensor_id","root","min_free_bytes","settlement_reserve_bytes","observation_schema"):

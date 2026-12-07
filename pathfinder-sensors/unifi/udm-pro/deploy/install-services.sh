@@ -80,7 +80,7 @@ inactive(){
 }
 preflight(){
  "$root/bin/pathfinder-sensor" observe-managed --config "$root/config/producer.json" --expected-root "$root/custody" --check-config --candidate-local-only
- "$root/bin/pathfinder-sender" --config "$root/config/sender.json" --producer-config "$root/config/producer.json" --expected-root "$root/custody" --check-config
+ "$root/bin/pathfinder-sender" --config "$root/config/sender.json" --producer-config "$root/config/producer.json" --expected-root "$root/custody" --check-config --enable-v7-bulk
  systemd-analyze verify "$package/units/$sensor" "$package/units/$sender"
 }
 disabled(){

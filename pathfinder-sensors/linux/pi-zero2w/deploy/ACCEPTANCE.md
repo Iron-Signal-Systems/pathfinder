@@ -28,7 +28,7 @@ sudo /var/lib/pathfinder-pi-v7/bin/pathfinder-sensor observe-managed --config /v
 sudo /var/lib/pathfinder-pi-v7/bin/pathfinder-sender --config /var/lib/pathfinder-pi-v7/config/sender.json --producer-config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --enable-v7-bulk --check-config
 ```
 
-Use the paired V7 units from the verified package; do not replace an active unit blindly. Start collector first and inspect capture/health/rollover; start sender only after explicit V7 receiver/SoR admission and registered sensor identity. The units are static and do not automatically enable startup. V6 compatibility test fixtures must not be started alongside V7. The running lab collector uses a separately reviewed persistent startup configuration; sender boot acceptance is outstanding.
+Use the paired V7 units from the verified package; do not replace an active unit blindly. Start collector first and inspect capture/health/rollover; start sender only after explicit V7 receiver/SoR admission and registered sensor identity. V7 units support independent restart on failure and explicit operator-approved boot enablement after native acceptance; staging never enables either service. V6 fixtures remain static. V6 compatibility test fixtures must not be started alongside V7. The running lab collector uses a separately reviewed persistent startup configuration; sender boot acceptance is outstanding.
 
 ## Acceptance
 

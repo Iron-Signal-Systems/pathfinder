@@ -19,4 +19,4 @@ Ethernet promiscuous membership is socket-scoped. A trunk is not automatically a
 - [Shared sensor data map](../../../docs/SENSOR-DATA-MAP.md)
 - [Native acceptance](../../../docs/SENSOR-OPERATIONAL-ACCEPTANCE.md)
 
-The package units are deliberately static (operator activation). The tested lab collector has been boot-enabled using a local override; the sender has been live-tested but persistent sender startup has not yet been accepted. No general release or native reboot acceptance is claimed.
+V7 package units support independent restart on failure and explicit operator-approved boot enablement; building a package never activates either service. The tested lab collector has been boot-enabled using a local override; the sender has been live-tested but persistent sender startup has not yet been accepted. No general release or native reboot acceptance is claimed.
