@@ -7,4 +7,4 @@ Current isolated V7 server suite: receiver, relational A/B SoR, scheduled correl
 - [Database dictionary](sor/docs/DB-DATA-DICTIONARY.md) and [active overlay](sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
 - [Native acceptance](docs/SENSOR-SOR-ACCEPTANCE.md)
 
-The old standalone archive/correlation development implementations are not the active deployment path; do not provision them for the current V7 backend.
+Correlation and retention are implemented under sor/go/retention and sor/sql. No standalone archive/correlation deployment component is shipped. Receiver policy-transition recovery remains fail-closed for existing custody; this does not authorize removal of any live data or old runtime files.

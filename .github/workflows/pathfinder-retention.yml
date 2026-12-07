@@ -2,7 +2,7 @@ name: Pathfinder observation retention gates
 on:
   push:
     branches:
-      - dev/tiered-storage-20261205
+      - main
       - dev/backend-v7-integration-20261206
     paths:
       - 'pathfinder-framework/go/**'
