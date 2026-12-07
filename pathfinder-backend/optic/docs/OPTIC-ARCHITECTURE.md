@@ -241,3 +241,7 @@ Separate signing identities generate their own private seeds in owner-only direc
 ## End-to-end publisher acceptance and persistent mount plan
 
 The independent CI acceptance exercises the real restricted PostgreSQL source exporter, signed pending windows, OPTIC transactional intake, acknowledgment regeneration after committed acceptance, publisher restart and durable per-original-batch completion for native V6/V7 fixtures. Owner-side SQL asserts exact four-window/two-batch coverage, null-valued records and the digest chain. The persistent mount-plan helper writes new publisher/OPTIC fstab fragments for reviewed actual host paths, without changing jail definitions or attaching mounts. Target custody provenance, UID/GID, peer auth, mount activation and storage/performance must still be demonstrated on C220.
+
+## Existing installation upgrade boundary
+
+Existing OPTIC installations at revision 12 or newer use a pinned, explicitly quiescent incremental migration path to revision 27, not fresh database provisioning. The upgrade plan is read-only; apply requires zero open work and other database clients, validates existing configuration, preserves a logical database/file backup, applies sequential guarded migrations and restricted grants, and leaves runtime stopped. A full consistent custody backup is an independent operator requirement. No SoR, receiver, provider policy, existing mount or signing key changes are part of this upgrade. Live acceptance and performance testing remain mandatory.
