@@ -13,12 +13,18 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/publisher"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/projection"
 )
 func run()error{
  path:=flag.String("config","","publisher configuration")
- mode:=flag.String("mode","run","run, check, initialize, or public-key")
+ mode:=flag.String("mode","run","run, check, initialize, public-key, or keygen")
+ seed:=flag.String("seed-file","","new private signing seed for keygen only")
  flag.Parse()
- if *path==""||flag.NArg()!=0{return errors.New("publisher configuration required")}
+ if *mode=="keygen"{
+  if *seed==""||*path!=""||flag.NArg()!=0||os.Geteuid()==0{return errors.New("keygen requires signing identity and new seed path only")}
+  pub,e:=projection.CreateSeed(*seed);if e!=nil{return e};fmt.Println(pub);return nil
+ }
+ if *seed!=""||*path==""||flag.NArg()!=0{return errors.New("publisher configuration required")}
  st,e:=os.Lstat(*path);if e!=nil||!st.Mode().IsRegular()||st.Mode().Perm()&0022!=0{return errors.New("unsafe publisher configuration")}
  f,e:=os.Open(*path);if e!=nil{return e};info,e:=f.Stat();if e!=nil||!os.SameFile(st,info){f.Close();return errors.New("publisher configuration replaced")}
  c,e:=publisher.DecodeServiceConfig(f);f.Close();if e!=nil{return e}

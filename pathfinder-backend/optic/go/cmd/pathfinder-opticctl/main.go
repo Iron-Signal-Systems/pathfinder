@@ -15,12 +15,30 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/pgjournal"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/providers"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/source"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/projection"
 )
 
 func main(){if e:=run();e!=nil{fmt.Fprintln(os.Stderr,"OPTIC_CTL:",e);os.Exit(1)}}
 func run()error{
- if len(os.Args)<2{return errors.New("usage: pathfinder-opticctl candidates | approval-sql | prepare")}
+ if len(os.Args)<2{return errors.New("usage: pathfinder-opticctl candidates | approval-sql | prepare | projection-key | projection-enrollment-sql")}
  switch os.Args[1]{
+ case "projection-key":
+  fs:=flag.NewFlagSet("projection-key",flag.ContinueOnError)
+  out:=fs.String("out","","new private acknowledgment seed")
+  if e:=fs.Parse(os.Args[2:]);e!=nil{return e}
+  if fs.NArg()!=0||*out==""||os.Geteuid()==0{return errors.New("run key generation under signing identity with new seed path")}
+  pub,e:=projection.CreateSeed(*out);if e!=nil{return e};fmt.Println(pub);return nil
+ case "projection-enrollment-sql":
+  fs:=flag.NewFlagSet("projection-enrollment-sql",flag.ContinueOnError)
+  authority:=fs.String("authority","","reviewed publisher authority")
+  scope:=fs.String("scope","","reviewed deployment scope")
+  epoch:=fs.String("epoch","","new explicitly assigned epoch UUID")
+  pub:=fs.String("publisher-key","","publisher public key hex")
+  ack:=fs.String("ack-key","","independent OPTIC acknowledgment public key hex")
+  review:=fs.String("review-ref","","owner review reference")
+  if e:=fs.Parse(os.Args[2:]);e!=nil{return e}
+  if fs.NArg()!=0{return errors.New("unexpected enrollment arguments")}
+  return projectionEnrollmentSQL(os.Stdout,*authority,*scope,*epoch,*pub,*ack,*review)
  case "prepare":
   fs:=flag.NewFlagSet("prepare",flag.ContinueOnError)
   foundation:=fs.String("foundation","","foundation JSON")
