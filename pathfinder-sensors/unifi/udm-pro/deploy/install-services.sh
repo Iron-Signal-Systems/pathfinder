@@ -79,7 +79,7 @@ inactive(){
  [ "$(systemctl show -p MainPID --value "$1")" = 0 ] || fail "unit still has main process: $1"
 }
 preflight(){
- "$root/bin/pathfinder-sensor" observe-managed --config "$root/config/producer.json" --expected-root "$root/custody" --check-config
+ "$root/bin/pathfinder-sensor" observe-managed --config "$root/config/producer.json" --expected-root "$root/custody" --check-config --candidate-local-only
  "$root/bin/pathfinder-sender" --config "$root/config/sender.json" --producer-config "$root/config/producer.json" --expected-root "$root/custody" --check-config
  systemd-analyze verify "$package/units/$sensor" "$package/units/$sender"
 }

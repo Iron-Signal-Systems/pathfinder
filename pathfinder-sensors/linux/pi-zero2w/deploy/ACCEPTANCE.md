@@ -1,105 +1,35 @@
-# Raspberry Pi Zero 2 W — candidate deployment and acceptance
+# Raspberry Pi Zero 2 W — V7 deployment and acceptance
 
-The Linux ARM64 binaries are shared with UDM-Pro; no fork of the packet
-decoder or sender. These are source-controlled templates, not a released
-package and not permission to install. V6 is for end-to-end transport
-tests against an explicitly approved receiver; V7 is local-only. Do not
-run both capture services, or any existing overlapping collector, at
-the same time. V7 has an explicitly gated bulk sender candidate. Do not activate it until the receiver and SoR support V7. The static units are not boot-enabled.
+Build a source-pinned Linux ARM64 package from a clean checkout with `sh pathfinder-sensors/linux/pi-zero2w/deploy/build-package.sh /absolute/new/stage`. Verify BUILD-INFO, trusted SHA256SUMS and every member. Run inspect-target.sh on the target. This is an isolated development profile, not a general release.
 
-## Starting resource profile
+## Resource profile
 
-| Setting | Value |
-|---|---|
-| Capture / sender | eth0 / wlan0 |
-| Promiscuous | Socket-scoped, enabled |
-| Enabled lanes | Observations and health |
-| Requested socket buffer | 4 MiB |
-| Observation queue | 4096 |
-| Coalescing | 64 KiB |
-| Observation rollover | 250000 records / 300 s / 128 MiB safety |
-| Sync | 15 s |
-| Observation / health release capacity | 1 GiB / 64 MiB |
-| V6 streaming bulk / pool | 512 MiB / 8 GiB |
-| Minimum free space / settlement reserve | 10 GiB / 32 MiB |
-| Go soft heap targets | Producer 96 MiB, sender 48 MiB |
-| GOMAXPROCS | Producer 2, sender 1 |
-| Backlog objective | 12 h, subject to measured traffic and compression |
+| Setting | Starting example |
+| --- | --- |
+| Capture | eth0, socket-scoped promiscuous membership |
+| Sender | wlan0, explicit bound TCP and DNS sockets |
+| Observation rollover | 250,000 records / 300 seconds / 128 MiB safety |
+| Observation release | 1 GiB |
+| Health | 60-second sampling, 64 MiB release |
+| Bulk / pool | 256 MiB / 8 GiB |
+| Free-space floor / settlement reserve | 10 GiB / 32 MiB |
+| Capture queue / socket buffer | 4096 / 4 MiB |
+| Go producer memory / CPU settings | GOMEMLIMIT=96MiB, GOMAXPROCS=2 |
+| Go sender memory / CPU settings | GOMEMLIMIT=48MiB, GOMAXPROCS=1 |
 
-These are initial tuning values, not measured throughput or hard RSS
-guarantees. GOMEMLIMIT is a soft runtime target, not a process cap.
-The kernel may double or clamp SO_RCVBUF; measure the actual value.
-No hard systemd memory limit is imposed before measurement because OOM
-termination can interrupt custody. Root service identities are retained
-for the current shared private custody design; the sender has only
-CAP_NET_RAW for socket binding, not CAP_NET_ADMIN. No changes to routes,
-VLANs, global interface flags, firewall, SD partitioning or boot services.
+Memory settings are runtime hints, not hard RSS caps. Capacity for the 12-hour backlog target depends on actual traffic and free space. Only observations and health are enabled. Do not activate another schema or profile on the same custody root.
 
-## Build and offline staging
+## Prepare and check
 
-From a clean authorized branch checkout run
-`sh pathfinder-sensors/linux/pi-zero2w/deploy/build-package.sh /absolute/new/stage`.
-Use the required Go 1.27.4 toolchain; compare BUILD-INFO to the approved
-commit and verify SHA256SUMS with an independently obtained manifest
-digest. Checksums alone do not authenticate the package. This does not
-register units or create custody on the Pi.
+Use a private /var/lib/pathfinder-pi-v7 root with bin/config/custody, and separate /var/lib/pathfinder-pi-pki with state. Stage binaries and paired V7 JSON examples as producer.json and sender.json; substitute actual sensor ID, receiver endpoint, server name, URI and trusted certificate paths. Check matching schema/root/floors/reserve/release settings. Verify Ethernet capture and Wi-Fi route, DNS reachability, complete certificate chain/CRL and permissions. Preserve sealed custody and CRL checkpoint.
 
-Run the read-only inspect-target.sh on the Pi. Confirm actual SD free
-space, persistent writable filesystem, real paths, architecture and
-service conflicts. Unlike UDM-Pro, an explicitly approved Pi root
-filesystem is acceptable; never assume a separate data mount exists.
-Check hard-link and file/directory fsync support in an isolated sibling
-probe before using custody; never probe inside existing evidence.
+```sh
+sudo /var/lib/pathfinder-pi-v7/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --candidate-local-only --check-config
+sudo /var/lib/pathfinder-pi-v7/bin/pathfinder-sender --config /var/lib/pathfinder-pi-v7/config/sender.json --producer-config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --enable-v7-bulk --check-config
+```
 
-Use fresh private root-owned directories under the selected
-/var/lib/pathfinder-pi-v6 or /var/lib/pathfinder-pi-v7, mode 0700, with
-bin and config subdirectories. V6 also needs pki and pki-state, with
-approved client certificate and key, CA and current signed CRL.
-Configuration and private key mode 0600. Replace hostname and all PKI
-and receiver placeholders with authorized values; do not invent a
-native VLAN or automatically enroll credentials. The root/custody paths
-must agree exactly with the selected unit. Do not reuse an existing V6
-root for V7. Verify binary hashes after copying.
+Use the paired V7 units from the verified package; do not replace an active unit blindly. Start collector first and inspect capture/health/rollover; start sender only after explicit V7 receiver/SoR admission and registered sensor identity. The units are static and do not automatically enable startup. V6 compatibility test fixtures must not be started alongside V7. The running lab collector uses a separately reviewed persistent startup configuration; sender boot acceptance is outstanding.
 
-Offline checks (no capture, network or custody activation):
+## Acceptance
 
-    /var/lib/pathfinder-pi-v7/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --candidate-local-only --check-config
-
-    /var/lib/pathfinder-pi-v6/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-v6/config/producer.json --expected-root /var/lib/pathfinder-pi-v6/custody --check-config
-
-    /var/lib/pathfinder-pi-v6/bin/pathfinder-sender --config /var/lib/pathfinder-pi-v6/config/sender.json --producer-config /var/lib/pathfinder-pi-v6/config/producer.json --expected-root /var/lib/pathfinder-pi-v6/custody --check-config
-
-Use systemd-analyze verify on the selected staged units after binaries
-exist. Register and start only under separate explicit authorization.
-Do not start a V7 sender against a V6-only receiver or change shared receiver admission from this branch. The V7 sender requires matching observation_schema 7, --enable-v7-bulk, --producer-config and --expected-root. Offline --check-config may be used with these arguments. Its version-independent PKI directory is /var/lib/pathfinder-pi-pki; create the private state subdirectory for the CRL checkpoint before activation. Use the approved receiver maximum (256 MiB in this template).
-
-## Acceptance measurements
-
-1. Source-pinned compile, framework/sensor/backend tests and ARM64 build.
-2. Measure idle, 60-second sample, 15-minute normal capture, and a
-   representative burst. Observe process RSS, CPU, SD writes, free
-   space, queue high-water, kernel packet/drop counters, actual socket
-   buffer, timestamp coverage, capture write calls and release counts.
-3. Validate restored stacked VLAN tags, priority zero, observed protocol
-   families and malformed/truncated evidence; compare against an
-   independently collected sample of frames delivered to eth0. The
-   open switch trunk is not a SPAN port and cannot reveal all unicast.
-4. V7 local-only: prove record/time/size rollover, reopen after controlled
-   stop, exact immutable release identities and bytes. Preserve all
-   custody. Do not claim 12-hour delivery acceptance from local capture.
-5. V6 transport: confirm bound Wi-Fi TCP and DNS, receiver receipt,
-   sender pool reclamation, matching A/B backend proof, and no silent
-   fallback onto eth0. During an explicitly approved Wi-Fi outage
-   confirm backlog growth and recovery without changing management
-   routes. Check actual service socket binding permissions.
-6. Measure compressed backlog bytes/hour, oldest pending age and
-   catch-up rate. 12-hour sizing must use measured bytes/hour and
-   storage overhead, not only the configured pool limit. Avoid a hard
-   RSS kill threshold until sustained measurement.
-7. V7 network acceptance remains a separate gate: backend admission,
-   A/B exact verification, retention and replay must pass before a
-   compatible sender is enabled.
-
-Rollback stops only the authorized test units, preserves all custody,
-configs, certificates and checkpoint state, and leaves network settings
-unchanged. No destructive cleanup, auto-registration or boot activation.
+Verify native ARM collection, record/time/size rollover, interruption/recovery, bound Wi-Fi traffic, receiver receipt, exact A indexing, independent B proof and reclamation. Confirm no unexpected capture of management transport; follow [self-exclusion](SELF-EXCLUSION.md). Preserve evidence during rollback. Check free space, capture drops, queue pressure, pending custody, sender failures and source identity. Native dual-sensor observations are recorded in [operational acceptance](../../../../docs/SENSOR-OPERATIONAL-ACCEPTANCE.md); sustained load, reboot and tier aging are separate gates.

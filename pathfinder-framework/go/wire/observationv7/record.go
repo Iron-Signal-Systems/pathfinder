@@ -1,5 +1,5 @@
-// Package observationv7 defines a candidate expanded wire record. It is
-// not admitted by the deployed sender, receiver or SoR.
+// Package observationv7 defines the explicitly admitted expanded observation wire record.
+// Managed V7 transport and SoR admission require their respective authorization gates.
 package observationv7
 import(
  "errors"

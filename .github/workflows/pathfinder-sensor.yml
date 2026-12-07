@@ -1,11 +1,11 @@
 name: Pathfinder sensor and sender
 on:
   push:
-    branches: [main]
-    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
+    branches: [main, dev/backend-v7-integration-20261206]
+    paths: ['docs/SENSOR-*.md', 'docs/NETWORK-CONTROL-OBSERVATION-CONTRACT.md', 'pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
   pull_request:
     branches: [main]
-    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
+    paths: ['docs/SENSOR-*.md', 'docs/NETWORK-CONTROL-OBSERVATION-CONTRACT.md', 'pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -107,11 +107,19 @@ jobs:
           from pathlib import Path
           p = json.loads(Path("deploy/producer.example.json").read_text())
           s = json.loads(Path("deploy/sender.example.json").read_text())
-          for key in ("sensor_id", "root", "min_free_bytes", "settlement_reserve_bytes"):
+          for key in ("sensor_id", "root", "min_free_bytes", "settlement_reserve_bytes", "observation_schema"):
               assert p[key] == s[key], key
           assert {k: v["release_bytes"] for k, v in p["lanes"].items()} == s["release_bytes"]
-          assert len(p["lanes"]) == 4
+          assert len(p["lanes"]) == 4 and p["observation_schema"] == "7"
+          for lane in p["lanes"].values():
+              assert s["bulk_bytes"] >= lane["batch_safety_bytes"] + (4 << 20) + 12
+          assert s["pool_bytes"] >= s["bulk_bytes"] + (4 << 20)
           PY
+      - name: Verify Pi profile and sensor data map
+        working-directory: .
+        run: |
+          python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          python3 pathfinder-sensors/verify_data_map.py
       - name: Isolated installer failure injection
         working-directory: pathfinder-sensors/unifi/udm-pro
         run: python3 deploy/test_installer.py
