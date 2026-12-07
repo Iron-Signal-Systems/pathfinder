@@ -13,12 +13,24 @@ load_rc_config "$name"
 : "${pathfinder_optic_hostsample_dir:=/var/run/optic-resource}"
 : "${pathfinder_optic_hostsample_scope:=}"
 : "${pathfinder_optic_hostsample_key:=/usr/local/etc/pathfinder-optic/resource.seed}"
+: "${pathfinder_optic_hostsample_interval_seconds:=5}"
+: "${pathfinder_optic_hostsample_timeout_seconds:=3}"
 pidfile=/var/run/pathfinder_optic_hostsample.pid
+procname=/usr/local/bin/pathfinder-optic-hostsample
 command=/usr/sbin/daemon
-command_args="-p $pidfile -S -T pathfinder_optic_hostsample /usr/local/bin/pathfinder-optic-hostsample -foundation $pathfinder_optic_hostsample_foundation -parent $pathfinder_optic_hostsample_parent -jail $pathfinder_optic_hostsample_jail -sample-dir $pathfinder_optic_hostsample_dir -scope $pathfinder_optic_hostsample_scope -key-file $pathfinder_optic_hostsample_key"
+command_args="-p $pidfile -S -T pathfinder_optic_hostsample /usr/local/bin/pathfinder-optic-hostsample -foundation $pathfinder_optic_hostsample_foundation -parent $pathfinder_optic_hostsample_parent -jail $pathfinder_optic_hostsample_jail -sample-dir $pathfinder_optic_hostsample_dir -scope $pathfinder_optic_hostsample_scope -key-file $pathfinder_optic_hostsample_key -interval ${pathfinder_optic_hostsample_interval_seconds}s -timeout ${pathfinder_optic_hostsample_timeout_seconds}s"
 required_files="$pathfinder_optic_hostsample_foundation $pathfinder_optic_hostsample_key"
 start_precmd=optic_host_prestart
 optic_host_prestart(){
+ # Canonical positive integer seconds only; reject shell syntax and
+ # inconsistent deadlines before daemon launch.
+ for value in "$pathfinder_optic_hostsample_interval_seconds" "$pathfinder_optic_hostsample_timeout_seconds"; do
+  case "$value" in ""|0*|*[!0-9]*) return 1;; esac
+  [ "${#value}" -le 2 ] || return 1
+ done
+ [ "$pathfinder_optic_hostsample_interval_seconds" -le 60 ] || return 1
+ [ "$pathfinder_optic_hostsample_timeout_seconds" -le 30 ] || return 1
+ [ "$pathfinder_optic_hostsample_timeout_seconds" -le "$pathfinder_optic_hostsample_interval_seconds" ] || return 1
  [ "$(sysctl -n security.jail.jailed)" = 0 ] || return 1
  [ -f /usr/local/etc/pathfinder-optic/require-racct ] || return 1
  case "$(cat /usr/local/etc/pathfinder-optic/require-racct)" in
