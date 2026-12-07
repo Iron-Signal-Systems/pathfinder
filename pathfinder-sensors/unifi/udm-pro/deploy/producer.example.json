@@ -17,7 +17,7 @@
   "hosts_path": "",
   "lanes": {
     "observations": {
-      "batch_records": 1000000,
+      "batch_records": 250000,
       "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 15,
@@ -25,10 +25,10 @@
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
       "admission_retry_ms": 25,
-      "batch_safety_bytes": 1073741824
+      "batch_safety_bytes": 134217728
     },
     "conntrack": {
-      "batch_records": 1000000,
+      "batch_records": 250000,
       "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 15,
@@ -36,10 +36,10 @@
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
       "admission_retry_ms": 25,
-      "batch_safety_bytes": 1073741824
+      "batch_safety_bytes": 134217728
     },
     "identity": {
-      "batch_records": 1000000,
+      "batch_records": 250000,
       "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 15,
@@ -47,10 +47,10 @@
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
       "admission_retry_ms": 25,
-      "batch_safety_bytes": 1073741824
+      "batch_safety_bytes": 134217728
     },
     "health": {
-      "batch_records": 1000000,
+      "batch_records": 250000,
       "release_bytes": 2147483648,
       "rollover_seconds": 300,
       "sync_seconds": 15,
@@ -58,7 +58,8 @@
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
       "admission_retry_ms": 25,
-      "batch_safety_bytes": 1073741824
+      "batch_safety_bytes": 134217728
     }
-  }
+  },
+  "observation_schema": "7"
 }

@@ -1,0 +1,39 @@
+{
+  "sensor_id": "REPLACE-WITH-HOSTNAME",
+  "root": "/var/lib/pathfinder-pi-v6/custody",
+  "observation_schema": "6",
+  "min_free_bytes": 10737418240,
+  "settlement_reserve_bytes": 33554432,
+  "interfaces": [
+    "eth0"
+  ],
+  "promiscuous": true,
+  "observation_queue": 4096,
+  "observation_write_bytes": 65536,
+  "packet_socket_bytes": 4194304,
+  "health_interval_seconds": 60,
+  "lanes": {
+    "observations": {
+      "batch_records": 250000,
+      "batch_safety_bytes": 134217728,
+      "release_bytes": 1073741824,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    },
+    "health": {
+      "batch_records": 2500,
+      "batch_safety_bytes": 4194304,
+      "release_bytes": 67108864,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    }
+  }
+}

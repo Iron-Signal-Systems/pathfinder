@@ -30,8 +30,9 @@
   "crl_source_url": "",
   "crl_source_ca": "",
   "crl_refresh_seconds": 0,
-  "bulk_bytes": 4294967296,
+  "bulk_bytes": 268435456,
   "backlog_target_seconds": 43200,
   "backlog_warning_percent": 75,
-  "backlog_critical_percent": 90
+  "backlog_critical_percent": 90,
+  "observation_schema": "7"
 }

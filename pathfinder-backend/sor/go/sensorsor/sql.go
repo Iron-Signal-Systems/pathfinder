@@ -51,7 +51,7 @@ func (b BatchSQL) Validate() error {
 	}
 	switch b.Stream {
 	case "observations":
-		if b.SchemaVersion != "5" && !(b.SchemaVersion=="6" && b.Evidence.IsNative()) {
+		if b.SchemaVersion != "5" && !((b.SchemaVersion=="6"||b.SchemaVersion=="7") && b.Evidence.IsNative()) {
 			return fmt.Errorf("bad schema")
 		}
 	case "conntrack", "identity":

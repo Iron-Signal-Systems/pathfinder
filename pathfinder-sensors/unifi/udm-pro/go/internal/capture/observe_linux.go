@@ -4,6 +4,7 @@ package capture
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -17,10 +18,16 @@ import (
 	"github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/observation"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/storage"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/observationv6"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
+ protocolwire "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
 )
 
 const (
 	packetStatistics       = 6
+	packetAuxdata          = 8
+	packetVLANValid        = 1 << 4
+	packetVLANTPIDValid    = 1 << 6
+	packetAuxdataSize      = 20
 	solPacket              = 263
 	statisticsPollInterval = 5 * time.Second
 )
@@ -33,10 +40,17 @@ type nativeObservationWriter interface{
 type nativeObservationGroupWriter interface{
  WriteNativeObservations([]v6.Record,[]time.Time,[]byte,int)([]byte,int,int,error)
 }
+type nativeV7ObservationWriter interface{
+ WriteNativeV7Observation(*v6.Record,*protocolwire.ControlEvidence,time.Time,[]byte)([]byte,error)
+}
+type nativeV7ObservationGroupWriter interface{
+ WriteNativeV7Observations([]v6.Record,[]*protocolwire.ControlEvidence,[]time.Time,[]byte,int)([]byte,int,int,error)
+}
 const nativeGroupRecords=64 // matches the bounded managed writer contract
 type capturedObservation struct {
 	Observation *observation.Observation
  Native v6.Record
+ Control *protocolwire.ControlEvidence
  At time.Time
 }
 
@@ -48,9 +62,17 @@ type tpacketStats struct {
 // Observe captures Ethernet frames from the requested interfaces, extracts
 // metadata, writes one JSON observation per line, and discards packet contents.
 func Observe(parent context.Context, options Options) error {
-	encode, err := observationAppendEncoder(options.ObservationSchema)
- native := options.ObservationSchema==v6.Version
-	if err != nil { return err }
+ candidate:=options.ObservationSchema==v7.Version
+ native:=options.ObservationSchema==v6.Version
+ // V7 uses its explicit native custody boundary or diagnostic output.
+ var encode func([]byte,observation.Observation)([]byte,error)
+ var err error
+ if !candidate{encode,err=observationAppendEncoder(options.ObservationSchema);if err!=nil{return err}}
+ if candidate{
+  _,v7ok:=options.Output.(nativeV7ObservationWriter)
+  if _,ok:=options.Output.(nativeObservationWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
+  if _,ok:=options.Output.(nativeObservationGroupWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
+ }
 	if len(options.Interfaces) == 0 {
 		return fmt.Errorf("at least one --interface is required")
 	}
@@ -70,6 +92,8 @@ func Observe(parent context.Context, options Options) error {
 		options.SocketBufferBytes = 8 * 1024 * 1024
 	}
 	options.Metrics.configureObservationQueue(options.ObservationQueue)
+ exclusions, err := CompileSelfExclusions(options.SelfExclusions, options.Interfaces)
+ if err != nil { return err }
 
 	discovered, err := interfaces.Discover()
 	if err != nil {
@@ -122,7 +146,7 @@ func Observe(parent context.Context, options Options) error {
 				sensorID,
 				options.Metrics,
 				options.SocketBufferBytes,
-                native,
+                native,candidate,options.Promiscuous,exclusions,
 				observations,
 				errorsCh,
 			)
@@ -141,6 +165,9 @@ func Observe(parent context.Context, options Options) error {
 	var encodeBuffer []byte
  nativeOutput,_:=options.Output.(nativeObservationWriter)
  groupedOutput,_:=options.Output.(nativeObservationGroupWriter)
+ candidateOutput,_:=options.Output.(nativeV7ObservationWriter)
+ candidateGrouped,_:=options.Output.(nativeV7ObservationGroupWriter)
+ var groupedControls [nativeGroupRecords]*protocolwire.ControlEvidence
  var groupedRecords [nativeGroupRecords]v6.Record
  var groupedTimes [nativeGroupRecords]time.Time
 
@@ -174,23 +201,27 @@ func Observe(parent context.Context, options Options) error {
 
             // Drain only already queued records; no timer, new channel
             // or waiting for a full group. Finite Count retains exact limits.
-            if native&&groupedOutput!=nil&&options.ObservationWriteBytes>0&&options.Count==0{
-                groupedRecords[0]=captured.Native;groupedTimes[0]=captured.At
+            if (native&&groupedOutput!=nil||candidate&&candidateGrouped!=nil)&&options.ObservationWriteBytes>0&&options.Count==0{
+                groupedRecords[0]=captured.Native;groupedTimes[0]=captured.At;groupedControls[0]=captured.Control
                 size:=1
                 drain:
                 for size<nativeGroupRecords{
                     select{
                     case next,open:=<-observations:
                         if !open{break drain}
-                        groupedRecords[size]=next.Native;groupedTimes[size]=next.At;size++
+                        groupedRecords[size]=next.Native;groupedTimes[size]=next.At;groupedControls[size]=next.Control;size++
                     default:break drain
                     }
                 }
                 started:=time.Now()
                 var written,expired int
                 var groupErr error
-                encodeBuffer,written,expired,groupErr=groupedOutput.WriteNativeObservations(groupedRecords[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
-                clear(groupedRecords[:size])
+                if candidate{
+                 encodeBuffer,written,expired,groupErr=candidateGrouped.WriteNativeV7Observations(groupedRecords[:size],groupedControls[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
+                }else{
+                 encodeBuffer,written,expired,groupErr=groupedOutput.WriteNativeObservations(groupedRecords[:size],groupedTimes[:size],encodeBuffer,options.ObservationWriteBytes)
+                }
+                clear(groupedRecords[:size]);clear(groupedControls[:size])
                 if written>0{options.Metrics.addWrittenCount(written,time.Since(started));count+=written}
                 for i:=0;i<expired;i++{options.Metrics.addWriteFailure();options.Metrics.addDiscarded()}
                 if groupErr!=nil||written+expired!=size{
@@ -203,17 +234,21 @@ func Observe(parent context.Context, options Options) error {
             }
             writeStarted:=time.Now()
             var writeErr error
-            if native&&nativeOutput!=nil{
+            if candidate&&candidateOutput!=nil{
+                encodeBuffer,writeErr=candidateOutput.WriteNativeV7Observation(&captured.Native,captured.Control,captured.At,encodeBuffer)
+            }else if native&&nativeOutput!=nil{
                 encodeBuffer,writeErr=nativeOutput.WriteNativeObservation(&captured.Native,captured.At,encodeBuffer)
             }else{
                 var data []byte
                 var err error
-                if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
+                if candidate{data,err=v7.AppendNativeControl(encodeBuffer[:0],&captured.Native,captured.Control,captured.At)}else if native{data,err=v6.AppendNative(encodeBuffer[:0],&captured.Native,captured.At)}else{data,err=encode(encodeBuffer[:0],*captured.Observation)}
                 if err!=nil{
                     resultErr=fmt.Errorf("encode observation: %w",err);writeEnabled=false;cancel();options.Metrics.addDiscarded();continue
                 }
                 data=append(data,'\n');encodeBuffer=data
-                _,writeErr=options.Output.Write(data)
+                var written int
+                written,writeErr=options.Output.Write(data)
+                if writeErr==nil&&written!=len(data){writeErr=fmt.Errorf("short observation write: %d/%d",written,len(data))}
             }
             if err:=writeErr;err!=nil{
 				options.Metrics.addWriteFailure()
@@ -242,7 +277,8 @@ func captureInterface(
 	sensorID string,
 	metrics *Metrics,
 	socketBufferBytes int,
-    native bool,
+    native,candidate,promiscuous bool,
+    exclusions []SelfExclusion,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
 ) {
@@ -254,6 +290,13 @@ func captureInterface(
 	}
 	defer syscall.Close(fd)
 
+	// Recover hardware-stripped VLAN headers before decoding. Do not claim
+	// complete capture when the socket cannot expose the required metadata.
+	if err := syscall.SetsockoptInt(fd, solPacket, packetAuxdata, 1); err != nil {
+		sendError(ctx, errorsCh, fmt.Errorf("enable PACKET_AUXDATA on %s: %w", networkInterface.Name, err))
+		return
+	}
+
 	address := &syscall.SockaddrLinklayer{
 		Protocol: hostToNetworkShort(syscall.ETH_P_ALL),
 		Ifindex:  networkInterface.Index,
@@ -263,6 +306,11 @@ func captureInterface(
 		return
 	}
 
+ if promiscuous{
+  if err:=enablePacketPromiscuous(fd,networkInterface.Index);err!=nil{
+   sendError(ctx,errorsCh,fmt.Errorf("enable socket promiscuous membership on %s: %w",networkInterface.Name,err));return
+  }
+ }
 	timestampMode, kernelTimestampingEnabled := configureKernelTimestamping(fd)
 	metrics.setTimestampMode(networkInterface.Name, timestampMode)
 
@@ -302,7 +350,7 @@ func captureInterface(
 	// MTU. Keep enough receive space to preserve the kernel-delivered metadata
 	// so those observations can be identified rather than silently truncated.
 	buffer := make([]byte, 65536+256)
-	control := make([]byte, syscall.CmsgSpace(16))
+	control := make([]byte, syscall.CmsgSpace(16)+syscall.CmsgSpace(packetAuxdataSize))
 
 	for {
 		select {
@@ -313,7 +361,7 @@ func captureInterface(
 
 		n, controlLength, receiveFlags, from, err := syscall.Recvmsg(
 			fd,
-			buffer,
+			buffer[:len(buffer)-4], // reserve space for one stripped VLAN header
 			control,
 			0,
 		)
@@ -339,6 +387,22 @@ func captureInterface(
 			continue
 		}
 
+		if receiveFlags&syscall.MSG_CTRUNC != 0 {
+			metrics.addTimestampControlFailure(networkInterface.Name)
+			sendError(ctx, errorsCh, fmt.Errorf("truncated ancillary capture metadata on %s", networkInterface.Name))
+			return
+		}
+		messages, err := syscall.ParseSocketControlMessage(control[:controlLength])
+		if err != nil {
+			sendError(ctx, errorsCh, fmt.Errorf("parse ancillary metadata on %s: %w", networkInterface.Name, err))
+			return
+		}
+		frame, err := restorePacketVLAN(buffer[:n], messages)
+		if err != nil {
+			sendError(ctx, errorsCh, fmt.Errorf("restore VLAN on %s: %w", networkInterface.Name, err))
+			return
+		}
+
 		observedAt := receivedAt
 		timestampSource := observation.TimestampSourceUserspaceFallback
 
@@ -346,8 +410,8 @@ func captureInterface(
 			if receiveFlags&syscall.MSG_CTRUNC != 0 {
 				metrics.addTimestampControlFailure(networkInterface.Name)
 			} else {
-				kernelObservedAt, ok, timestampErr := kernelTimestampFromControl(
-					control[:controlLength],
+				kernelObservedAt, ok, timestampErr := kernelTimestampFromMessages(
+					messages,
 				)
 				if timestampErr != nil {
 					metrics.addTimestampControlFailure(networkInterface.Name)
@@ -366,18 +430,26 @@ func captureInterface(
 
         var captured capturedObservation
         var ok bool
-        if native{
+        if native||candidate{
             var r v6.Record
-            r,ok=decode.FrameV6(buffer[:n])
+            var control *protocolwire.ControlEvidence
+            if candidate{
+             var ext protocolwire.FrameProtocols
+             r,ext,ok=decode.FrameWithProtocols(frame)
+             // MSG_TRUNC means the kernel delivered more bytes than fit.
+             // Preserve available metadata but never claim complete framing.
+             if receiveFlags&syscall.MSG_TRUNC!=0&&ext.State==protocolwire.Complete{ext.State=protocolwire.Truncated}
+             if ok{control=protocolwire.ControlFromFrame(ext)}
+            }else{r,ok=decode.FrameV6(frame)}
             if ok{
                 r.SensorID=sensorID;r.TimestampSource=timestampSource
                 r.Interface=networkInterface.Name;r.InterfaceIndex=networkInterface.Index
                 r.Context=captureContext(networkInterface,topology,from,r.Network)
-                captured=capturedObservation{Native:r,At:observedAt}
+                captured=capturedObservation{Native:r,Control:control,At:observedAt}
             }
         }else{
             var observed observation.Observed
-            observed,ok=decode.Frame(buffer[:n])
+            observed,ok=decode.Frame(frame)
             if ok{
                 record:=observation.New()
                 record.ObservedAt=observedAt;record.SensorID=sensorID;record.TimestampSource=timestampSource
@@ -388,6 +460,23 @@ func captureInterface(
         }
         if !ok{
             metrics.addRejected(networkInterface.Name)
+            pollPacketStatisticsIfDue(fd,networkInterface.Name,metrics,&statisticsAvailable,&nextStatisticsPoll)
+            continue
+        }
+        // Keep exclusions out of the writer queue and account for them
+        // separately from decode failures and storage pressure.
+        excluded := false
+        if len(exclusions)>0 {
+            if native||candidate {
+                r := &captured.Native
+                if r.TCP!=nil { excluded=excludedTCP(exclusions,networkInterface.Name,r.Ethernet,r.Network,r.TCP.Source,r.TCP.Destination) }
+            } else {
+                o := &captured.Observation.Observed
+                excluded=excludedTCP(exclusions,networkInterface.Name,o.Ethernet,&o.Network,o.Transport.SourcePort,o.Transport.DestinationPort)
+            }
+        }
+        if excluded {
+            metrics.addSelfExcluded()
             pollPacketStatisticsIfDue(fd,networkInterface.Name,metrics,&statisticsAvailable,&nextStatisticsPoll)
             continue
         }
@@ -523,4 +612,58 @@ func captureContext(networkInterface interfaces.Interface,topology map[string]in
   if master,ok:=topology[networkInterface.Master];ok&&master.Kind=="bridge"{c.SVI=master.Name}
  }
  return c
+}
+
+
+// restorePacketVLAN reconstructs only a tag explicitly reported as stripped
+// by Linux tpacket_auxdata. TCI and TPID fields are native-endian in the
+// control message, but Ethernet headers are network-endian. A zero TCI
+// can be valid (priority tag), so only the status flag establishes presence.
+// An existing inline tag is retained: it can be the inner tag of a stack.
+// The current observation decoder represents the outer tag only.
+func restorePacketVLAN(frame []byte, messages []syscall.SocketControlMessage) ([]byte, error) {
+	for _, message := range messages {
+		if message.Header.Level != solPacket || message.Header.Type != packetAuxdata {
+			continue
+		}
+		if len(message.Data) < packetAuxdataSize {
+			return nil, fmt.Errorf("short PACKET_AUXDATA: %d bytes", len(message.Data))
+		}
+		status := binary.NativeEndian.Uint32(message.Data[:4])
+		if status&packetVLANValid == 0 {
+			continue
+		}
+		tci := binary.NativeEndian.Uint16(message.Data[16:18])
+		tpid := uint16(0x8100)
+		if status&packetVLANTPIDValid != 0 {
+			tpid = binary.NativeEndian.Uint16(message.Data[18:20])
+		}
+		if len(frame) < 14 || cap(frame)-len(frame) < 4 {
+			return nil, fmt.Errorf("insufficient Ethernet frame or VLAN restoration space")
+		}
+		originalLength := len(frame)
+		frame = frame[:originalLength+4]
+		copy(frame[16:], frame[12:originalLength])
+		binary.BigEndian.PutUint16(frame[12:14], tpid)
+		binary.BigEndian.PutUint16(frame[14:16], tci)
+		return frame, nil
+	}
+	return frame, nil
+}
+
+// Linux packet_mreq is a fixed 16-byte ABI. Membership belongs to this
+// socket and is released automatically when it closes. No ioctl or global
+// IFF_PROMISC change, no interface/VLAN configuration mutation.
+func packetPromiscuousRequest(index int)([16]byte,error){
+ var req [16]byte
+ if index<1||uint64(index)>2147483647{return req,fmt.Errorf("invalid interface index")}
+ binary.NativeEndian.PutUint32(req[:4],uint32(index))
+ binary.NativeEndian.PutUint16(req[4:6],1) // PACKET_MR_PROMISC
+ return req,nil
+}
+func enablePacketPromiscuous(fd,index int)error{
+ req,err:=packetPromiscuousRequest(index);if err!=nil{return err}
+ const packetAddMembership=1
+ _,_,errno:=syscall.Syscall6(syscall.SYS_SETSOCKOPT,uintptr(fd),uintptr(solPacket),uintptr(packetAddMembership),uintptr(unsafe.Pointer(&req[0])),uintptr(len(req)),0)
+ if errno!=0{return errno};return nil
 }

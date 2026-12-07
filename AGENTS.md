@@ -12,7 +12,7 @@ For current operational architecture, these documents govern their defined bound
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
 - [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
-- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; no reporting, analysis or derived intelligence in SoR
+- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; scheduled relationship projection in a separate schema within the SoR; no unrestricted reporting or threat assessment in ingest tables
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The Phase 0 reconciliation remains the authority for conflicts among earlier Phase 0 semantic wording:
@@ -43,7 +43,7 @@ Maintain one current pre-release design and implementation description. Supersed
 
 > **Confidence describes a judgment. Reliability describes a source. Corroboration describes support. They are not interchangeable.**
 
-> **The original record is maintained no matter what.**
+> **External intelligence original records follow their preservation contract. Sensor observations are retained for the configured observation-retention period; original transport bytes are temporary custody, not permanent history.**
 
 > **Current knowledge must not rewrite historical knowledge.**
 
@@ -295,7 +295,9 @@ Sighting != attribution
 
 ## Original-History Rule
 
-> **The original record is maintained no matter what.**
+For sensor observations, the [approved retention contract](pathfinder-backend/docs/OBSERVATION-RETENTION.md) governs expiration and temporary transport custody; the no-rewrite rule applies while observations are retained. External intelligence source preservation is unchanged. No live destruction is authorized by a design change.
+
+> **External intelligence original records follow their preservation contract. Sensor observations are retained for the configured observation-retention period; original transport bytes are temporary custody, not permanent history.**
 
 Do not destructively correct historical records.
 

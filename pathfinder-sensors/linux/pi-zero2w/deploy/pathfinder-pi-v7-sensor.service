@@ -1,0 +1,26 @@
+[Unit]
+Description=Pathfinder Pi V7 passive observation and health
+After=local-fs.target
+RequiresMountsFor=/var/lib/pathfinder-pi-v7
+Conflicts=pathfinder-pi-v6-sensor.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+Environment=GOMEMLIMIT=96MiB
+Environment=GOMAXPROCS=2
+ExecStartPre=/var/lib/pathfinder-pi-v7/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --check-config --candidate-local-only
+ExecStart=/var/lib/pathfinder-pi-v7/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-v7/config/producer.json --expected-root /var/lib/pathfinder-pi-v7/custody --candidate-local-only
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+[Install]
+WantedBy=multi-user.target

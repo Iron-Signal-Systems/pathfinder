@@ -9,6 +9,7 @@ import (
  "io"
  "os"
  "path/filepath"
+ "sort"
  "strings"
  "sync"
  "sync/atomic"
@@ -17,6 +18,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/jackc/pgx/v5/pgconn"
 )
 
 // LiveOptions is one independently supervised service. A commits; B reads
@@ -26,8 +28,12 @@ import (
 type LiveOptions struct {
  Directory, StateDir, Socket, Role, Side, Authorization string
  Sensor LiveSensor
+ Sensors []LiveSensor // explicit multi-sensor roster, exclusive with legacy single identity
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
+ ExpirationDisposition bool // explicit B-only expired-original disposition
+ V7Admission bool // explicitly enabled only after schema and retention acceptance
+ MixedAdmission bool // explicit A/B mixed-age admission support
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
  PollInterval time.Duration
@@ -36,6 +42,10 @@ type LiveOptions struct {
 type LiveProgress struct {
  Side string
  Completed, Records, Deferred int64
+ ControlPending int64 // missing sparse protocol partitions requested by A
+ RetentionBlocked int64 // retained READY originals blocked by the admission floor
+ ExpiredBatches,ExpiredRecords int64
+ MixedBatches,MixedRetainedRecords,MixedExpiredRecords int64
 }
 type liveWorker interface {
  process(context.Context,string,sensoringest.ReadyReceipt)(bool,error)
@@ -43,9 +53,18 @@ type liveWorker interface {
 }
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
-func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt)(bool,error){
+func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if a.o.V7Admission&&r.Stream==sensoringest.Observations{
+  release,e:=enterLiveObservationGate(ctx,a.w.conn);if e!=nil{return false,e}
+  defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
+ }
+ sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
+  if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
+   count,ok,e:=a.w.commitMixedOriginal(ctx,a.o.Directory,key,a.o.Sensor);if e!=nil{return false,e}
+   if ok{return false,&liveMixedOutcome{Retained:count}}
+  }
   return err==nil,err
  }
  p,err:=PrepareLiveReady(a.o.Directory,key,a.o.Sensor,false,a.o.Relational);if err!=nil{return false,err}
@@ -54,12 +73,39 @@ func(a *liveA)process(ctx context.Context,key string,_ sensoringest.ReadyReceipt
 }
 type liveB struct{v *LocalPGVerifier;o LiveOptions}
 func(b *liveB)close(){_ = b.v.Close(context.Background())}
-func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if b.o.V7Admission&&r.Stream==sensoringest.Observations{
+  release,e:=enterLiveObservationGate(ctx,b.v.conn);if e!=nil{return false,e}
+  defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
+ }
+ sensor,ok:=b.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};b.o.Sensor=sensor
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
-  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
-  if errors.Is(err,errLiveOriginalNotCommitted){return false,nil}
+  if b.o.MixedAdmission{
+   id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
+   pin,ok,e:=readMixedPin(ctx,b.v.conn,id);if e!=nil{return false,e}
+   if ok{
+    d,e:=sensoringest.NewMixedDisposition(r,pin.Floor,pin.Retained,pin.Original-pin.Retained,pin.Digest);if e!=nil{return false,e}
+    already,e:=sensoringest.MixedProofPublished(b.o.VerificationRoot,key,r,d);if e!=nil{return false,e}
+    if !already{
+     if e=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes,pin);e!=nil{return false,e}
+     if e=sensoringest.PublishMixedProof(b.o.VerificationRoot,key,r,d);e!=nil{return false,e}
+    }
+    return false,&liveMixedOutcome{Retained:pin.Retained}
+   }
+  }
+  var pins []mixedBatchPin
+  if b.o.MixedAdmission{pins=append(pins,mixedBatchPin{})}
+  err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes,pins...)
+  if errors.Is(err,errLiveMixedPending){return false,nil}
+  if errors.Is(err,errLiveOriginalNotCommitted){
+   if b.o.ExpirationDisposition{
+    expired,e:=b.expireUnadmittedOriginal(ctx,key,r);if e!=nil{return false,e}
+    if expired{return false,errLiveExpiredDisposition}
+   }
+   return false,nil
+  }
   return err==nil,err
  }
  id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
@@ -76,7 +122,8 @@ func(b *liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt
 // Marker is a local scheduling checkpoint, not canonical acceptance.
 // Bind the exact immutable receipt and registered UUID to the service side.
 func liveMarker(o LiveOptions,r sensoringest.ReadyReceipt) ([]byte,error){
- data,err:=json.Marshal(struct{Side,UUID string;Receipt sensoringest.ReadyReceipt}{o.Side,o.Sensor.SensorUUID,r});if err!=nil{return nil,err}
+ sensor,ok:=o.sensorFor(r.SensorID);if !ok{return nil,errors.New("C1 live: unregistered READY sensor")}
+ data,err:=json.Marshal(struct{Side,UUID string;Receipt sensoringest.ReadyReceipt}{o.Side,sensor.SensorUUID,r});if err!=nil{return nil,err}
  h:=sha256.Sum256(data);return []byte(hex.EncodeToString(h[:])+"\n"),nil
 }
 func liveDone(path string,want []byte)(bool,error){
@@ -113,10 +160,14 @@ func liveDirectory(path string,mode os.FileMode)error{
  return nil
 }
 func liveRegister(ctx context.Context,o LiveOptions,query func(context.Context,string,...any)pgx.Row)(string,error){
- var id,oid string
- err:=query(ctx,"SELECT sensor_id::text,(SELECT oid::text FROM pg_database WHERE datname=current_database()) FROM pathfinder.sensor WHERE sensor_key=$1",o.Sensor.SensorID).Scan(&id,&oid)
- if err!=nil{return "",err}
- if id!=o.Sensor.SensorUUID{return "",errors.New("C1 live: registered sensor UUID differs")}
+ var oid string
+ for _,sensor:=range o.roster(){
+  var id,actualOID string
+  err:=query(ctx,"SELECT sensor_id::text,(SELECT oid::text FROM pg_database WHERE datname=current_database()) FROM pathfinder.sensor WHERE sensor_key=$1",sensor.SensorID).Scan(&id,&actualOID)
+  if err!=nil{return "",err}
+  if id!=sensor.SensorUUID||actualOID==""||(oid!=""&&oid!=actualOID){return "",errors.New("C1 live: registered sensor or database UUID differs")}
+  oid=actualOID
+ }
  return oid,nil
 }
 
@@ -128,9 +179,12 @@ func liveRegister(ctx context.Context,o LiveOptions,query func(context.Context,s
 func RunLive(ctx context.Context,o LiveOptions)(err error){
  minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
  if ctx==nil||!valid||o.PollInterval<time.Second||o.PollInterval>time.Minute||o.Authorization!=CloneWriteAuthorization||
- (o.Side!="a"&&o.Side!="b")||!safeID.MatchString(o.Sensor.SensorID)||!uuidPattern.MatchString(o.Sensor.SensorUUID){return errors.New("C1 live: invalid configuration")}
+ (o.Side!="a"&&o.Side!="b")||!o.validRoster(){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.V7Admission&&!o.Relational{return errors.New("C1 live: V7 requires relational mode")}
+ if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
+ if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
  if o.VerificationRoot!=""{
   if !o.Relational||o.Side!="b"||o.VerificationRoot==o.StateDir||strings.HasPrefix(o.VerificationRoot,o.StateDir+"/")||o.VerificationRoot==o.Directory||strings.HasPrefix(o.VerificationRoot,o.Directory+"/"){return errors.New("C1 live: separate relational B proof root required")}
   if err=sensoringest.CheckVerificationRoot(o.VerificationRoot);err!=nil{return err}
@@ -145,6 +199,12 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  binding,err:=json.Marshal([]string{"pathfinder-live-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
  if o.Relational{
   binding,err=json.Marshal([]string{"pathfinder-live-relational-state-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role,o.Sensor.SensorID,o.Sensor.SensorUUID});if err!=nil{return err}
+ }
+ if len(o.Sensors)>0{
+  roster:=append([]LiveSensor(nil),o.Sensors...);sort.Slice(roster,func(i,j int)bool{return roster[i].SensorID<roster[j].SensorID})
+  parts:=[]string{"pathfinder-live-relational-roster-v1",o.Side,o.Directory,o.Socket,CloneDatabase,dbOID,o.Role}
+  for _,s:=range roster{parts=append(parts,s.SensorID,s.SensorUUID)}
+  binding,err=json.Marshal(parts);if err!=nil{return err}
  }
  path:=filepath.Join(o.StateDir,".binding")
  ok,err:=liveDone(path,binding);if err!=nil{return err}
@@ -164,7 +224,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
   keys,full:=discovery.next(o.Directory,time.Now())
   if full&&o.Relational{if err=pruneRetiredCheckpoints(o);err!=nil{return err}}
   progress,err:=liveScanKeys(o,pool,keys,full)
-  discovery.deferred=progress.Deferred>0
+  discovery.deferred=progress.Deferred>progress.RetentionBlocked
   if o.Report!=nil{o.Report(progress)}
   if err!=nil{if ctx.Err()!=nil{return nil};return err}
   timer:=time.NewTimer(o.PollInterval)
@@ -193,7 +253,8 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
     pool.cancel(e);return
    }
-   if r.SensorID!=o.Sensor.SensorID{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
+   if r.Stream==sensoringest.Observations&&r.SchemaVersion=="7"&&!o.V7Admission{pool.cancel(errors.New("C1 live: V7 admission not enabled"));return}
+   if _,ok:=o.sensorFor(r.SensorID);!ok{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
    path:=filepath.Join(o.StateDir,key+".done")
    done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
@@ -204,7 +265,32 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     }
     return
    }
+   holdPath:=filepath.Join(o.StateDir,key+".retention-blocked")
+   if o.Relational&&o.Side=="a"{
+    held,x:=liveDone(holdPath,marker);if x!=nil{pool.cancel(x);return}
+    if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
+   }
    done,e=w.process(ctx,key,r);if e!=nil{
+    if o.V7Admission&&e==errLiveControlPending{mu.Lock();progress.Deferred++;progress.ControlPending++;mu.Unlock();return}
+    var mixed *liveMixedOutcome
+    if o.MixedAdmission&&errors.As(e,&mixed){
+     if mixed.Retained<1||mixed.Retained>=r.RecordCount{pool.cancel(errors.New("C1 live: invalid mixed outcome"));return}
+     if o.Side=="a"{if x:=livePublish(path,marker);x!=nil{pool.cancel(x);return}}
+     mu.Lock();progress.Completed++;progress.Records+=int64(mixed.Retained);progress.MixedBatches++;progress.MixedRetainedRecords+=int64(mixed.Retained);progress.MixedExpiredRecords+=int64(r.RecordCount-mixed.Retained);pool.records.Add(int64(mixed.Retained));pool.units.Add(1);mu.Unlock();return
+    }
+    if o.Side=="b"&&o.ExpirationDisposition&&errors.Is(e,errLiveExpiredDisposition){
+     mu.Lock();progress.ExpiredBatches++;progress.ExpiredRecords+=int64(r.RecordCount);mu.Unlock();return
+    }
+    // A known retention fence refusal is not a successful write or proof.
+    // Preserve the original in READY, surface it, and continue other work.
+    // All other database/constraint errors retain fail-closed behavior.
+    if o.Relational&&o.Side=="a"&&liveRetentionBlocked(e){
+     // The admission floor only advances. Pin the refused original in
+     // private scheduling state rather than decoding it on every scan.
+     // A hold is never a .done checkpoint or a B verification proof.
+     if x:=livePublish(holdPath,marker);x!=nil{pool.cancel(x);return}
+     mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return
+    }
     // A replay/checkpoint recovery may have raced a verified retirement.
     // Only missing source with an exact receiver tombstone is harmless.
     if o.Relational&&errors.Is(e,os.ErrNotExist){if retired,x:=sensoringest.ReadRetiredReceipt(o.Directory,key);x==nil&&retired==r{return}}
@@ -279,6 +365,44 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
   return nil
  }
  if e:=prune(o.StateDir,".done");e!=nil{return e}
- if o.VerificationRoot!=""{return prune(o.VerificationRoot,sensoringest.VerifiedSuffix)}
+ if o.Side=="a"{if e:=prune(o.StateDir,".retention-blocked");e!=nil{return e}}
+ if o.VerificationRoot!=""{
+  if e:=prune(o.VerificationRoot,sensoringest.VerifiedSuffix);e!=nil{return e}
+  if o.ExpirationDisposition{if e:=prune(o.VerificationRoot,sensoringest.ExpiredSuffix);e!=nil{return e}}
+  if o.MixedAdmission{return prune(o.VerificationRoot,sensoringest.MixedSuffix)}
+ }
  return nil
+}
+
+// Match only the canonical admission-fence refusal. Never treat a generic
+// check violation, timeout, or missing partition as a retention decision.
+func liveRetentionBlocked(err error)bool{
+ var pgErr *pgconn.PgError
+ return errors.As(err,&pgErr)&&pgErr.Code=="23514"&&pgErr.Message=="sensor batch outside admitted retention range"
+}
+
+// A mixed outcome is successful for the retained subset only. B already
+// published its distinct proof; the generic .verified path must not run.
+type liveMixedOutcome struct{Retained int}
+func(e *liveMixedOutcome)Error()string{return "C1 live: mixed original retained subset complete"}
+
+
+func(o LiveOptions)roster()[]LiveSensor{
+ if len(o.Sensors)>0{return o.Sensors}
+ return []LiveSensor{o.Sensor}
+}
+func(o LiveOptions)sensorFor(id string)(LiveSensor,bool){
+ for _,s:=range o.roster(){if s.SensorID==id{return s,true}}
+ return LiveSensor{},false
+}
+func(o LiveOptions)validRoster()bool{
+ if len(o.Sensors)>0&&(!o.Relational||o.Sensor!=(LiveSensor{})){return false}
+ if len(o.Sensors)>256{return false}
+ ids,uuids:=map[string]bool{},map[string]bool{}
+ for _,s:=range o.roster(){
+  u:=strings.ToLower(s.SensorUUID)
+  if !safeID.MatchString(s.SensorID)||!uuidPattern.MatchString(s.SensorUUID)||ids[s.SensorID]||uuids[u]{return false}
+  ids[s.SensorID]=true;uuids[u]=true
+ }
+ return true
 }

@@ -4,6 +4,7 @@ import(
  "context"
  "errors"
  "fmt"
+ "reflect"
  "strings"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -13,18 +14,25 @@ import(
 )
 
 // A missing completion is ordinary scheduling deferral, never acceptance.
+var errLiveMixedPending=errors.New("C1 live B: mixed batch committed during discovery")
 var errLiveOriginalNotCommitted=errors.New("C1 live B: original not committed in snapshot")
 
 // The B worker opens one read-only snapshot and one ordered cursor per
 // evidence table. Each cursor advances only forward: no OFFSET paging,
 // repeated full-batch scans, or ingest-side projection dependency.
 // Final one-row probes cover even tables expected to be entirely empty.
-func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)error{
+func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int,mixed ...mixedBatchPin)error{
  if v==nil||v.conn==nil||!v.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return errors.New("C1 live B: invalid streaming verifier")}
  meta,err:=sensoringest.ReadReadyReceipt(directory,key);if err!=nil{return err}
  initial,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return err}
  base,err:=readbackBase(initial.Stream);if err!=nil{return err}
  names:=localFamilyTables(base,true)
+ var v7verifier *candidateV7Verifier
+ if initial.SchemaVersion=="7"{v7verifier,err=prepareCandidateV7Verifier(ctx,v);if err!=nil{return err};names=v7verifier.order}
+ compareRows:=func(rows pgx.Rows,table *sensorsor.Columns,name string,count int)error{
+  if v7verifier!=nil{return v.compareTableRowsWithContract(rows,table,name,count,v7verifier.types[name],v7verifier.schema[name])}
+  return v.compareTableRows(rows,table,name,count)
+ }
  tx,err:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return err}
  defer tx.Rollback(context.Background())
  // Establish visibility inside the same snapshot, before reading any
@@ -32,9 +40,18 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  var complete bool
  if err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder.sensor_batch_index_completion WHERE batch_id=$1::text::uuid)",initial.BatchUUID).Scan(&complete);err!=nil{return err}
  if !complete{return errLiveOriginalNotCommitted}
+ if len(mixed)>1{return errors.New("C1 live B: multiple mixed pins")}
+ if len(mixed)==1{
+  actual,ok,e:=readMixedPin(ctx,tx,initial.BatchUUID);if e!=nil{return e}
+  if mixed[0].Floor.IsZero(){
+   if ok{return errLiveMixedPending}
+   mixed=nil
+  }else if !ok||actual!=mixed[0]{return errors.New("C1 live B: mixed metadata changed")}
+ }
  cursors:=make(map[string]string,len(names))
  for _,name:=range names{
-  q,e:=localBQuery(name,true);if e!=nil{return e}
+  var q string;var e error
+  if v7verifier!=nil{q,e=candidateBQuery(name,v7verifier.schema[name])}else{q,e=localBQuery(name,true)};if e!=nil{return e}
   // The query is a fixed catalog-generated statement. Only the validated
   // deterministic UUID is substituted; cursor names are fixed catalog names.
   // A persistent pgx connection caches FETCH descriptions by SQL text.
@@ -46,12 +63,14 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
   if _,e=tx.Exec(ctx,"DECLARE "+cursor+" NO SCROLL CURSOR FOR "+q);e!=nil{return e}
   cursors[name]=cursor
  }
- next:=1
- actual,err:=prepareLiveRelational(ctx,directory,key,sensor,true,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{
-  if chunk.First!=next||!chunk.Evidence.IsRelational()||!chunk.Evidence.IsNative(){return errors.New("C1 live B: invalid projection continuity")}
+ next,total:=1,0
+ compare:=func(chunk liveProjectionChunk)error{
+  if (len(mixed)==0&&chunk.First!=next)||(len(mixed)==1&&chunk.First<next)||!chunk.Evidence.IsRelational()||!chunk.Evidence.IsNative(){return errors.New("C1 live B: invalid projection continuity")}
   if parent:=chunk.Evidence.Tables[base];parent==nil||parent.RowCount()!=chunk.Evidence.Count{return errors.New("C1 live B: missing parent projection")}
   for name,table:=range chunk.Evidence.Tables{
-   if !localAllowedTable(base,name,true)||table==nil||!localSameSchema(table,name,true)||table.NativeRows==nil||len(table.Rows)!=0{return fmt.Errorf("C1 live B: invalid projected table %s",name)}
+   valid:=table!=nil&&localAllowedTable(base,name,true)&&localSameSchema(table,name,true)
+   if v7verifier!=nil{_,exists:=cursors[name];valid=table!=nil&&exists&&reflect.DeepEqual(table.Names,v7verifier.schema[name])}
+   if !valid||table.NativeRows==nil||len(table.Rows)!=0{return fmt.Errorf("C1 live B: invalid projected table %s",name)}
   }
   for _,name:=range names{
    table:=chunk.Evidence.Tables[name]
@@ -61,15 +80,21 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
    // materialization. The requested count is the exact projected count.
    rows,e:=tx.Query(ctx,fmt.Sprintf("FETCH FORWARD %d FROM %s",count,cursors[name]),pgx.QueryResultFormats{pgtype.BinaryFormatCode})
    if e!=nil{return e}
-   e=v.compareTableRows(rows,table,name,count)
+   e=compareRows(rows,table,name,count)
    rows.Close()
    if e!=nil{return e}
   }
-  next+=chunk.Evidence.Count
+  next=chunk.First+chunk.Evidence.Count;total+=chunk.Evidence.Count
   return nil
- })
+ }
+ var actual sensorsor.BatchSQL
+ if len(mixed)==1{
+  selection,e:=projectMixed(ctx,directory,key,sensor,meta,mixed[0].Floor,true,maxRecords,maxBytes,compare);if e!=nil{return e}
+  if !mixed[0].matches(selection){return errors.New("C1 live B: mixed selection differs from committed metadata")}
+  actual,err=mixedPlan(meta,key,sensor,selection)
+ }else{actual,err=prepareLiveRelational(ctx,directory,key,sensor,true,maxRecords,maxBytes,compare)}
  if err!=nil{return err}
- if next!=actual.Evidence.Count+1{return errors.New("C1 live B: incomplete source projection")}
+ if total!=actual.Evidence.Count{return errors.New("C1 live B: incomplete source projection")}
  // The source reader verifies the original digest, record count and size
  // before returning. Reconcile all immutable identity and time metadata
  // against the snapshot; never substitute A's summary for independent B.
@@ -83,7 +108,7 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
   if e!=nil{return e}
   // Check the SQL field contract even on a zero-row table and fail on
   // any extra evidence (including trailing children or unexpected tables).
-  e=v.compareTableRows(rows,nil,name,0)
+  e=compareRows(rows,nil,name,0)
   rows.Close()
   if e!=nil{return e}
  }

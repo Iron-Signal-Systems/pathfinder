@@ -1,0 +1,57 @@
+name: Pathfinder Pi sensor package and contract
+on:
+  push:
+    branches: [dev/sensor-pi-zero2w-20261206, dev/backend-v7-integration-20261206, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pi-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Build Pi ARM64 package (no backend dependency)
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/pathfinder-pi-package"
+          sh -n pathfinder-sensors/linux/pi-zero2w/deploy/build-package.sh
+          sh -n pathfinder-sensors/linux/pi-zero2w/deploy/inspect-target.sh
+          sh pathfinder-sensors/linux/pi-zero2w/deploy/build-package.sh "$stage"
+          (cd "$stage"; sha256sum -c SHA256SUMS; file bin/pathfinder-sensor bin/pathfinder-sender; grep -Fx "SOURCE_COMMIT=$GITHUB_SHA" BUILD-INFO; grep -Fx 'TARGET=linux/arm64' BUILD-INFO)
+          python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          tar -C "$stage" -czf "$RUNNER_TEMP/pathfinder-pi-candidate.tar.gz" .
+          (cd "$RUNNER_TEMP"; sha256sum pathfinder-pi-candidate.tar.gz > pathfinder-pi-candidate.tar.gz.sha256)
+      - name: Publish source-pinned compile-only candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-pi-compile-only-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pathfinder-pi-candidate.tar.gz
+            ${{ runner.temp }}/pathfinder-pi-candidate.tar.gz.sha256
+          if-no-files-found: error
+      - name: Shared wire unit tests
+        working-directory: pathfinder-framework/go
+        run: GOWORK=off go test ./...
+      - name: Sensor and sender unit tests
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+        run: |
+          set -euo pipefail
+          packages="$(GOWORK=off go list ./... | grep -v '/internal/interfaces$')"
+          GOWORK=off go test $packages
+          GOWORK=off go test -race $packages
+          GOWORK=off go vet ./...
+      - name: Interface discovery tests
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+        run: sudo -n "$(command -v go)" test ./internal/interfaces
+      - name: Publish sensor-tested candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-pi-sensor-tested-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/pathfinder-pi-candidate.tar.gz
+            ${{ runner.temp }}/pathfinder-pi-candidate.tar.gz.sha256
+          if-no-files-found: error

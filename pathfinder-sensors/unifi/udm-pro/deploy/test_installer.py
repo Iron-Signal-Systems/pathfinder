@@ -6,6 +6,7 @@ Only the target/owner/TTY boundary and fixed path literals are substituted
 in a test-only copy. The real installer exposes no test bypass.
 """
 import hashlib
+import json
 import os
 from pathlib import Path
 import shlex
@@ -138,6 +139,27 @@ esac
     def assert_absent(self):
         self.assertFalse((self.units/SENSOR).exists())
         self.assertFalse((self.units/SENDER).exists())
+
+    def test_v7_profile_agreement(self):
+        p=json.loads((HERE/"producer.example.json").read_text())
+        s=json.loads((HERE/"sender.example.json").read_text())
+        for k in ("sensor_id","root","min_free_bytes","settlement_reserve_bytes","observation_schema"):
+            self.assertEqual(p[k],s[k],k)
+        self.assertEqual(p["observation_schema"],"7")
+        self.assertEqual(set(p["lanes"]),{"observations","conntrack","identity","health"})
+        self.assertEqual({k:v["release_bytes"] for k,v in p["lanes"].items()},s["release_bytes"])
+        for lane in p["lanes"].values():
+            self.assertTrue(lane["link_releases"])
+            self.assertFalse(lane["pipeline_releases"])
+            self.assertGreaterEqual(s["bulk_bytes"],lane["batch_safety_bytes"]+(4<<20)+12)
+        self.assertGreaterEqual(s["pool_bytes"],s["bulk_bytes"]+(4<<20))
+        for line in (HERE/SENSOR).read_text().splitlines():
+            if line.startswith("ExecStart"):
+                self.assertIn("--candidate-local-only",line)
+        self.assertIn("--enable-v7-bulk",(HERE/SENDER).read_text())
+        script=(HERE/"install-services.sh").read_text()
+        self.assertRegex(script,r'pathfinder-sensor.*--check-config.*--candidate-local-only')
+        self.assertRegex(script,r'pathfinder-sender.*--check-config.*--enable-v7-bulk')
 
     def test_plan_and_approval(self):
         self.invoke("plan")

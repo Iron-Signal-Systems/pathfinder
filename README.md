@@ -62,37 +62,29 @@ new intelligence != rewritten history
 
 ## The Operational Intelligence Loop
 
-### 1. Collect and verify — implemented
-
 ```mermaid
-flowchart TB
-    S["Managed sensor"] --> X["Independent sender"]
-    X -->|mTLS| R["Receiver / durable READY"]
-    R --> A["A: atomic ingest"]
-    A --> DB[("Evidence SoR")]
-    R --> B["B: independent verifier"]
-    DB --> B
-    B --> V["Verified evidence"]
+flowchart TD
+  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
+  R --> A["A: atomic typed ingestion"]
+  A --> D[("Shared PostgreSQL SoR")]
+  R --> B["B: independent source verification"]
+  D --> B
+  B --> C["Exact proof / custody reclamation"]
+  D --> M["Scheduled correlation and retention"]
+  M --> T["FAST → WARM → COLD → expiry"]
 ```
 
-The four producer lanes seal independent releases. The sender compresses them and retains custody until the receiver returns an authenticated durable receipt. B reads the original independently from READY and compares it with a read-only SQL snapshot. The receiver retires its original only after matching B's durable proof; replay identity remains.
-
-### 2. Interpret and report — downstream development
+The evidence lifecycle is running in the isolated C220 development environment. The following diagram separates planned intelligence integration from the deployed evidence lifecycle.
 
 ```mermaid
-flowchart TB
-    V["Verified evidence"] -.-> P["Governed projection"]
-    P --> I["Correlation / assessment"]
-    O["OPTIC intelligence"] --> I
-    I --> U["Query / reporting"]
-    P --> U
+flowchart TD
+  E["Verified observations and relationships"] --> I["Governed intelligence integration"]
+  O["Threat intelligence / OPTIC"] -.-> I
+  I -.-> A["Applicability and assessment"]
+  A -.-> Q["Operator query and reporting"]
 ```
 
-Only independently verified evidence and its verification lineage may enter the planned projection. OPTIC supplies intelligence, not authoritative sensor evidence. Neither OPTIC nor reporting directly queries the ingest SoR.
-
-See the [detailed evidence backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for the complete custody, receipt and verification paths.
-
-The managed sensor, sender and evidence backend are integrated in main; operational and production acceptance remain separate. The dashed connection denotes a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
+Dashed links are planned integration, not production acceptance. OPTIC remains independently developed.
 
 A sensor can tell Pathfinder:
 
@@ -123,11 +115,9 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-The implemented backend in main is the evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
+The V7 integration branch contains the currently deployed development evidence pipeline: Gateway and Pi sensors share one authenticated receiver; A records typed evidence and B independently compares original records against committed SQL. Exact verification or an explicitly proven retention disposition permits transport reclamation. One SoR database contains partitioned observations, sparse V7 protocol children and scheduled name/address relationship correlation. Automatic FAST/WARM/COLD movement and expiration are enabled under the configurable 2/7/90-day policy. Native age-eligible transitions and sustained capacity remain acceptance gates. The integration branch is not yet merged or released.
 
-The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
-
-See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [sensor data map](docs/SENSOR-DATA-MAP.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). External intelligence-source preservation remains separately governed; no general reporting or OPTIC integration is claimed.
 
 ## Why Sensor Data Belongs in Pathfinder
 
@@ -198,7 +188,7 @@ PATHFINDER
 
 ## Sensor Boundary
 
-Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. The managed producer and independent sender are integrated and pass repository CI; device and production acceptance remain separate. The producer preserves independent lane releases, and the sender owns compressed custody and settlement. See the [managed sensor architecture](pathfinder-sensors/unifi/udm-pro/README.md).
+Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. Sensor development is separate from backend integration; main does not certify the device implementation.
 
 See [sensor ingestion contract](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
 
@@ -406,7 +396,7 @@ Phase 1.4
 
 The current roadmap separates evidence ingestion from downstream operational intelligence.
 
-The evidence backend is documented as live in the isolated development database. The current Gateway managed sensor uses observation write coalescing and one-second sender release discovery, as recorded in [sensor efficiency PR #8](https://github.com/Iron-Signal-Systems/pathfinder/pull/8). The running development profile is the operational documentation reference; these improvements are integrated in main and pass repository CI. Full live throughput, lag, reboot and extended stability gates remain open. OPTIC continues independently on its working branch; the existing platform CISA KEV foundation is retained. Broader intelligence implementation continues with:
+The evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
 
 ```text
 Phase 1.5 — Observable Normalization

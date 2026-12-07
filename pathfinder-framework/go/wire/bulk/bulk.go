@@ -61,7 +61,8 @@ func digest(s string)bool{
 func(d Descriptor) validate()error{
  valid:=false
  switch d.Stream{
- case "observations":valid=d.SchemaVersion=="5"||d.SchemaVersion=="6"
+ // Framing support is not receiver admission; the receiver must validate every record.
+ case "observations":valid=d.SchemaVersion=="5"||d.SchemaVersion=="6"||d.SchemaVersion=="7"
  case "conntrack","identity":valid=d.SchemaVersion=="1"
  case "health":valid=d.SchemaVersion=="2"
  }

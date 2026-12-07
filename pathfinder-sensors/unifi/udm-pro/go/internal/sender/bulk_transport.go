@@ -60,6 +60,11 @@ func(c *Client) DeliverBulkBody(ctx context.Context,p bulk.Plan,open func()(io.R
 func(c *Client) deliverBulkBody(ctx context.Context,p bulk.Plan,body io.ReadCloser)(bulk.Response,error){
  var zero bulk.Response
  if c==nil||c.http==nil||ctx==nil||body==nil{return zero,errors.New("sender: bulk delivery requires client, context and source")}
+ for _,m:=range p.Manifest.Members{
+  if m.Stream!="observations"{continue}
+  if c.bulkObservationVersion!=""&&m.SchemaVersion!=c.bulkObservationVersion{return zero,errors.New("sender: bulk observation schema differs from configured version")}
+  if m.SchemaVersion==CandidateObservationVersion&&c.bulkObservationVersion!=CandidateObservationVersion{return zero,errors.New("sender: V7 network delivery not enabled")}
+ }
  check,err:=bulk.BuildPlan(p.Manifest,bulk.MaxWireBytes)
  if err!=nil||check.ID!=p.ID||check.WireBytes!=p.WireBytes{return zero,ErrReceipt}
  if !c.expires.IsZero(){

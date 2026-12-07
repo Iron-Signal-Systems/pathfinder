@@ -10,6 +10,8 @@ import (
  "math"
  "io"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
+ protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
  "os"
  "strings"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/storage"
@@ -48,6 +50,15 @@ func(s *ProducerStore) WriteNativeObservation(r *v6.Record,at time.Time,scratch 
  b,err:=v6.AppendNative(scratch[:0],r,at);if err!=nil{return scratch,err}
  b=append(b,'\n')
  n,err:=s.writePrepared(b)
+ if err==nil&&n!=len(b){err=io.ErrShortWrite}
+ return b,err
+}
+// WriteNativeV7Observation owns only a local candidate lane. Retry uses
+// the same encoded bytes; native packing consumes the caller's record.
+func(s *ProducerStore) WriteNativeV7Observation(r *v6.Record,control *protocol.ControlEvidence,at time.Time,scratch []byte)([]byte,error){
+ if s.writer.spool.stream!="observations"||s.writer.spool.version!=v7.Version{return scratch,errors.New("sender: V7 observation on wrong lane")}
+ b,err:=v7.AppendNativeControl(scratch[:0],r,control,at);if err!=nil{return scratch,err}
+ b=append(b,'\n');n,err:=s.writePrepared(b)
  if err==nil&&n!=len(b){err=io.ErrShortWrite}
  return b,err
 }

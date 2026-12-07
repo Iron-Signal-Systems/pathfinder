@@ -1,6 +1,6 @@
 # Pathfinder C220 isolated deployment
 
-This is the current live C220 development backend, not an authorized production release. It uses the existing pathfinder-receiver and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
+This guide stages the foundation receiver and A/B package on an isolated C220; it does not by itself install the full V7 retention and correlation runtime. For a complete development V7 deployment, use the same source-pinned retention package and guarded schema steps in [RETENTION-UPGRADE.md](RETENTION-UPGRADE.md). Existing live systems must not rerun foundation migrations. Not an authorized production release. It uses the existing pathfinder-receiver and pathfinder-sor jails and pathfinder_c1_clone only. Do not run the finite benchmark against this clone at the same time. Do not reset or rename existing databases, mount the archive into SoR, or delete custody. No automatic PKI generation.
 
 ## Existing runtime identifiers
 

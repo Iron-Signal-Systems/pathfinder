@@ -1,7 +1,7 @@
 name: Pathfinder backend documentation and build gates
 on:
   push:
-    branches: [main]
+    branches: [main, dev/backend-v7-integration-20261206]
     paths: ['pathfinder-backend/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', 'docs/**', '*.md', '.github/workflows/**']
   pull_request:
     branches: [main]
@@ -14,6 +14,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Single-SoR component boundary
+        run: |
+          set -eu
+          test ! -d pathfinder-backend/archive
+          test ! -d pathfinder-backend/correlation
+          test ! -f .github/workflows/pathfinder-archive.yml
+          if git grep -n -E 'pathfinder-backend/(archive|correlation)/go' -- '*.go' 'go.mod' 'go.sum' 'go.work'; then
+            echo 'Standalone archive/correlation module dependency remains' >&2
+            exit 1
+          fi
+          test -f pathfinder-backend/sor/go/retention/correlation.go
+          test -f pathfinder-backend/sor/sql/retention-correlation-schema.sql
+      - name: Relative documentation links
+        run: python3 pathfinder-backend/dev/tests/verify_doc_links.py
       - name: Current schema dictionary
         run: python3 pathfinder-backend/dev/tests/verify_db_dictionary.py
       - name: Backend startup contracts

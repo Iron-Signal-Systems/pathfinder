@@ -31,11 +31,14 @@ func(c *validityConn) Write(b []byte)(int,error){
  return c.Conn.Write(b)
 }
 func verifiedTLSDial(config *tls.Config,policy *RevocationPolicy,expires time.Time,timeout time.Duration)func(context.Context,string,string)(net.Conn,error){
+ return verifiedTLSDialWith(config,policy,expires,timeout,(&net.Dialer{}).DialContext)
+}
+func verifiedTLSDialWith(config *tls.Config,policy *RevocationPolicy,expires time.Time,timeout time.Duration,dial func(context.Context,string,string)(net.Conn,error))func(context.Context,string,string)(net.Conn,error){
  return func(ctx context.Context,network,address string)(net.Conn,error){
   ctx,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
   if !time.Now().Before(expires){return nil,ErrRevocation}
   ctx,limit:=context.WithDeadline(ctx,expires);defer limit()
-  raw,err:=(&net.Dialer{}).DialContext(ctx,network,address);if err!=nil{return nil,err}
+  raw,err:=dial(ctx,network,address);if err!=nil{return nil,err}
   conn:=&validityConn{Conn:raw}
   cfg:=config.Clone()
   cfg.NextProtos=[]string{"http/1.1"}

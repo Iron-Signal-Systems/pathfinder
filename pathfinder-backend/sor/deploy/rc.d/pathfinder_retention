@@ -1,0 +1,26 @@
+#!/bin/sh
+# PROVIDE: pathfinder_retention
+# REQUIRE: NETWORKING postgresql
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_retention
+rcvar=${name}_enable
+load_rc_config "$name"
+: ${pathfinder_retention_enable:=NO}
+: ${pathfinder_retention_runtime:=""}
+: ${pathfinder_retention_config:=""}
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
+command=/usr/sbin/daemon
+procname="${pathfinder_retention_runtime}/sensor-retention"
+start_precmd=validate_start
+validate_start(){
+ case "$pathfinder_retention_runtime" in /usr/local/libexec/pathfinder-v6-*) ;; *) return 1;; esac
+ case "$pathfinder_retention_config" in /usr/local/etc/pathfinder/*) ;; *) return 1;; esac
+ [ -x "$procname" ] && [ ! -L "$procname" ] && [ -f "$pathfinder_retention_config" ] && [ ! -L "$pathfinder_retention_config" ] || return 1
+ [ ! -L "$logfile" ] || return 1
+ if [ ! -e "$logfile" ]; then install -o root -g wheel -m 0600 /dev/null "$logfile" || return 1; fi
+ [ -f "$logfile" ] && [ "$(stat -f '%u:%g:%Lp' "$logfile")" = "0:0:600" ]
+}
+command_args="-p $pidfile -o $logfile -m 3 -u postgres $procname -config $pathfinder_retention_config -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_RETENTION_CLONE"
+run_rc_command "$1"

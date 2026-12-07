@@ -1,44 +1,32 @@
 # Pathfinder Operational Intelligence Architecture
 
-## The Operational Intelligence Loop
-
-### 1. Collect and verify — implemented
+## Implemented evidence boundary
 
 ```mermaid
-flowchart TB
-    S["Managed sensor"] --> X["Independent sender"]
-    X -->|mTLS| R["Receiver / durable READY"]
-    R --> A["A: atomic ingest"]
-    A --> DB[("Evidence SoR")]
-    R --> B["B: independent verifier"]
-    DB --> B
-    B --> V["Verified evidence"]
+flowchart TD
+  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
+  R --> A["A: atomic typed ingestion"]
+  A --> D[("Shared PostgreSQL SoR")]
+  R --> B["B: independent source verification"]
+  D --> B
+  B --> C["Exact proof / custody reclamation"]
+  D --> M["Scheduled correlation and retention"]
+  M --> T["FAST → WARM → COLD → expiry"]
 ```
 
-The four producer lanes seal independent releases. The sender compresses them and retains custody until the receiver returns an authenticated durable receipt. B reads the original independently from READY and compares it with a read-only SQL snapshot. The receiver retires its original only after matching B's durable proof; replay identity remains.
+The V7 development deployment has one SoR and scheduled local relationship projection and retention. A and B remain independent; B uses separate decoding and exact row comparison, with shared typed mapping. Correlation is a derived relationship layer, not threat judgment. No separate archive or correlation database is required. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md).
 
-### 2. Interpret and report — downstream development
+## Purpose and integration boundary
 
 ```mermaid
-flowchart TB
-    V["Verified evidence"] -.-> P["Governed projection"]
-    P --> I["Correlation / assessment"]
-    O["OPTIC intelligence"] --> I
-    I --> U["Query / reporting"]
-    P --> U
+flowchart TD
+  E["Verified observations and relationships"] --> I["Governed intelligence integration"]
+  O["Threat intelligence / OPTIC"] -.-> I
+  I -.-> A["Applicability and assessment"]
+  A -.-> Q["Operator query and reporting"]
 ```
 
-Only independently verified evidence and its verification lineage may enter the planned projection. OPTIC supplies intelligence, not authoritative sensor evidence. Neither OPTIC nor reporting directly queries the ingest SoR.
-
-See the [detailed evidence backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for the complete custody, receipt and verification paths.
-
-The managed sensor, sender and evidence backend are integrated in main; the current Gateway development profile includes observation write coalescing and one-second release discovery (see [sensor architecture](../pathfinder-sensors/unifi/udm-pro/README.md)). Operational and production acceptance remain separate. The dashed connection denotes a planned verified projection boundary, not a deployed reporting or analysis service. OPTIC is under independent development on `dev/optic-engine-20261205`, with its own intended jail, PostgreSQL instance and warm storage. Its source and acceptance remain on that branch; no merge or deployment is implied. No downstream consumer queries the ingest SoR directly.
-
-The live sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
-
-## Purpose
-
-Define the current evidence backend and the intended separate intelligence and interpretation capabilities. The architecture does not imply that planned projections, query services or correlation engines are deployed.
+The lower diagram is conceptual. OPTIC stays on its own working branch; intelligence applicability, assessments and general reporting are not claimed deployed by this evidence integration.
 
 ## Product Statement
 

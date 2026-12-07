@@ -20,12 +20,14 @@ func(containerServiceTransport) DeliverBulkBody(ctx context.Context,p bulk.Plan,
  if e=bulk.ReadMembers(f,plan,func(_ bulk.Descriptor,_ []byte)error{return ctx.Err()});e!=nil{return bulk.Response{},e}
  return containerTestResponse(DurableContainer{Plan:p}),nil
 }
-func TestContainerRuntimeFourLanes(t *testing.T){
+func TestContainerRuntimeFourLanes(t *testing.T){testContainerRuntimeLanes(t,deliveryStreams)}
+func TestContainerRuntimePassiveLanes(t *testing.T){testContainerRuntimeLanes(t,[]string{"observations","health"})}
+func testContainerRuntimeLanes(t *testing.T,streams []string){
  root:=t.TempDir()
  p,e:=OpenContainerPool(filepath.Join(root,"pool"),128<<20,8<<20,nil,"Gateway");if e!=nil{t.Fatal(e)}
  defer p.Close()
  var lanes []*ReleaseSpool
- for _,stream:=range deliveryStreams{
+ for _,stream:=range streams{
   v:="1";if stream=="observations"{v=ManagedObservationVersion}else if stream=="health"{v="2"}
   s,e:=OpenReleaseSpool(filepath.Join(root,stream),"Gateway",stream,v,1<<20);if e!=nil{t.Fatal(e)}
   if _,e=s.Publish("batch",[]byte("{}\n"));e!=nil{t.Fatal(e)}
@@ -42,7 +44,7 @@ func TestContainerRuntimeFourLanes(t *testing.T){
  for{
   select{
   case s:=<-statuses:
-   if s.Containers!=nil&&s.Containers.Settled==4{cancel();goto finish}
+   if s.Containers!=nil&&s.Containers.Settled==uint64(len(streams)){cancel();goto finish}
   case e:=<-done:t.Fatal("service exited",e)
   case <-timeout.C:t.Fatal("service did not settle all lanes")
   }
@@ -51,6 +53,6 @@ func TestContainerRuntimeFourLanes(t *testing.T){
  if e=<-done;e!=nil{t.Fatal(e)}
  q,e:=p.PendingContainers();if e!=nil||len(q)!=0{t.Fatal(q,e)}
  found:=false
- for len(statuses)>0{if s:=<-statuses;s.Final{found=true;if s.Containers==nil||s.Containers.Settled!=4{t.Fatal(s)}}}
+ for len(statuses)>0{if s:=<-statuses;s.Final{found=true;if s.Containers==nil||s.Containers.Settled!=uint64(len(streams)){t.Fatal(s)}}}
  if !found{t.Fatal("missing final snapshot")}
 }

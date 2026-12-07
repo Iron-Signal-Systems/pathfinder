@@ -10,6 +10,7 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
 )
 
 // readyStreamWriter validates complete individual records as decoded bytes
@@ -20,6 +21,8 @@ type readyStreamWriter struct{
  dst io.Writer
  batch Batch
  allowV6 bool
+ allowV7 bool
+ validatorV7 v7.Validator
  tail []byte
  count int
  first,last time.Time
@@ -32,7 +35,9 @@ func(w *readyStreamWriter) validate(line []byte)error{
  if len(line)==0||len(line)>MaxRecordBytes||w.count>=bulk.MaxMemberRecords{return ErrInvalidBatch}
  var record Record
  var err error
- if w.allowV6&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="6"{
+ if w.allowV7&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="7"{
+  record,err=validateV7With(&w.validatorV7,line,w.batch.SensorID)
+ }else if w.allowV6&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="6"{
   record,err=ValidateV6Observation(line,w.batch.SensorID)
  }else{record,err=Validate(w.batch.Stream,line,w.batch.SensorID)}
  if err!=nil{return fmt.Errorf("batch record %d: %w",w.count+1,err)}
@@ -74,7 +79,7 @@ func(s *ReadyCustody) prepareReadyStream(ctx context.Context,d bulk.Descriptor,e
  f,err:=os.CreateTemp(s.directory,".pending-ready-");if err!=nil{return zero,err}
  defer os.Remove(f.Name())
  defer f.Close()
- w:=&readyStreamWriter{ctx:ctx,dst:f,batch:batch,allowV6:s.allowV6}
+ w:=&readyStreamWriter{ctx:ctx,dst:f,batch:batch,allowV6:s.allowV6,allowV7:s.allowV7}
  if err=bulk.DecodeMemberTo(d,encoded,w);err!=nil{
   if w.diskErr!=nil{return zero,w.diskErr}
   if ctx.Err()!=nil{return zero,ctx.Err()}

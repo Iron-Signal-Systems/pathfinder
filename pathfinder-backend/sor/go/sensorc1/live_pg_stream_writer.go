@@ -58,6 +58,8 @@ func sameLiveOriginalSummary(a,b sensorsor.BatchSQL)bool{
 // Existing bulk helpers retain identical lock, inspection, registration,
 // completion and notification semantics. No completion precedes final
 // source proof, and any later error rolls back all earlier COPY units.
+var errLiveOriginalConflict=errors.New("C1 live: original metadata conflict")
+
 func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
  if w==nil||w.conn==nil||!w.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("C1 live: invalid streaming writer")}
  summaryStart:=time.Now()
@@ -72,6 +74,9 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   // Historical receipts do not contain the range. Retain exact proof.
   plan,err=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
  }
+ var gate *liveControlGate
+ var v7writer *candidateV7Writer
+ if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err};gate=newLiveControlGate()}
  result.SourceSummaryTime=time.Since(summaryStart)
  plans:=[]sensorsor.BatchSQL{plan}
  transactionStart:=time.Now()
@@ -95,6 +100,7 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   result.TransactionTime=time.Since(transactionStart)
   return result,nil
  case SQLNew:
+ case SQLConflict:return result,fmt.Errorf("%w: %s",errLiveOriginalConflict,plan.BatchUUID)
  default:return result,fmt.Errorf("C1 live: refuse %s original %s",states[0],plan.BatchUUID)
  }
  began=time.Now()
@@ -111,8 +117,15 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   result.ProjectionWindows++
   if chunk.First!=next{return errors.New("C1 live: COPY ordinal discontinuity")}
   part:=plan;part.Evidence=chunk.Evidence
-  if e:=w.validateBulkOriginal(part);e!=nil{return e}
-  if e:=w.copyLiveProjection(ctx,tx,chunk.Evidence,&result);e!=nil{return e}
+  if v7writer!=nil{
+   if e:=v7writer.validateWindow(chunk.Evidence);e!=nil{return e}
+   ready,e:=gate.check(ctx,tx,chunk.Evidence);if e!=nil{return e}
+   if !ready{next+=chunk.Evidence.Count;return nil}
+   if e:=copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types);e!=nil{return e}
+  }else{
+   if e:=w.validateBulkOriginal(part);e!=nil{return e}
+   if e:=w.copyLiveProjection(ctx,tx,chunk.Evidence,&result);e!=nil{return e}
+  }
   next+=chunk.Evidence.Count
   return nil
  })
@@ -120,6 +133,7 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  result.CopyPreparationTime=callbackTime-result.CopyTime
  if err!=nil{return result,err}
  if !sameLiveOriginalSummary(plan,actual)||next!=plan.Evidence.Count+1{return result,errors.New("C1 live: original differs from batch metadata")}
+ if gate!=nil{if err=gate.request(ctx,tx,w.conn);err!=nil{return result,err}}
  began=time.Now()
  if err=completeBulkBatches(ctx,tx,plans);err!=nil{return result,err}
  result.CompletionTime=time.Since(began)
@@ -134,10 +148,16 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
 // window. COPY is further bounded by 4096 rows and 16 MiB estimates.
 // All caches and projected row ownership end with this window.
 func(w *LocalPGWriter) copyLiveProjection(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult)error{
+ return copyProjectionTables(ctx,tx,evidence,result,localOrder(true),w.types)
+}
+
+// Reuse the same bounded binary COPY implementation for the candidate
+// protocol roster; callers select and validate the roster before COPY.
+func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32)error{
  cache:=make(localValueCache)
- for _,name:=range localOrder(true){
+ for _,name:=range order{
   table:=evidence.Tables[name];if table==nil{continue}
-  oids:=w.types[name];vals:=make([]any,len(oids))
+  oids:=types[name];vals:=make([]any,len(oids))
   for start:=0;start<table.RowCount();{
    end,size,err:=localCopyChunkEnd(table,start);if err!=nil{return err}
    if end<=start{return errors.New("C1 live: empty COPY unit")}

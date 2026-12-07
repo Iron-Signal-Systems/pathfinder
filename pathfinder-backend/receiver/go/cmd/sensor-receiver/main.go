@@ -44,7 +44,12 @@ func run() error {
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
+ allowV7:=flag.Bool("development-v7",false,"explicit isolated V7 streaming bulk admission; requires V6 gate and SoR retirement")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
+ sorRetirement:=flag.Bool("sor-retirement",false,"explicit isolated transition to SoR B-only retirement; reconcile old archive retirement first")
+ archiveCompletion:=flag.String("archive-completion-dir","","read-only writer completion root")
+ archiveProof:=flag.String("archive-proof-dir","","read-only independent archive verification root")
+ catalogAck:=flag.String("archive-catalog-ack-dir","","read-only durable catalog acknowledgment root")
 	bulkBytes := flag.Int64("development-bulk-bytes",0,"explicit isolated bulk transfer ceiling, zero disables, maximum 4 GiB")
  bulkTimeout := flag.Duration("development-bulk-timeout",10*time.Minute,"bounded bulk HTTP transfer and custody timeout")
  flag.Parse()
@@ -58,6 +63,7 @@ func run() error {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
+ if *allowV7&&(!*allowV6||*bulkBytes==0||!*sorRetirement){return fmt.Errorf("development-v7 requires bulk, V6 and SoR retirement gates")}
  if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
@@ -82,14 +88,20 @@ func run() error {
  identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
-	if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
+	if *allowV7 { custody,err=sensoringest.OpenReadyCustodyV7(*readyDir) } else if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
  if err != nil { return fmt.Errorf("open custody: %w",err) }
  var retirement *sensoringest.ReadyCustody
+ tiered:=*archiveCompletion!=""||*archiveProof!=""||*catalogAck!=""
+ if *sorRetirement&&(tiered||*verificationRoot==""){return fmt.Errorf("SoR retirement requires B proof root and excludes archive proof roots")}
+ if tiered&&(*verificationRoot==""||*archiveCompletion==""||*archiveProof==""||*catalogAck==""){return fmt.Errorf("tiered retirement requires all four proof roots")}
  if *verificationRoot!=""{
   if !*allowV6{return fmt.Errorf("retirement requires isolated V6 custody")}
   if err=sensoringest.CheckVerificationRoot(*verificationRoot);err!=nil{return err}
   retirement=custody.(*sensoringest.ReadyCustody)
-  if err=retirement.EnableRetirement();err!=nil{return err}
+  if tiered{
+   err=retirement.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*verificationRoot,CompletionRoot:*archiveCompletion,ArchiveProofRoot:*archiveProof,CatalogAckRoot:*catalogAck})
+  }else if *sorRetirement{err=retirement.EnableSoRRetirement(*verificationRoot)}else{err=retirement.EnableRetirement()}
+  if err!=nil{return err}
  }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }
