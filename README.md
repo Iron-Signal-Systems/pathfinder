@@ -63,31 +63,28 @@ new intelligence != rewritten history
 ## The Operational Intelligence Loop
 
 ```mermaid
-flowchart LR
-  subgraph E["Implemented evidence backend"]
-    S["Registered sensor"] --> R["mTLS receiver"]
-    R --> Q["Durable READY"]
-    Q --> A["A: atomic relational ingest"]
-    Q --> B["B: independent verification"]
-    A --> DB[("Evidence SoR")]
-    DB -->|"Read-only exact comparison"| B
-    B --> V["Durable verification proof"]
-    V --> R
-  end
-  subgraph F["Planned downstream capabilities"]
-    P["Governed verified projection"]
-    T["Threat intelligence"]
-    I["Correlation and assessment"]
-    U["Query and reporting"]
-    P --> I
-    T --> I
-    I --> U
-    P --> U
-  end
-  DB -. "Verified evidence only" .-> P
+flowchart TD
+  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
+  R --> A["A: atomic typed ingestion"]
+  A --> D[("Shared PostgreSQL SoR")]
+  R --> B["B: independent source verification"]
+  D --> B
+  B --> C["Exact proof / custody reclamation"]
+  D --> M["Scheduled correlation and retention"]
+  M --> T["FAST → WARM → COLD → expiry"]
 ```
 
-The dashed connection denotes a planned projection boundary, not a currently deployed reporting or analysis service. No downstream consumer queries the ingest SoR directly.
+The evidence lifecycle is running in the isolated C220 development environment. The following diagram separates planned intelligence integration from the deployed evidence lifecycle.
+
+```mermaid
+flowchart TD
+  E["Verified observations and relationships"] --> I["Governed intelligence integration"]
+  O["Threat intelligence / OPTIC"] -.-> I
+  I -.-> A["Applicability and assessment"]
+  A -.-> Q["Operator query and reporting"]
+```
+
+Dashed links are planned integration, not production acceptance. OPTIC remains independently developed.
 
 A sensor can tell Pathfinder:
 
@@ -118,13 +115,9 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-**Approved development target (not deployed):** [sensor observation retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) governs the revised single-SoR, 2/7/90-day tiered observation architecture. Sensor transport originals are temporary custody until independently verified recording; indefinite sensor-original retention and archive-dependent correlation are superseded on this branch. External intelligence-source preservation remains separately governed.
+The V7 integration branch contains the currently deployed development evidence pipeline: Gateway and Pi sensors share one authenticated receiver; A records typed evidence and B independently compares original records against committed SQL. Exact verification or an explicitly proven retention disposition permits transport reclamation. One SoR database contains partitioned observations, sparse V7 protocol children and scheduled name/address relationship correlation. Automatic FAST/WARM/COLD movement and expiration are enabled under the configurable 2/7/90-day policy. Native age-eligible transitions and sustained capacity remain acceptance gates. The integration branch is not yet merged or released.
 
-The implemented backend in main is the evidence pipeline. The receiver preserves authenticated original batches, A commits typed evidence atomically and B independently verifies the source against a read-only SQL snapshot before the receiver retires custody. The sensor and sender have separate development and acceptance gates.
-
-The SoR contains source evidence and ingestion metadata. Reporting, threat intelligence, correlation, interpretation and query services are downstream responsibilities, not SoR workloads.
-
-See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) and [product architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md).
+See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [sensor data map](docs/SENSOR-DATA-MAP.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). External intelligence-source preservation remains separately governed; no general reporting or OPTIC integration is claimed.
 
 ## Why Sensor Data Belongs in Pathfinder
 

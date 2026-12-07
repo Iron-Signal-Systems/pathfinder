@@ -1,60 +1,39 @@
 # Sensor observation storage and retention
 
-**Approved development target (2026-12-06). Not deployed.** This contract supersedes the archive-dependent sensor correlation and indefinite sensor-original retention designs on this branch. It does not change external intelligence-source preservation rules or authorize destruction of existing operational data.
+**Current isolated C220 development deployment (2026-12-07).** One PostgreSQL SoR; no separate archive or correlation database is required. This policy governs sensor evidence, not external intelligence-source preservation.
 
-## Policy
+## Active policy
 
-```json
-{
-  "retention": {
-    "fast_days": 2,
-    "warm_cutoff_days": 7,
-    "cold_expiration_enabled": true,
-    "cold_expiration_days": 90
-  }
-}
-```
+| Tier | Cumulative UTC observation age | Storage |
+| --- | --- | --- |
+| FAST | 0–2 days | pg_default / SSD |
+| WARM | 2–7 days | pf_warm / SAS |
+| COLD | 7–90 days | pf_cold / HDD |
+| Expire | 90+ days | Bounded verified oldest-first reclamation |
 
-All ages are cumulative UTC observation age, not residence time per tier. FAST is age [0,2 days), WARM [2,7), COLD [7,90), expired [90,infinity). Configuration is root-controlled and validated before any maintenance. Require 0 < fast_days < warm_cutoff_days < cold_expiration_days; expiration can be disabled explicitly. Invalid, absent or ambiguous policy fails closed. No implicit expiration for the existing deployment. Negative/future timestamp handling follows the wire contract; never classify by delivery time instead of observation time. A batch spanning age boundaries must not determine the age of all of its rows.
-
-## Logical architecture
+Configuration is validated: positive increasing cutoff ages; explicit expiration enablement; observation time rather than delivery time. Complete closed UTC cohorts move/expire when their exclusive upper bound reaches the cutoff, so physical transition can lag exact age. No automatic deletion of unverified transport originals.
 
 ```mermaid
-flowchart TB
- S[Sensor] --> R[Receiver: temporary durable READY]
- R --> A[A: normalized recording]
- R --> B[B: independent verification]
- A --> DB[(One Pathfinder SoR)]
- DB --> B
- B --> R
- R --> T[Reclaim verified transport batch]
- subgraph D[SoR storage tiers]
- F[FAST: 0 to 2 days] --> W[WARM: 2 to 7 days]
- W --> C[COLD: 7 to 90 days]
- C --> X[Policy expiration]
- end
- DB --- F
- DB --> Q[Restricted reporting and correlation queries]
- Q --> O[OPTIC integration]
+flowchart TD
+  D[Verified typed SoR] --> F[FAST daily cohort]
+  F --> W[WARM]
+  W --> C[COLD]
+  C --> X[Eligible verified expiry]
+  D --> K[Relationship projection]
+  K --> V[Coverage gate]
+  V --> X
 ```
 
-No new correlation jail, independent correlation database, permanent duplicate original archive or archive-read prerequisite. Correlation runs with the existing SoR services using typed observations and normalized identities; verified completeness is represented explicitly. Keep A/B independent. Transport custody remains durable until B proves all required source fields and record multiplicity were recorded correctly; correlation coverage is a separate tracked concern. Reclaim transport only after the verified handoff is complete. Retain only bounded replay identity and necessary operational metadata, not original wire bytes indefinitely. Replays must not resurrect expired records.
+## Current maintenance configuration
 
-## Physical design candidate
+The operator reported the running policy: interval 1m, pass_timeout 50s, ahead_days 2, batch_limit 10000, correlation_batches_per_pass 128, max_moves_per_pass 1 and max_expirations_per_pass 1. Example configuration deliberately keeps expiration actions disabled (0) for fresh deployment acceptance. This is not a change to running settings.
 
-Prefer a single PostgreSQL instance with time-range partitions on FAST, WARM and compressed ZFS COLD tablespaces. This avoids a custom historical query engine, separate relational-to-file archive, and duplicate persistent observation representations. Measure actual cold compression and query cost before acceptance; ZFS compression does not guarantee a particular ratio. Partition heap, indexes, TOAST and dependent child tables must follow the same cohort. Keep global dictionaries/reference data separately; remove only unreferenced keys after proving no retained cohort uses them. Do not assume moving a heap moves all its indexes. Tablespace moves are transactional but can copy data and take locks; use bounded closed cohorts, lock timeouts, restart-safe work and measured ingestion impact. No duplicate long-term representation.
+Maintenance provisions aligned daily parents and sparse V7 children using dependency-aware membership, coordinates locks and checks catalog identity. Heap/index/TOAST placement and related child partitions must stay consistent. Conntrack has separate time cohorts; identity/health use bounded expiration-only maintenance on existing storage. Relationship rollups have their own coordinated partitions. Expiration must account for retained evidence, correlation coverage and the committed admission floor. Unresolved locks, unexpected rows or missing catalog members are visible blockers, not permission to discard evidence. The empty conntrack DEFAULT partition is healthy only when proven empty; unexpected data must be reconciled.
 
-Current observation parent is flat (0014); conntrack is partitioned. DNS questions/records, enrichment names, identity endpoints and health children depend on their parent rows. Migration requires actual key/FK/index and A/B query review; never detach or drop a parent alone. Choose partition granularity from measured cohort size and lock budget. Exact query cutoff is observation age; physical transitions operate only on complete closed cohorts whose exclusive upper bound is at or before the cutoff, with a bounded maintenance lag disclosed to operators. Do not expire unverified or unresolved custody; expose blocked expiration and storage pressure. Exact cutoff and physical backlog are separate metrics.
+## Custody and late arrivals
 
-## Verification and retention
+Receiver ACK proves durable receipt, not SQL acceptance. A commits typed evidence; B independently verifies the exact original and stored rows. Receiver reclaims only matching durable proof. A stable per-stream admission floor prevents reintroducing expired evidence. Mixed-age originals preserve exact retained ordinals and count, with B independently verifying the retained selection. Fully expired originals require distinct independently proven disposition; neither is silently treated as full A/B acceptance. Replay metadata is retained; no unapproved metadata horizon.
 
-- Preserve necessary source fields, nanosecond timestamps, endpoint context, null/empty distinctions and multiplicity during the approved retention period. Dictionary normalization must be reversible for independent B verification; no aggregate-only replacement of required event details.
-- Carry forward the measured full-key identity indexes, persistent worker connections, bounded COPY, and fillfactor 70 for frequently updated rollups only where the actual schema/workload supports them. Do not blindly transplant the isolated correlation schema.
-- Reporting is read-only and scope-controlled; use the same logical data across all tiers with an explicit coverage/retention boundary. No reporting access to unverified observations without a visible status. OPTIC remains on its own branch.
-- Retain bounded batch replay tombstones and lifecycle metrics according to an explicit replay horizon; until that horizon is designed, do not delete replay metadata. Reject late or replayed records outside the accepted retention window without silent loss or resurrection.
-- Prove exact row equivalence across transitions, no missing/extra records, crash/restart and rollback, FK safety, late and mixed-age batches, expiration boundary, query equivalence and denial of unauthorized mutation. Verify backup/snapshot retention separately; dropping a partition does not destroy retained snapshots.
-- A/B acceptance and 50k sustained rec/s with headroom on C220 remain gates. Existing archived originals, archive service and live SoR remain untouched until inventory, migration, recovery and explicit activation are accepted. No destructive command is provided by this contract.
+## Acceptance and recovery
 
-## Implementation status
-
-Policy cutoff calculation is the first implementation tranche. Storage movement, expiry execution, normalization, replay horizon, existing-data conversion, live query enforcement and service cutover are not implemented by this contract. The current installed archive pipeline continues unchanged until an accepted replacement exists.
+Reported on December 7: automatic provisioning, movement and expiration enabled; maintenance recovered seven observation batches (175,390 records), then reported no additional correlation work or blockers. Actual age-eligible transitions and expiration, sustained throughput, lock contention, backup/snapshot retention and reboot recovery remain gates. Do not force expiration on live data to demonstrate a test. Keep the previous install procedure and recovery controls in [C220 upgrade](../dev/deploy/c220/RETENTION-UPGRADE.md). Schema and operational details are in [retention/correlation dictionary](../sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md).

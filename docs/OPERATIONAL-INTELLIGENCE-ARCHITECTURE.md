@@ -3,37 +3,30 @@
 ## Implemented evidence boundary
 
 ```mermaid
-flowchart LR
-  subgraph E["Implemented evidence backend"]
-    S["Registered sensor"] --> R["mTLS receiver"]
-    R --> Q["Durable READY"]
-    Q --> A["A: atomic relational ingest"]
-    Q --> B["B: independent verification"]
-    A --> DB[("Evidence SoR")]
-    DB -->|"Read-only exact comparison"| B
-    B --> V["Durable verification proof"]
-    V --> R
-  end
-  subgraph F["Planned downstream capabilities"]
-    P["Governed verified projection"]
-    T["Threat intelligence"]
-    I["Correlation and assessment"]
-    U["Query and reporting"]
-    P --> I
-    T --> I
-    I --> U
-    P --> U
-  end
-  DB -. "Verified evidence only" .-> P
+flowchart TD
+  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
+  R --> A["A: atomic typed ingestion"]
+  A --> D[("Shared PostgreSQL SoR")]
+  R --> B["B: independent source verification"]
+  D --> B
+  B --> C["Exact proof / custody reclamation"]
+  D --> M["Scheduled correlation and retention"]
+  M --> T["FAST → WARM → COLD → expiry"]
 ```
 
-The dashed connection denotes a planned projection boundary, not a currently deployed reporting or analysis service. No downstream consumer queries the ingest SoR directly.
+The V7 development deployment has one SoR and scheduled local relationship projection and retention. A and B remain independent; B uses separate decoding and exact row comparison, with shared typed mapping. Correlation is a derived relationship layer, not threat judgment. No separate archive or correlation database is required. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md).
 
-The live sensor receiver and A/B pipeline preserve source evidence only. The SoR is not a correlation, search, reporting or threat-intelligence engine. Downstream consumers use governed projections, not the ingest database. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) for actual topology and custody flow. The conceptual intelligence architecture below does not imply those components are deployed.
+## Purpose and integration boundary
 
-## Purpose
+```mermaid
+flowchart TD
+  E["Verified observations and relationships"] --> I["Governed intelligence integration"]
+  O["Threat intelligence / OPTIC"] -.-> I
+  I -.-> A["Applicability and assessment"]
+  A -.-> Q["Operator query and reporting"]
+```
 
-Define the current evidence backend and the intended separate intelligence and interpretation capabilities. The architecture does not imply that planned projections, query services or correlation engines are deployed.
+The lower diagram is conceptual. OPTIC stays on its own working branch; intelligence applicability, assessments and general reporting are not claimed deployed by this evidence integration.
 
 ## Product Statement
 
