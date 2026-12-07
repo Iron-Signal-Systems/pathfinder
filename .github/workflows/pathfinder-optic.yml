@@ -165,6 +165,16 @@ jobs:
           export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
           go test -mod=readonly -count=1 -v ./publisher -run '^TestPublisherSocketIntegration$'
 
+      - name: Enroll disposable end-to-end publisher binding
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/publisher/testdata/end-to-end-binding.sql
+      - name: Verify real publisher to OPTIC signed delivery and restart
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestPublisherEndToEndSocketIntegration$'
+      - name: Verify end-to-end database coverage
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/publisher/testdata/end-to-end-proof.sql
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
