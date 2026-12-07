@@ -229,3 +229,7 @@ A bounded durable candidate queue captures references released by assertion expi
 ## Independent publisher executable
 
 The SoR-side publisher executable and disabled FreeBSD rc.d service wire the existing bounded delivery library to a dedicated peer-authenticated, read-only local database connection. Configuration pins the database, scope, epoch, acknowledgment key, source roots and operational bounds; startup refuses a missing checkpoint and privileged execution. Native v6/v7 observation receipts use exact schema matching against accepted SQL metadata. V7 child evidence is outside this projection profile. Packaging is inert; target identity/grants, mount custody, key enrollment, storage allocation and actual live acceptance remain separate gates. No change to receiver/C1 or OPTIC schema revision 27.
+
+## Publisher source authority provisioning
+
+Separate owner-only source SQL creates a fresh dedicated login, grants CONNECT/USAGE and exact column SELECT rights for the four required relations, and rejects excess effective source rights including PUBLIC grants. The publisher independently verifies its restricted source contract on connection. PostgreSQL 18 CI exercises both native schema profiles through the real read-only driver, bounded native export, null observation coverage, wrong receipt schema/digest rejection and denied unprojected reads/writes. The CI source schema is a disposable column-contract fixture; target SoR and peer authentication still require acceptance. Existing authentication files and role privileges are untouched.

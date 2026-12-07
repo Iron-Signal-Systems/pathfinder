@@ -18,7 +18,7 @@ for n in pathfinder-optic pathfinder-optic-hostsample pathfinder-opticctl pathfi
  (cd "$base/go"; GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$out/bin/$n" "./cmd/$n")
 done
 cp "$base/go/internal/migrations/"[0-9][0-9][0-9][0-9]-*.sql "$out/sql/"
-cp "$base/deploy/sql/runtime-grants.sql" "$out/sql/"
+cp "$base/deploy/sql/runtime-grants.sql" "$base/deploy/sql/publisher-grants.sql" "$out/sql/"
 cp "$base/deploy/freebsd/rc.d/"* "$out/rc.d/"
 cp "$base/docs/examples/optic-foundation.json" "$base/docs/examples/optic-runtime.json" "$base/docs/examples/optic-publisher.json" "$out/examples/"
 cp "$base/deploy/freebsd/INSTALL.md" "$base/deploy/freebsd/"*.sh "$out/"

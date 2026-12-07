@@ -102,6 +102,12 @@ func(c ServiceConfig)ConnectService(ctx context.Context)(*sql.DB,error){
  AND NOT has_database_privilege(current_database(),'CREATE')
  AND NOT has_schema_privilege('pathfinder','CREATE')
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder' AND c.relkind IN ('r','p','v','m','f') AND (c.relowner=r.oid OR has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER') OR has_any_column_privilege(c.oid,'INSERT,UPDATE')))
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+ WHERE n.nspname='pathfinder' AND c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
+ AND has_column_privilege(c.oid,a.attnum,'SELECT') AND NOT ((c.relname='sensor' AND a.attname IN ('sensor_id','sensor_key'))
+ OR (c.relname='sensor_batch' AND a.attname IN ('batch_id','sensor_id','payload_sha256','record_count','payload_bytes','preserved_at','stream','schema_version','wire_batch_id'))
+ OR (c.relname='sensor_batch_index_completion' AND a.attname IN ('batch_id','indexed_record_count'))
+ OR (c.relname='sensor_observation' AND a.attname IN ('observation_id','record_ordinal','observed_at_ns','interface_name','vlan_id','protocol','source_ip','destination_ip','source_port','destination_port','dns_query_name','tls_sni','batch_id','sensor_id'))))
  FROM pg_catalog.pg_roles r WHERE rolname=current_user`).Scan(&database,&role,&session,&safe)
   if e!=nil||database!=c.Database||role!=LoginName||session!=LoginName||!safe{return errors.New("publisher database role or permissions rejected")}
   // Parse and authorize precisely the required columns without reading data.

@@ -151,6 +151,22 @@ jobs:
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0015-incremental-proof.sql
       - name: Verify DNS SNI and endpoint correlation
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0017-observable-proof.sql
+      - name: Provision independent disposable publisher source authority
+        run: |
+          set -eu
+          docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_publisher_ci'
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci < pathfinder-backend/optic/go/publisher/testdata/source-fixture.sql
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci -v publisher_database=pathfinder_publisher_ci < pathfinder-backend/optic/deploy/sql/publisher-grants.sql
+          chmod 0755 "$RUNNER_TEMP/optic-pg"
+      - name: Verify independent V6 and V7 publisher source export
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./publisher -run '^TestPublisherSocketIntegration
+        if: always()
+        run: docker rm -fv optic-pg18 || true
+
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
