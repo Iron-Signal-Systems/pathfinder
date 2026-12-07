@@ -1,6 +1,6 @@
 # Active SoR retention and correlation dictionary
 
-This overlay supplements the [embedded migration dictionary](DB-DATA-DICTIONARY.md). Physical DDL in the guarded SQL scripts is authoritative. It is not an independently inventoried live catalog; reconcile against native catalog before release. The active observation/control roster is in the [sensor map](../../../docs/SENSOR-DATA-MAP.md).
+This overlay supplements the [embedded migration dictionary](DB-DATA-DICTIONARY.md). Physical DDL in the guarded SQL scripts is authoritative. It is not an independently inventoried live catalog; reconcile against native catalog before release. The active observation/control roster is in the [sensor map](../../../docs/SENSOR-DATA-MAP.md). Embedded migrations 0017 and 0018 define sensor_control_cohort (provisioned membership) and sensor_control_demand (pending requests), both documented in the embedded dictionary.
 
 ## pathfinder.sensor_retention_floor
 

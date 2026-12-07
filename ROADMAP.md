@@ -166,7 +166,7 @@ Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody
 
 ### 1.9 Sensor Evidence SoR — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md). Reporting and correlation use separately governed projections; never query the ingest SoR for operator reporting. Complete the remaining [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
+Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md). Scheduled scoped name/address relationship correlation runs in a separate derived schema within the same SoR. General reporting and threat assessment require governed access; no unrestricted ingest-table reporting. Complete the remaining [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
 
 ### 1.10 High-Context Network Intelligence Source
 

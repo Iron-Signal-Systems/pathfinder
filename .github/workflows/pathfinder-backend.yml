@@ -26,6 +26,8 @@ jobs:
           fi
           test -f pathfinder-backend/sor/go/retention/correlation.go
           test -f pathfinder-backend/sor/sql/retention-correlation-schema.sql
+      - name: Relative documentation links
+        run: python3 pathfinder-backend/dev/tests/verify_doc_links.py
       - name: Current schema dictionary
         run: python3 pathfinder-backend/dev/tests/verify_db_dictionary.py
       - name: Backend startup contracts

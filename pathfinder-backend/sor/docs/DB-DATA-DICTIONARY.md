@@ -1,8 +1,8 @@
 # Pathfinder SoR Database Data Dictionary
 
-**Scope:** Embedded migration column roster (0001–0017) for the isolated C220 V7 development SoR `pathfinder_c1_clone`. The V7 control schema is deployed in the reported lab. Additional guarded retention and correlation SQL is documented in the [active overlay dictionary](RETENTION-CORRELATION-DATA-DICTIONARY.md). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
+**Scope:** Embedded migration column roster (0001–0018) for the isolated C220 V7 development SoR `pathfinder_c1_clone`. The V7 control schema is deployed in the reported lab. Additional guarded retention and correlation SQL is documented in the [active overlay dictionary](RETENTION-CORRELATION-DATA-DICTIONARY.md). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
-**Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0016 unregistered candidate steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
+**Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0018 explicitly guarded V7 control schema, cohort membership and demand steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
 ## Data model boundaries
 
@@ -272,7 +272,7 @@ Indexing completion marker committed atomically with all records.
 
 ### `pathfinder.sensor_observation` — migration 0008
 
-Immutable typed packet/ARP/DNS/TLS/network metadata; flat observation parent.
+Immutable typed packet/ARP/DNS/TLS/network metadata; daily range-partitioned observation parent in the active retention overlay.
 
 | Column | PostgreSQL type | Null | Meaning / source mapping |
 |---|---|---|---|
@@ -1264,3 +1264,12 @@ Maintenance metadata, one row per provisioned UTC day; not an observation or wri
 |---|---|---|---|
 | `cohort_day` | `date` | Required | UTC observation cohort date |
 | `members` | `text[]` | Required | Ordered explicitly provisioned control parent names |
+
+### `pathfinder.sensor_control_demand` — migration 0018
+
+Bounded maintenance demand for V7 sparse control partition provisioning. One row per UTC cohort day; requested parent names are bounded to the 34-table roster. This is scheduling metadata, not source evidence or a per-record queue. Demand and provisioned membership are distinct. See the guarded V7 maintenance and admission SQL for runtime privileges and provisioning.
+
+| Column | PostgreSQL type | Null | Meaning / source mapping |
+|---|---|---|---|
+| `cohort_day` | `date` | Required | Finite UTC observation cohort date; primary key |
+| `members` | `text[]` | Required | Requested control parent names, 1–34 non-null entries |
