@@ -66,19 +66,19 @@ func correlationDaySpace(ctx context.Context,tx pgx.Tx,spaces map[string]Tier,da
  var e error
  var db string
  if e=tx.QueryRow(ctx,"SELECT current_database()").Scan(&db);e!=nil{return "",e}
- if db!="pathfinder_c1_clone"{return false,errors.New("authorized SoR clone required")}
+ if db!="pathfinder_c1_clone"{return "",errors.New("authorized SoR clone required")}
  var admitted bool
- if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream='observations'",day).Scan(&admitted);e!=nil{return false,e}
- if !admitted{return false,errors.New("correlation day below observation admission floor")}
- inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return false,e}
+ if e=tx.QueryRow(ctx,"SELECT admitted_from <= $1 FROM pathfinder.sensor_retention_floor WHERE stream='observations'",day).Scan(&admitted);e!=nil{return "",e}
+ if !admitted{return "",errors.New("correlation day below observation admission floor")}
+ inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return "",e}
  var tier Tier
  for _,g:=range inv.Candidates{
   if g.Family=="observations"&&g.Start.Equal(day)&&g.End.Equal(end)&&g.PlacementOK{tier=g.Tier;break}
  }
- if tier!=Fast&&tier!=Warm&&tier!=Cold{return false,errors.New("complete retained observation cohort required")}
+ if tier!=Fast&&tier!=Warm&&tier!=Cold{return "",errors.New("complete retained observation cohort required")}
  space:=""
- for name,t:=range spaces{if t==tier{if space!=""{return false,errors.New("ambiguous correlation tablespace mapping")};space=name}}
- if space==""{return false,errors.New("missing correlation tablespace")}
+ for name,t:=range spaces{if t==tier{if space!=""{return "",errors.New("ambiguous correlation tablespace mapping")};space=name}}
+ if space==""{return "",errors.New("missing correlation tablespace")}
  return space,nil
 }
 
