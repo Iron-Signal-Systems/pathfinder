@@ -163,9 +163,7 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./publisher -run '^TestPublisherSocketIntegration
-        if: always()
-        run: docker rm -fv optic-pg18 || true
+          go test -mod=readonly -count=1 -v ./publisher -run '^TestPublisherSocketIntegration$'
 
       - name: Destroy disposable database
         if: always()
