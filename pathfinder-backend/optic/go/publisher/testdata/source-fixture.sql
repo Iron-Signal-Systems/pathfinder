@@ -7,7 +7,7 @@ CREATE TABLE pathfinder.sensor_observation(observation_id uuid,record_ordinal in
 CREATE TABLE pathfinder.secret(private_value text);
 INSERT INTO pathfinder.sensor VALUES('00000000-0000-4000-8000-000000000010','sensor-ci','not projected');
 INSERT INTO pathfinder.sensor_batch
- SELECT ('00000000-0000-4000-8000-00000000000'||s)::uuid,'00000000-0000-4000-8000-000000000010','observations',s,'wire-'||s,repeat('a',64),2,100,'2026-12-06 12:00:00+00'
+ SELECT ('00000000-0000-4000-8000-00000000000'||s)::uuid,'00000000-0000-4000-8000-000000000010','observations',s,'wire-'||s,repeat('a',64),2,100,(CASE s WHEN '6' THEN '2026-12-06T12:00:00.084956207Z' ELSE '2026-12-06T12:00:00.084956707Z' END)::timestamptz
  FROM unnest(ARRAY['6','7']) s;
 INSERT INTO pathfinder.sensor_batch_index_completion SELECT batch_id,record_count FROM pathfinder.sensor_batch;
 INSERT INTO pathfinder.sensor_observation

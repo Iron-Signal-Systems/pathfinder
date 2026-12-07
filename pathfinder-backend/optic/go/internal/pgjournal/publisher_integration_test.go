@@ -37,7 +37,7 @@ func TestPublisherEndToEndSocketIntegration(t *testing.T){
  sup:=publisher.Supervisor{Dir:pending,Binding:projection.Binding{Authority:b.Authority,Scope:b.Scope,Epoch:b.Epoch,PublicKey:key.Public().(ed25519.PublicKey)},AckKey:ack.Public().(ed25519.PublicKey)}
  if e=sup.Initialize();e!=nil{t.Fatal(e)}
  for _,schema:=range []string{"6","7"}{
-  r:=publisher.RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-ci",Stream:"observations",BatchID:"wire-"+schema,SchemaVersion:schema,SHA256:strings.Repeat("a",64),RecordCount:2,PayloadBytes:100,PreservedAt:time.Date(2026,12,6,12,0,0,0,time.UTC)}
+  r:=publisher.RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-ci",Stream:"observations",BatchID:"wire-"+schema,SchemaVersion:schema,SHA256:strings.Repeat("a",64),RecordCount:2,PayloadBytes:100,PreservedAt:time.Date(2026,12,6,12,0,0,map[string]int{"6":84956207,"7":84956707}[schema],time.UTC)}
   id:=sha256.Sum256([]byte("pathfinder-receiver-ready-v1\x00"+r.SensorID+"\x00"+r.Stream+"\x00"+r.BatchID))
   raw,e:=json.Marshal(r);if e!=nil{t.Fatal(e)}
   if e=os.WriteFile(filepath.Join(retired,hex.EncodeToString(id[:])+".receipt.json"),raw,0440);e!=nil{t.Fatal(e)}

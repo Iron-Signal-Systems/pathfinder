@@ -249,3 +249,7 @@ Existing OPTIC installations at revision 12 or newer use a pinned, explicitly qu
 ## Existing source Unix socket compatibility
 
 The source publisher may use the exact canonical root-owned sticky /tmp directory when the Unix socket is owned by the local postgres OS identity. It revalidates the filesystem contract on dial; peer HBA and explicit database identity remain required. No writable custody directory is permitted and no SoR restart is needed for this compatibility path. The target's native batch/ordinal index supports bounded export; live execution cost, archive partitions and overall catch-up rate still require target acceptance.
+
+### Native receipt timestamp precision
+
+Receiver receipts retain nanosecond RFC3339 timestamps. Native SoR PostgreSQL timestamptz storage rounds textual input to microsecond precision. The publisher compares the stored timestamp to the receipt timestamp converted by PostgreSQL itself via a bound text parameter, not Go truncation or an approximate tolerance. Source digest, byte count, record count and completion remain exact. Original observation timestamps retain nanoseconds from observed_at_ns. The regression fixtures exercise both rounding directions and reject an adjacent stored microsecond.

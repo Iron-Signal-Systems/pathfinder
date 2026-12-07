@@ -92,17 +92,19 @@ func(e Exporter)Window(ctx context.Context,proof Proof,q Request)([]byte,error){
  err=tx.QueryRowContext(ctx,"SELECT current_database(),current_user,session_user,current_setting('transaction_read_only')='on' AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid) FROM pg_catalog.pg_roles r WHERE r.rolname=current_user").Scan(&db,&role,&session,&safe)
  if err!=nil||db!=e.DatabaseName||role!=e.Role||session!=e.Role||!safe{return nil,errors.New("publisher database identity or role rejected")}
  var w projection.Window
- var count,payloadBytes int64;var preserved time.Time
+ var count,payloadBytes int64;var preservedMatch bool
  // SQL completion is necessary but not sufficient; compare it with the
  // independent retired receipt before projecting any rows.
- err=tx.QueryRowContext(ctx,`SELECT b.batch_id::text,b.sensor_id::text,b.payload_sha256::text,b.record_count,b.payload_bytes,b.preserved_at
+ err=tx.QueryRowContext(ctx,`SELECT b.batch_id::text,b.sensor_id::text,b.payload_sha256::text,b.record_count,b.payload_bytes,b.preserved_at=$4::text::timestamptz
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id AND c.indexed_record_count=b.record_count
- WHERE s.sensor_key=$1 AND b.stream='observations' AND b.schema_version=$3 AND b.wire_batch_id=$2`,r.SensorID,r.BatchID,r.SchemaVersion).Scan(&w.BatchID,&w.SensorID,&w.PayloadSHA256,&count,&payloadBytes,&preserved)
+ WHERE s.sensor_key=$1 AND b.stream='observations' AND b.schema_version=$3 AND b.wire_batch_id=$2`,r.SensorID,r.BatchID,r.SchemaVersion,r.PreservedAt.UTC().Format(time.RFC3339Nano)).Scan(&w.BatchID,&w.SensorID,&w.PayloadSHA256,&count,&payloadBytes,&preservedMatch)
  if err!=nil{return nil,err}
- // PostgreSQL timestamps have microsecond precision. Original observation
- // nanoseconds are projected from the independent integer column.
- if w.PayloadSHA256!=r.SHA256||count!=r.RecordCount||payloadBytes!=r.PayloadBytes||!preserved.Equal(r.PreservedAt.Truncate(time.Microsecond)){return nil,errors.New("retired receipt and committed SQL metadata differ")}
+ // Compare using the same PostgreSQL text-to-timestamptz conversion as
+ // the native source. A text parameter preserves all receipt nanoseconds
+ // until PostgreSQL rounds to microseconds; pgx binary timestamps truncate.
+ // Original observation nanoseconds remain exact in the integer column.
+ if w.PayloadSHA256!=r.SHA256||count!=r.RecordCount||payloadBytes!=r.PayloadBytes||!preservedMatch{return nil,errors.New("retired receipt and committed SQL metadata differ")}
  n:=int64(q.MaxRecords);if remain:=count-q.FirstOrdinal+1;remain<n{n=remain}
  last:=q.FirstOrdinal+n-1
  rows,err:=tx.QueryContext(ctx,`SELECT observation_id::text,record_ordinal,observed_at_ns,interface_name,vlan_id,protocol,host(source_ip),host(destination_ip),source_port,destination_port,dns_query_name,tls_sni
