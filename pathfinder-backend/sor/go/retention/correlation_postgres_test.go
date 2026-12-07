@@ -11,6 +11,7 @@ import (
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
 // Disposable CI only, after the native mover fixture has committed A
@@ -43,8 +44,15 @@ func TestCorrelatePostgres(t *testing.T){
  spaces:=map[string]Tier{"pg_default":Fast,"pf_retention_fixture_warm":Warm,"pf_retention_fixture_cold":Cold}
  created,e:=ProvisionCorrelationDay(ctx,conn,spaces,day)
  if e!=nil||!created{t.Fatalf("correlation provisioning %v: %v",created,e)}
+ // Hold a live observation transaction while replaying an existing
+ // aggregate day. The old exclusive floor lookup timed out after 2s.
+ active,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer active.Close(context.Background())
+ held,e:=active.Begin(ctx);if e!=nil{t.Fatal(e)};defer held.Rollback(context.Background())
+ if _,e=held.Exec(ctx,"SELECT pg_advisory_xact_lock_shared($1)",sensorsor.ObservationMaintenanceLock);e!=nil{t.Fatal(e)}
+ if _,e=held.Exec(ctx,"SELECT stream FROM pathfinder.sensor_retention_floor WHERE stream='observations' FOR SHARE");e!=nil{t.Fatal(e)}
  created,e=ProvisionCorrelationDay(ctx,conn,spaces,day)
- if e!=nil||created{t.Fatalf("correlation provisioning replay %v: %v",created,e)}
+ if e!=nil||created{t.Fatalf("correlation provisioning replay with active writer %v: %v",created,e)}
+ if e=held.Commit(ctx);e!=nil{t.Fatal(e)}
  created,e=ProvisionCorrelationDay(ctx,conn,spaces,day.AddDate(0,0,20))
  if e==nil||created{t.Fatalf("unbacked correlation day accepted %v: %v",created,e)}
  out,completed,e:=ProcessCorrelation(ctx,conn,ready,spaces,100,16);if e!=nil||completed!=1||out.Records!=2||out.Keys!=2||out.Sightings!=3{t.Fatalf("scheduled publication %+v batches=%d: %v",out,completed,e)}
