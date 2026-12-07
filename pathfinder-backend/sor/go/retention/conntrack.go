@@ -111,3 +111,30 @@ func provisionConntrackDay(ctx context.Context,conn *pgx.Conn,spaces map[string]
  }
  return false,errors.New("new conntrack cohort failed placement verification")
 }
+
+// Describe the actual catalog-identified DEFAULT in a read-only maintenance
+// snapshot. An empty fallback is healthy but is never a dated cohort or
+// an expiration candidate. A nonempty fallback must remain visible.
+// DDL still independently proves emptiness under exclusive locks.
+func conntrackDefaultStatus(ctx context.Context,tx pgx.Tx)(name string,nonempty bool,err error){
+ err=tx.QueryRow(ctx,`SELECT c.relname::text FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid
+ WHERE i.inhparent='pathfinder.sensor_conntrack_event'::regclass
+ AND pg_get_expr(c.relpartbound,c.oid)='DEFAULT'
+ AND c.relnamespace='pathfinder'::regnamespace AND c.relkind='r' AND NOT i.inhdetachpending`).Scan(&name)
+ if errors.Is(err,pgx.ErrNoRows){return "",false,nil}
+ if err!=nil{return "",false,err}
+ err=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM ONLY "+pgx.Identifier{"pathfinder",name}.Sanitize()+")").Scan(&nonempty)
+ return name,nonempty,err
+}
+
+func unclassifiedWarnings(names []string,defaultName string,nonempty bool)[]string{
+ var blocked []string
+ for _,name:=range names{
+  if defaultName!=""&&name==defaultName{
+   if nonempty{blocked=append(blocked,name+": nonempty conntrack DEFAULT requires reconciliation")}
+   continue
+  }
+  blocked=append(blocked,name+": unclassified partition")
+ }
+ return blocked
+}

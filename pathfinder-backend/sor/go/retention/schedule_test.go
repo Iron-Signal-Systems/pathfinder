@@ -41,3 +41,10 @@ func TestOldestPartitionExpirations(t *testing.T){
  c.ExpirationEnabled=false
  if got=oldestPartitionExpirations(c,inv);len(got)!=0{t.Fatalf("disabled: %+v",got)}
 }
+
+func TestUnclassifiedWarnings(t *testing.T){
+ names:=[]string{"fallback","unexpected"}
+ if got:=unclassifiedWarnings(names,"fallback",false);len(got)!=1||got[0]!="unexpected: unclassified partition"{t.Fatal(got)}
+ if got:=unclassifiedWarnings(names,"fallback",true);len(got)!=2||got[0]!="fallback: nonempty conntrack DEFAULT requires reconciliation"{t.Fatal(got)}
+ if got:=unclassifiedWarnings(names,"",false);len(got)!=2{t.Fatal("unproven fallback hidden",got)}
+}

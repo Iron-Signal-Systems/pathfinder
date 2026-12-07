@@ -37,6 +37,7 @@ func(s MaintenanceSettings) spaces()(map[string]Tier,error){
 type MaintenanceReport struct{
  Provisioned int
  ConntrackProvisioned int
+ ConntrackDefault string // absent, empty, or nonempty; not an expiration cohort
  ControlProvisioned bool
  Moved []MoveRequest
  Blocked []string
@@ -101,13 +102,16 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return out,e}
  c,e:=s.Policy.At(now);if e!=nil{return out,e}
  inv,e:=inspectPlacement(ctx,tx,spaces,maxRetentionLeaves);if e!=nil{return out,e}
+ defaultName,nonempty,e:=conntrackDefaultStatus(ctx,tx);if e!=nil{return out,e}
+ out.ConntrackDefault="absent"
+ if defaultName!=""{out.ConntrackDefault="empty";if nonempty{out.ConntrackDefault="nonempty"}}
  if e=tx.Commit(ctx);e!=nil{return out,e}
  if s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid correlation work limit")}
  out.Correlation,out.CorrelatedBatches,e=ProcessCorrelation(ctx,conn,ready,spaces,s.BatchLimit,s.CorrelationBatchesPerPass);if e!=nil{return out,e}
  moves,due,blocked,e:=candidateMoves(c,inv,s);if e!=nil{return out,e}
  out.ExpirationDue=due
  out.Blocked=append(out.Blocked,blocked...)
- for _,name:=range inv.Unclassified{out.Blocked=append(out.Blocked,name+": unclassified partition")}
+ out.Blocked=append(out.Blocked,unclassifiedWarnings(inv.Unclassified,defaultName,nonempty)...)
  if e=runScheduledExpirations(ctx,conn,ready,s,spaces,c,inv,&out,time.Time{});e!=nil{return out,e}
  // Bound attempts, not just successful moves. Leave time for ingestion.
  for i,r:=range moves{

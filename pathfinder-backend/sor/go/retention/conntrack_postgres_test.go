@@ -21,6 +21,8 @@ func TestConntrackPostgres(t *testing.T){
  tx,e:=conn.Begin(ctx);if e!=nil{t.Fatal(e)}
  if _,e=tx.Exec(ctx,"SET LOCAL timezone='UTC'; SET LOCAL datestyle='ISO, YMD'");e!=nil{t.Fatal(e)}
  inv,e:=inspectPlacement(ctx,tx,spaces,2048);if e!=nil{t.Fatal(e)}
+ name,nonempty,e:=conntrackDefaultStatus(ctx,tx);if e!=nil||name==""||nonempty{t.Fatal("actual empty fallback status",name,nonempty,e)}
+ if got:=unclassifiedWarnings(inv.Unclassified,name,nonempty);len(got)!=0{t.Fatal("empty fallback incorrectly blocked",got)}
  if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
  var oldest,latest Candidate
  for _,g:=range inv.Candidates{
