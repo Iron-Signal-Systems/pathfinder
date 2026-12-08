@@ -59,10 +59,11 @@ func TestLocalUploadRegistrationCollectorLossClosesConnection(t *testing.T){
  a,b:=net.Pipe();defer b.Close()
  c:=&registeredUploadConn{Conn:a,lease:lease}
  defer c.Close()
+ // Arm the read deadline while both pipe endpoints are still open.
+ if err=b.SetReadDeadline(time.Now().Add(3*time.Second));err!=nil{t.Fatal(err)}
  c.watchLease()
  cancel()
  select{case e:=<-done:if e!=nil{t.Fatal(e)};case <-time.After(time.Second):t.Fatal("server shutdown blocked")}
- if err=b.SetReadDeadline(time.Now().Add(time.Second));err!=nil{t.Fatal(err)}
  var data [1]byte
  if _,err=b.Read(data[:]);err==nil{t.Fatal("network connection survived collector loss")}else if e,ok:=err.(net.Error);ok&&e.Timeout(){t.Fatal("connection did not close promptly")}
  // A new server can accept a fresh lease for the same tuple.
