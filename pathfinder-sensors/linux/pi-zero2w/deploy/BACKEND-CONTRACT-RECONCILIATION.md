@@ -54,3 +54,9 @@ checks typed records during handoff/recovery; health/2 retains its
 existing admitted lifecycle roster. Aggregation defaults are 4096 keys,
 2 MiB of canonical keys per transport, 15-second flush and 300-second
 UTC windows; these are initial configurable limits, not measured maxima.
+
+Cross-branch CI now builds linked active writers, seals canonical records,
+hands the releases into the real shared container pool, exports its actual
+manifest-first wire bytes and tests them using the exact pinned C220 branch
+receiver validator. The Wi-Fi fixture is synthetic canonical data, not a
+claim of native Wi-Fi acquisition. Native acceptance and live A/B are separate.

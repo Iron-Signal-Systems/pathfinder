@@ -17,7 +17,7 @@ func TestWirelessLocalCustody(t *testing.T){
  for _,stream:=range []string{"wifi","bluetooth_classic","bluetooth_le"}{
   t.Run(stream,func(t *testing.T){
    spool,e:=OpenReleaseSpool(filepath.Join(root,"release",stream),"pi-zero2",stream,"1",8<<20);if e!=nil{t.Fatal(e)}
-   cfg:=ActiveConfig{Root:filepath.Join(root,"active",stream),MaxBytes:1<<20,MaxRecords:2,RolloverInterval:time.Minute,SyncInterval:time.Second,LinkReleases:true,RecordTimeOnly:true}
+   cfg:=ActiveConfig{Root:filepath.Join(root,"active",stream),MaxBytes:1<<20,MaxRecords:2,RolloverInterval:time.Minute,SyncInterval:time.Second,ManagedReceipts:true,LinkReleases:true,RecordTimeOnly:true}
    writer,e:=OpenActiveWriter(cfg,spool);if e!=nil{t.Fatal(e)}
    store,e:=NewProducerStore(writer);if e!=nil{t.Fatal(e)}
    if _,e=store.Write([]byte("{}\n"));e==nil{t.Fatal("arbitrary JSON accepted")}

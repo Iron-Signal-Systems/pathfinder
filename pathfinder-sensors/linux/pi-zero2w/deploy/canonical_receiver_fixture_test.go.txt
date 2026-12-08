@@ -1,0 +1,29 @@
+package sensoringest
+
+import(
+ "context"
+ "io"
+ "os"
+ "path/filepath"
+ "testing"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+)
+
+func TestPiCanonicalSenderFixture(t *testing.T){
+ dir:=os.Getenv("PATHFINDER_CANONICAL_FIXTURE_DIR")
+ if dir==""{t.Fatal("fixture directory required")}
+ for _,stream:=range []string{"wifi","bluetooth_classic","bluetooth_le"}{
+  t.Run(stream,func(t *testing.T){
+   f,e:=os.Open(filepath.Join(dir,stream+".wire"));if e!=nil{t.Fatal(e)};defer f.Close()
+   plan,e:=bulk.ReadManifest(f,bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+   if len(plan.Manifest.Members)!=1{t.Fatal(plan)}
+   e=bulk.ReadMemberStreams(f,plan,func(d bulk.Descriptor,r io.Reader)error{
+    if d.Stream!=stream||d.SchemaVersion!="1"{t.Fatalf("wrong stream: %+v",d)}
+    got,e:=ValidateWirelessCandidateMember(context.Background(),d,r,"pi-zero2")
+    if e!=nil{return e}
+    if got.Records!=1||got.Reports!=2||got.FirstNS!=1||got.LastNS!=2{t.Fatalf("wrong summary: %+v",got)}
+    return nil
+   });if e!=nil{t.Fatal(e)}
+  })
+ }
+}

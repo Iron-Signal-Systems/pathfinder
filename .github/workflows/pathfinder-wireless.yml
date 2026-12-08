@@ -68,6 +68,18 @@ jobs:
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
           GOWORK=off go vet ./internal/sender ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
+      - name: Validate actual Pi custody containers against pinned C220 receiver
+        run: |
+          export PATHFINDER_CANONICAL_FIXTURE_DIR="$RUNNER_TEMP/pi-canonical-wire"
+          mkdir "$PATHFINDER_CANONICAL_FIXTURE_DIR"
+          GOWORK=off go test -count=1 ./internal/sender -run '^TestCanonicalWirelessContainerFixture$'
+          git -C "$GITHUB_WORKSPACE" fetch origin 3763742d1870fa0d0c9837c2833f7252900e1704
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$RUNNER_TEMP/c220-authority" 3763742d1870fa0d0c9837c2833f7252900e1704
+          cmp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/record.go" "$RUNNER_TEMP/c220-authority/pathfinder-framework/go/wire/wirelessv1/record.go"
+          cmp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" "$RUNNER_TEMP/c220-authority/pathfinder-framework/go/wire/wirelessv1/validate.go"
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/canonical_receiver_fixture_test.go.txt" "$RUNNER_TEMP/c220-authority/pathfinder-backend/receiver/go/sensoringest/pi_canonical_fixture_test.go"
+          cd "$RUNNER_TEMP/c220-authority/pathfinder-backend/receiver/go"
+          GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
       - name: Build and validate source-pinned managed Pi wireless package
         run: |
           cd "$GITHUB_WORKSPACE"
