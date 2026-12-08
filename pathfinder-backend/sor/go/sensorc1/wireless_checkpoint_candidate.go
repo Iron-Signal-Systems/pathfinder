@@ -56,6 +56,7 @@ func verifyAndCheckpointWirelessCandidate[T w.Facts](ctx context.Context,conn *p
 // the ordinary receiver remains unable to retire wireless custody.
 func verifyAndAuthorizeWirelessCandidate[T w.Facts](ctx context.Context,conn *pgx.Conn,directory,key,state,proofRoot string,sensor LiveSensor,maxRecords int)error{
  if proofRoot==state||proofRoot==directory||strings.HasPrefix(proofRoot,directory+"/")||strings.HasPrefix(directory,proofRoot+"/"){return errors.New("C1 wireless: separate B proof root required")}
+ if e:=sensoringest.CheckWirelessCandidateRoot(directory);e!=nil{return e}
  if e:=sensoringest.CheckVerificationRoot(proofRoot);e!=nil{return e}
  // Pin receipt before verification; verifyAndCheckpoint independently
  // checks it during and after traversal. No A rows are reused.

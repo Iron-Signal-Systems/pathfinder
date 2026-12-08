@@ -58,3 +58,11 @@ func PublishWirelessCandidateVerificationProof(root,key string,r ReadyReceipt)er
  if e:=CheckVerificationRoot(root);e!=nil{return e}
  return publishExactVerificationProof(root,key,r)
 }
+
+// CheckWirelessCandidateRoot is a read-only authority check for the
+// isolated maintenance and B callers. It never opens receiver ownership.
+func CheckWirelessCandidateRoot(root string)error{
+ if e:=CheckVerificationRoot(root);e!=nil{return e}
+ data,e:=readReadyFile(filepath.Join(root,wirelessCandidateMarker),128);if e!=nil{return e}
+ if !bytes.Equal(data,wirelessCandidateBinding){return ErrCustodyCorrupt};return nil
+}

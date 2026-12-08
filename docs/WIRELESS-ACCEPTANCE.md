@@ -34,3 +34,7 @@ Design-stage acceptance only. No production release, hardware capture capability
 12. Old source original outside committed floor: independently proven expired disposition; no resurrection or normal acceptance.
 
 Implementation must turn these into executable Go and PostgreSQL tests with independently authored expected values. No gate is marked passed merely because the design exists.
+
+## Consolidated candidate lifecycle gate
+
+The disposable PostgreSQL whole-original test extends the A/B fixture through the isolated receiver's real immutable proof and tombstone publication, retired replay, bounded maintenance correlation, four-member day expiration, exact floor advancement and dictionary cleanup. The existing sensor-retention command accepts an explicit -wireless-candidate profile on a permanently marked isolated root; this is not the deployed mixed-stream scheduler. The branch is not approved for native installation. Required remaining gates: least-privilege A/B and receiver deployment roles; mixed-stream live admission and dispatch; historical/late source disposition; native M2, Windows, FreeBSD and Linux radio adapters with actual hardware capture and loss telemetry; sustained mixed-stream target and physical populated-cohort movement/reboot acceptance. No fabricated RF reports, inferred identities or simulated benchmark may substitute for these gates.

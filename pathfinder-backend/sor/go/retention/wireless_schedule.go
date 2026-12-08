@@ -25,6 +25,8 @@ func RunWirelessCandidatePass(ctx context.Context,conn *pgx.Conn,ready string,s 
  spaces,e:=s.spaces();if e!=nil{return out,e}
  if ctx==nil||conn==nil||state==nil||s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid wireless pass settings")}
  if _,ok:=ctx.Deadline();!ok{return out,errors.New("bounded wireless pass required")}
+ if state.NextStream<0||state.NextStream>=len(wirelessStreams){return out,errors.New("invalid wireless scheduler cursor")}
+ if e=sensoringest.CheckWirelessCandidateRoot(ready);e!=nil{return out,e}
  out.Provisioned,e=ProvisionWirelessCandidate(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
  // Rotate stream priority between passes; bounded scans and original commits.
  for step:=0;step<len(wirelessStreams)&&out.Correlated<s.CorrelationBatchesPerPass;step++{

@@ -2,6 +2,7 @@ package sensorc1
 
 import(
  "context"
+ "bytes"
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
@@ -11,6 +12,8 @@ import(
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
  "github.com/jackc/pgx/v5"
 )
@@ -70,4 +73,50 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  exec("UPDATE pathfinder.sensor_wifi_observation SET report_count=3001 WHERE source_ordinal=1")
  if _,e=verifyWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,1);e==nil{t.Fatal("B accepted modified evidence")}
  if e=verifyAndCheckpointWirelessCandidate[w.WiFiFacts](ctx,c,dir,key,state,sensor,1);e==nil{t.Fatal("checkpoint bypassed fresh B verification")}
+ // Restore the one deliberately corrupted fixture value. Create a real
+ // isolated receiver root and preserve another valid original with a
+ // different stable ID and an exact BSSID/SSID claim.
+ exec("UPDATE pathfinder.sensor_wifi_observation SET report_count=3000 WHERE source_ordinal=1")
+ root,proof:=t.TempDir(),t.TempDir()
+ for _,d:=range []string{root,proof}{if e=os.Chmod(d,0750);e!=nil{t.Fatal(e)}}
+ receiver,e:=sensoringest.OpenWirelessCandidateCustody(root);if e!=nil{t.Fatal(e)}
+ // A's original receipt remains in dir; recreate it in the actual
+ // isolated receiver before verifying and retiring it there. Use the
+ // exact existing receipt bytes (the original fixture timestamp).
+ m,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
+ for _,suffix:=range []string{".ndjson",".ready.json",".receipt.json"}{
+  body,e:=os.ReadFile(filepath.Join(dir,key+suffix));if e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(filepath.Join(root,key+suffix),body,0440);e!=nil{t.Fatal(e)}
+ }
+ if e=verifyAndAuthorizeWirelessCandidate[w.WiFiFacts](ctx,c,root,key,state,proof,sensor,1);e!=nil{t.Fatal(e)}
+ if n,e:=receiver.ReapVerified(proof);e!=nil||n!=1{t.Fatal(n,e)}
+ if retired,e:=sensoringest.ReadRetiredReceipt(root,key);e!=nil||retired!=m{t.Fatal("retired receipt changed",e)}
+ bssid,ssid:="02:11:22:33:44:55","4c6162"
+ r.Facts.BSSID=&bssid;r.Facts.SSIDHex=&ssid
+ r.FirstNS=5;r.LastNS=6;r.Count=3000
+ line,e:=w.Encode(r);if e!=nil{t.Fatal(e)}
+ payload:=append(line,'\n');sum:=sha256.Sum256(payload);digest:=hex.EncodeToString(sum[:])
+ d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"wifi",SchemaVersion:"1",BatchID:"correlation-original",PayloadSHA256:digest,PayloadBytes:len(payload),RecordCount:1,Encoding:"identity",EncodedSHA256:digest,EncodedBytes:len(payload)}
+ if _,e=receiver.PreserveWirelessCandidate(ctx,d,bytes.NewReader(payload));e!=nil{t.Fatal(e)}
+ k,e:=sensoringest.ReadyKey(d.SensorID,sensoringest.Stream(d.Stream),d.BatchID);if e!=nil{t.Fatal(e)}
+ if e=verifyAndAuthorizeWirelessCandidate[w.WiFiFacts](ctx,c,root,k,state,proof,sensor,1);e==nil{t.Fatal("proof before A")}
+ if replay,e:=commitWirelessOriginalCandidate[w.WiFiFacts](ctx,c,root,k,sensor,1);e!=nil||replay{t.Fatal(replay,e)}
+ if e=verifyAndAuthorizeWirelessCandidate[w.WiFiFacts](ctx,c,root,k,state,proof,sensor,1);e!=nil{t.Fatal(e)}
+ if n,e:=receiver.ReapVerified(proof);e!=nil||n!=1{t.Fatal(n,e)}
+ // Complete the four-member historical day (no historical recreation
+ // in the normal provisioner). The other source streams are empty.
+ exec("CREATE TABLE pathfinder.sensor_classic_original_fixture PARTITION OF pathfinder.sensor_bt_classic_observation FOR VALUES FROM ('1970-01-01') TO ('1970-01-02')")
+ exec("CREATE TABLE pathfinder.sensor_ble_original_fixture PARTITION OF pathfinder.sensor_ble_observation FOR VALUES FROM ('1970-01-01') TO ('1970-01-02')")
+ exec("CREATE TABLE pathfinder_correlation.wireless_original_hourly_fixture PARTITION OF pathfinder_correlation.wireless_hourly_relationship FOR VALUES FROM ('1970-01-01') TO ('1970-01-02')")
+ settings:=retention.MaintenanceSettings{Policy:retention.Policy{FastDays:2,WarmCutoffDays:7,ColdExpirationEnabled:true,ColdExpirationDays:90},FastSpace:"pg_default",WarmSpace:"pf_wireless_ci_warm",ColdSpace:"pf_wireless_ci_cold",AheadDays:0,MaxMovesPerPass:1,MaxExpirationsPerPass:0,BatchLimit:100,CorrelationBatchesPerPass:10}
+ var maintenance retention.WirelessMaintenanceState
+ report,e:=retention.RunWirelessCandidatePass(ctx,c,root,settings,&maintenance);if e!=nil||report.Correlated!=2||report.SourceRecords!=3||report.RelationshipSightings!=3000{t.Fatal(report,e)}
+ var total int64
+ if e=c.QueryRow(ctx,"SELECT coalesce(sum(report_count),0)::bigint FROM pathfinder_correlation.wireless_hourly_relationship").Scan(&total);e!=nil||total!=3000{t.Fatal(total,e)}
+ settings.MaxExpirationsPerPass=1
+ report,e=retention.RunWirelessCandidatePass(ctx,c,root,settings,&maintenance);if e!=nil||report.Correlated!=0||report.Expired!=1{t.Fatal(report,e)}
+ if e=c.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder.sensor_wifi_observation),(SELECT count(*) FROM pathfinder_correlation.wireless_hourly_relationship),(SELECT count(*) FROM pathfinder_correlation.wireless_batch_coverage)").Scan(&obs,&total,&complete);e!=nil||obs!=0||total!=0||complete!=2{t.Fatal(obs,total,complete,e)}
+ if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_retention_floor WHERE stream IN ('wifi','bluetooth_classic','bluetooth_le') AND admitted_from='1970-01-02 00:00:00+00'").Scan(&count);e!=nil||count!=3{t.Fatal(count,e)}
+ if e=c.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder.sensor_wifi_fact)+(SELECT count(*) FROM pathfinder_correlation.wireless_relationship)").Scan(&count);e!=nil||count!=0{t.Fatal("unreferenced dictionaries retained",count,e)}
+ if got,e:=receiver.PreserveWirelessCandidate(ctx,d,bytes.NewReader(payload));e!=nil||!got.AlreadyPreserved{t.Fatal("retired replay after expiry",got,e)}
 }
