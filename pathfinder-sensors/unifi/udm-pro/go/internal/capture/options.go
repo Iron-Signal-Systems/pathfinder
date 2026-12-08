@@ -1,9 +1,16 @@
 package capture
 
-import "io"
+import (
+ "io"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/interfaces"
+)
 
 // Options controls live observation capture.
 type Options struct {
+ // Dynamic opts into supervised native Ethernet interfaces. The managed
+ // deployment remains fixed until sender-owned exclusion is integrated.
+ Dynamic *interfaces.SupervisorConfig
+ WorkerEvent func(interfaces.WorkerEvent)
  SelfExclusions []SelfExclusion
 	// ObservationSchema is empty/5, 6, or 7 (candidate diagnostic output).
  // Promiscuous requests socket-scoped AF_PACKET membership, not global interface mutation.

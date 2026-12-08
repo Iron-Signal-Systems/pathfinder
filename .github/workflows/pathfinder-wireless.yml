@@ -37,6 +37,9 @@ jobs:
           sudo -n env GOWORK=off "$(command -v go)" test -race ./internal/interfaces -run '^TestCaptureInventoryNative$'
           GOWORK=off go test -race -count=5 ./internal/interfaces -run '^TestCaptureSupervisor'
           GOWORK=off go vet ./internal/interfaces ./cmd/pathfinder-interface-probe
+          GOWORK=off go test -race ./internal/capture
+          GOWORK=off go vet ./internal/capture
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sensor-dynamic-arm64" ./cmd/pathfinder-sensor
       - name: Build standalone diagnostic for Pi
         run: |
           set -eu

@@ -43,7 +43,7 @@ type supervisor struct{
  workers map[int]*workerHandle
 }
 
-func(c SupervisorConfig)validate()error{
+func(c SupervisorConfig)Validate()error{
  if c.PollInterval<100*time.Millisecond||c.PollInterval>time.Hour||c.StopTimeout<time.Second||c.StopTimeout>time.Minute||c.MaxWorkers<1||c.MaxWorkers>4096{return errors.New("invalid capture supervisor configuration")}
  return nil
 }
@@ -52,7 +52,7 @@ func(c SupervisorConfig)validate()error{
 // failure does not terminate peers. Inventory failures retain existing workers
 // but report unknown coverage. Retiring workers occupy slots until they exit.
 func SuperviseEthernet(ctx context.Context,c SupervisorConfig,inventory InventoryFunc,run WorkerFunc,report func(WorkerEvent))error{
- if err:=c.validate();err!=nil{return err}
+ if err:=c.Validate();err!=nil{return err}
  if inventory==nil||run==nil||report==nil{return errors.New("missing capture supervisor function")}
  s:=supervisor{config:c,inventory:inventory,run:run,report:report,workers:make(map[int]*workerHandle)}
  timer:=time.NewTimer(c.PollInterval)

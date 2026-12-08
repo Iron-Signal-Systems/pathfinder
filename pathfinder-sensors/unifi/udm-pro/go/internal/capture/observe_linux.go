@@ -73,7 +73,8 @@ func Observe(parent context.Context, options Options) error {
   if _,ok:=options.Output.(nativeObservationWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
   if _,ok:=options.Output.(nativeObservationGroupWriter);ok&&!v7ok{return fmt.Errorf("V7 candidate cannot write to V6-only custody")}
  }
-	if len(options.Interfaces) == 0 {
+	if err:=validateInterfaceMode(options);err!=nil{return err}
+ if len(options.Interfaces) == 0 && options.Dynamic==nil {
 		return fmt.Errorf("at least one --interface is required")
 	}
 	if options.Output == nil {
@@ -95,17 +96,20 @@ func Observe(parent context.Context, options Options) error {
  exclusions, err := CompileSelfExclusions(options.SelfExclusions, options.Interfaces)
  if err != nil { return err }
 
+ var byName map[string]interfaces.Interface
+ var selected []interfaces.Interface
+ if options.Dynamic==nil{
 	discovered, err := interfaces.Discover()
 	if err != nil {
 		return fmt.Errorf("discover interfaces: %w", err)
 	}
 
-	byName := make(map[string]interfaces.Interface, len(discovered))
+	byName = make(map[string]interfaces.Interface, len(discovered))
 	for _, networkInterface := range discovered {
 		byName[networkInterface.Name] = networkInterface
 	}
 
-	selected := make([]interfaces.Interface, 0, len(options.Interfaces))
+	selected = make([]interfaces.Interface, 0, len(options.Interfaces))
 	seen := make(map[string]struct{}, len(options.Interfaces))
 	for _, name := range options.Interfaces {
 		if _, duplicate := seen[name]; duplicate {
@@ -120,6 +124,8 @@ func Observe(parent context.Context, options Options) error {
 		selected = append(selected, networkInterface)
 	}
 
+
+ }
 	sensorID, err := os.Hostname()
 	if err != nil || sensorID == "" {
 		sensorID = observation.ValueNotKnown
@@ -131,9 +137,18 @@ func Observe(parent context.Context, options Options) error {
 	observations := make(chan capturedObservation, options.ObservationQueue)
  options.Metrics.setQueueDepth(func()int{return len(observations)})
  defer options.Metrics.setQueueDepth(nil)
-	errorsCh := make(chan error, len(selected))
-
-	var captureWG sync.WaitGroup
+ errorsCh := make(chan error, max(1,len(selected)))
+ // A supervisor shutdown failure may leave a worker alive. In that case
+ // never close its queue; return an explicit fatal error instead.
+ fatalCapture:=make(chan error,1)
+ if options.Dynamic!=nil{
+  go func(){
+   err:=observeDynamic(ctx,options,sensorID,native,candidate,observations)
+   if err!=nil{fatalCapture<-err;return}
+   close(observations)
+  }()
+ }else{
+var captureWG sync.WaitGroup
 	for _, networkInterface := range selected {
 		networkInterface := networkInterface
 		captureWG.Add(1)
@@ -157,6 +172,7 @@ func Observe(parent context.Context, options Options) error {
 		captureWG.Wait()
 		close(observations)
 	}()
+ }
 
 	count := 0
 	parentDone := parent.Done()
@@ -177,6 +193,11 @@ func Observe(parent context.Context, options Options) error {
 			parentDone = nil
 			cancel()
 
+        case err:=<-fatalCapture:
+            cancel()
+            // The queue may still have producers; do not close it.
+            // Report the failure instead of asserting complete shutdown.
+            return errors.Join(resultErr,err)
 		case err := <-errorsCh:
 			if err != nil && resultErr == nil {
 				resultErr = err
@@ -185,6 +206,9 @@ func Observe(parent context.Context, options Options) error {
 
 		case captured, ok := <-observations:
 			if !ok {
+                // Workers may have enqueued their last error before the
+                // queue closed. Do not let channel selection hide it.
+                select{case err:=<-errorsCh:if resultErr==nil{resultErr=err};default:}
 				if resultErr != nil {
 					return resultErr
 				}
@@ -281,8 +305,10 @@ func captureInterface(
     exclusions []SelfExclusion,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
+ dynamic ...bool,
 ) {
-	protocol := int(hostToNetworkShort(syscall.ETH_P_ALL))
+	hotplug:=len(dynamic)>0&&dynamic[0]
+ protocol := int(hostToNetworkShort(syscall.ETH_P_ALL))
 	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW, protocol)
 	if err != nil {
 		sendError(ctx, errorsCh, fmt.Errorf("open raw socket on %s: %w", networkInterface.Name, err))
@@ -485,7 +511,15 @@ func captureInterface(
         case observations <- captured:
         default:
             blocked:=time.Now()
-            observations <- captured
+            if hotplug{
+                select{
+                case observations<-captured:
+                case <-ctx.Done():
+                    metrics.addQueueBlocked(time.Since(blocked))
+                    metrics.addDiscarded()
+                    return
+                }
+            }else{observations<-captured}
             metrics.addQueueBlocked(time.Since(blocked))
         }
 		metrics.addQueued(networkInterface.Name, len(observations))
