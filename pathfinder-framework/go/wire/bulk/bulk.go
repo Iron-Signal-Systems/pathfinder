@@ -58,12 +58,17 @@ type Plan struct{
 func digest(s string)bool{
  b,e:=hex.DecodeString(s);return e==nil&&len(b)==32&&hex.EncodeToString(b)==s
 }
+// IsWirelessStream identifies the reserved wireless framing roster only.
+// Recognition is not permission to deliver or admit an original.
+func IsWirelessStream(s string)bool{
+ switch s{case "wifi","bluetooth_classic","bluetooth_le":return true;default:return false}
+}
 func(d Descriptor) validate()error{
  valid:=false
  switch d.Stream{
  // Framing support is not receiver admission; the receiver must validate every record.
  case "observations":valid=d.SchemaVersion=="5"||d.SchemaVersion=="6"||d.SchemaVersion=="7"
- case "conntrack","identity":valid=d.SchemaVersion=="1"
+ case "conntrack","identity","wifi","bluetooth_classic","bluetooth_le":valid=d.SchemaVersion=="1"
  case "health":valid=d.SchemaVersion=="2"
  }
  if !valid||!identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
