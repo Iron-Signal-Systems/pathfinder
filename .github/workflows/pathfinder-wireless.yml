@@ -7,12 +7,14 @@ on:
       - 'docs/WIRELESS-*.md'
       - 'pathfinder-backend/docs/WIRELESS-*.md'
       - 'pathfinder-backend/sor/sql/wireless-*.sql'
+      - 'pathfinder-backend/sor/go/wirelesssor/**'
       - '.github/workflows/pathfinder-wireless.yml'
   pull_request:
     branches: [main]
     paths:
       - 'pathfinder-framework/go/wire/wirelessv1/**'
       - 'pathfinder-backend/sor/sql/wireless-*.sql'
+      - 'pathfinder-backend/sor/go/wirelesssor/**'
       - '.github/workflows/pathfinder-wireless.yml'
 permissions:
   contents: read
@@ -36,17 +38,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
       - name: Typed schema in disposable SoR (no live admission)
         run: |
           set -eu
-          docker run -d --name wireless-pg18 -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
+          docker run -d -p 127.0.0.1:55432:5432 --name wireless-pg18 -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
           trap 'docker rm -f wireless-pg18 >/dev/null' EXIT
           pg() { docker exec -i wireless-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
           for i in $(seq 1 60); do
             if pg -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then break; fi
             sleep 1
           done
-          pg -c 'CREATE SCHEMA pathfinder; CREATE SCHEMA pathfinder_correlation;'
+          pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder; CREATE SCHEMA pathfinder_correlation;'
           for version in 0008 0009 0010; do
             set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
             test "$#" -eq 1 && test -f "$1"
@@ -55,3 +61,6 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/wireless-v1-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc "SELECT count(*) FROM pathfinder.sensor_batch" | grep -qx 0
+          cd pathfinder-backend/sor/go
+          go vet ./wirelesssor
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
