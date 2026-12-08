@@ -92,3 +92,31 @@ deleting either custody root. Reconcile the newest authenticated CRL
 checkpoint before restarting either older sender generation; never
 roll back revocation state. Pending candidate custody remains preserved
 and requires a later compatible sender to deliver it.
+
+## Explicit cutover commands
+After backend admission and native preflight, run:
+```
+sudo sh /var/lib/pathfinder-pi-wireless/cutover-wireless.sh I_VERIFIED_WIRELESS_BACKEND_READY
+```
+This requires the old V7 pair active, gracefully stops its collector, and
+checks fresh invocation-specific sender telemetry for a bounded 10-minute
+drain. It requires a clean final sender snapshot and imports the latest
+authenticated advancing CRL checkpoint before starting the candidate.
+Failure stops the sequence; review the printed state and do not rerun
+blindly. Both custody roots remain intact. No reboot or boot changes.
+
+After native four-stream delivery and backend A/B acceptance:
+```
+sudo sh /var/lib/pathfinder-pi-wireless/activate-wireless-boot.sh I_VERIFIED_PI_WIRELESS_END_TO_END
+```
+This disables V7 boot entries and adds static candidate units to
+multi-user.target. Reboot acceptance is a separate test.
+
+For rollback, inspect and drain the candidate where possible, then:
+```
+sudo sh /var/lib/pathfinder-pi-wireless/rollback-wireless.sh I_APPROVE_WIRELESS_ROLLBACK
+```
+The script stops the candidate, imports its authenticated advancing CRL
+checkpoint into the old configuration, restores V7 boot and runtime,
+and leaves pending candidate custody untouched. Any CRL validation
+failure blocks restart; resolve revocation state before proceeding.

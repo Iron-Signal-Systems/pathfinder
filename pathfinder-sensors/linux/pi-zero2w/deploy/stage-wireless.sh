@@ -18,7 +18,7 @@ stage=$(mktemp -d /var/lib/.pathfinder-pi-wireless.XXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/bin" "$stage/config" "$stage/units" "$stage/pki-state" "$stage/custody"
 # Copy a fixed roster; do not run a checksum manifest with arbitrary paths.
-files='BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/pathfinder-sensor bin/pathfinder-sender config/producer-wireless.example.json config/sender-wireless.example.json units/pathfinder-pi-wireless-sensor.service units/pathfinder-pi-wireless-sender.service prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh'
+files='BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/pathfinder-sensor bin/pathfinder-sender config/producer-wireless.example.json config/sender-wireless.example.json units/pathfinder-pi-wireless-sensor.service units/pathfinder-pi-wireless-sender.service prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh'
 for f in $files SHA256SUMS; do
  [ -f "$pkg/$f" ] && [ ! -L "$pkg/$f" ]
  install -m 0600 "$pkg/$f" "$stage/$f"

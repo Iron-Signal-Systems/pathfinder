@@ -93,3 +93,24 @@ for bad in ("sensor_id","root","min_free_bytes"):
     except ValueError: pass
     else: raise AssertionError("site mismatch accepted")
 print("PI WIRELESS SITE DERIVATION PASS")
+
+spec=importlib.util.spec_from_file_location("wireless_drain",p/"wireless-drain.py")
+drain=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(drain)
+import datetime as dt
+after=dt.datetime(2026,12,8,tzinfo=dt.timezone.utc)
+lane=dict(stream="observations", release_batches=0,release_bytes=0,pending_batches=0,pending_records=0,pending_encoded_bytes=0)
+snapshot=dict(observed_at="2026-12-08T00:00:01Z", snapshot_complete=True, final=False, lanes=[lane,dict(lane,stream="health")],containers=dict(pending=0,acks=0,wire_bytes=0,logical_bytes=0,reserved_bytes=0))
+assert drain.drained(snapshot,["observations","health"],after)
+assert not drain.drained(snapshot,["observations","health"],after,True)
+for field in ("release_batches","pending_records"):
+    bad=copy.deepcopy(snapshot)
+    bad["lanes"][0][field]=1
+    assert not drain.drained(bad,["observations","health"],after)
+bad=copy.deepcopy(snapshot)
+bad["containers"]["acks"]=1
+assert not drain.drained(bad,["observations","health"],after)
+assert not drain.drained(snapshot,["wifi","bluetooth"],after)
+assert not drain.drained(snapshot,["observations","health"],after+dt.timedelta(seconds=2))
+assert drain.latest(["not json",json.dumps(snapshot)])==snapshot
+print("PI WIRELESS CUTOVER DRAIN PASS")

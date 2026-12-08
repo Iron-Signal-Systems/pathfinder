@@ -52,6 +52,7 @@ func run(args []string)error{
  flags:=flag.NewFlagSet("pathfinder-sender",flag.ContinueOnError)
  path:=flags.String("config","","sender JSON configuration")
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
+ importCRL:=flags.String("import-crl-checkpoint","","offline import of an authenticated advancing CRL checkpoint; no custody or network")
  check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
  migrate:=flags.Bool("migrate-container-pool",false,"offline resumable legacy pool conversion; no network or producer stop")
  enableWireless:=flags.Bool("enable-wireless-bulk",false,"explicit candidate wireless bulk delivery")
@@ -68,6 +69,14 @@ func run(args []string)error{
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("sender sensor ID must match current hostname")}
  if *producerPath!=""{if err=verifyProducerConfig(c,*producerPath);err!=nil{return err}}
+ if *importCRL!=""{
+  if *check||*migrate||!validPath(*importCRL)||*importCRL==c.CRLCheckpoint||*expectedRoot==""||*producerPath==""{return errors.New("invalid offline CRL import policy")}
+  raw,err:=readCredential(*importCRL,true);if err!=nil{return err}
+  generation,err:=loadGeneration(c,raw);if err!=nil{return err};defer generation.close()
+  if err=checkpointCRL(c.CRLCheckpoint,generation,false);err!=nil{return err}
+  fmt.Fprintln(os.Stderr,"PATHFINDER_CRL_HANDOVER_PASS network=false custody=false")
+  return nil
+ }
  client:=&credentialManager{config:c,checkOnly:*check}
  if !*migrate{if err=client.refresh();err!=nil{
   if *check||c.CRLSourceURL==""{return err}
