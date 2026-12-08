@@ -47,10 +47,18 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  z,e:=w.Encode(r);if e!=nil{t.Fatal(e)}
  raw:=append(append(append([]byte{},a...),'\n'),z...);raw=append(raw,'\n')
  dir:=t.TempDir();key,_:=wirelessOriginalFixture(t,dir,"original",raw,2,1,4)
+ state:=t.TempDir();if e=os.Chmod(state,0700);e!=nil{t.Fatal(e)}
+ checkpoint:=filepath.Join(state,key+wirelessCandidateSuffix)
+ if e=verifyAndCheckpointWirelessCandidate[w.WiFiFacts](ctx,c,dir,key,state,sensor,1);e==nil{t.Fatal("checkpoint before A")}
+ if _,e=os.Stat(checkpoint);!os.IsNotExist(e){t.Fatal("checkpoint created before verification",e)}
  if _,e=verifyWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,1);e==nil{t.Fatal("B accepted before A")}
  if replay,e:=commitWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,1);e!=nil||replay{t.Fatal(replay,e)}
  if replay,e:=commitWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,1);e!=nil||!replay{t.Fatal(replay,e)}
  if _,e=verifyWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,2);e!=nil{t.Fatal(e)}
+ if e=verifyAndCheckpointWirelessCandidate[w.WiFiFacts](ctx,c,dir,key,state,sensor,2);e!=nil{t.Fatal(e)}
+ if e=verifyAndCheckpointWirelessCandidate[w.WiFiFacts](ctx,c,dir,key,state,sensor,1);e!=nil{t.Fatal("checkpoint replay",e)}
+ info,e:=os.Stat(checkpoint);if e!=nil||info.Mode().Perm()!=0600||info.Size()!=65{t.Fatal("checkpoint not durable format",e)}
+ if _,e=os.Stat(filepath.Join(state,key+sensoringest.VerifiedSuffix));!os.IsNotExist(e){t.Fatal("candidate published retirement proof",e)}
  var obs,facts,complete int64
  if e=c.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder.sensor_wifi_observation),(SELECT count(*) FROM pathfinder.sensor_wifi_fact),(SELECT count(*) FROM pathfinder.sensor_batch_index_completion)").Scan(&obs,&facts,&complete);e!=nil||obs!=2||facts!=1||complete!=1{t.Fatal(obs,facts,complete,e)}
  // First source window has already reached SQL when the final canonical
@@ -61,4 +69,5 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if e=c.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder.sensor_batch),(SELECT count(*) FROM pathfinder.sensor_wifi_observation),(SELECT count(*) FROM pathfinder.sensor_batch_index_completion)").Scan(&count,&obs,&complete);e!=nil||count!=1||obs!=2||complete!=1{t.Fatal("partial original survived",count,obs,complete,e)}
  exec("UPDATE pathfinder.sensor_wifi_observation SET report_count=3001 WHERE source_ordinal=1")
  if _,e=verifyWirelessOriginalCandidate[w.WiFiFacts](ctx,c,dir,key,sensor,1);e==nil{t.Fatal("B accepted modified evidence")}
+ if e=verifyAndCheckpointWirelessCandidate[w.WiFiFacts](ctx,c,dir,key,state,sensor,1);e==nil{t.Fatal("checkpoint bypassed fresh B verification")}
 }
