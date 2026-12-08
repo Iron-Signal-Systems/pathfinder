@@ -27,7 +27,12 @@ type sockaddrHCI struct {Family,Device,Channel uint16}
 // management command, changes radio state, or starts/stops discovery.
 // A separate authorized BlueZ discovery session supplies discovery events.
 // Socket errors are returned; statistics are not RF loss measurements.
-func Listen(ctx context.Context,controller uint16,emit func(Discovery)error)(s Stats,err error){
+func Listen(ctx context.Context,controller uint16,emit func(Discovery)error)(Stats,error){
+ return ListenReady(ctx,controller,nil,emit)
+}
+
+// ListenReady signals readiness only after the socket is configured.
+func ListenReady(ctx context.Context,controller uint16,ready func(),emit func(Discovery)error)(s Stats,err error){
  if emit==nil{return s,errors.New("missing discovery sink")}
  fd,err:=syscall.Socket(31,syscall.SOCK_RAW|syscall.SOCK_CLOEXEC,1)
  if err!=nil{return s,fmt.Errorf("Bluetooth management socket: %w",err)}
@@ -39,14 +44,19 @@ func Listen(ctx context.Context,controller uint16,emit func(Discovery)error)(s S
  tv:=syscall.NsecToTimeval(int64(250*time.Millisecond))
  if err=syscall.SetsockoptTimeval(fd,syscall.SOL_SOCKET,syscall.SO_RCVTIMEO,&tv);err!=nil{return s,err}
  buf:=make([]byte,MaxDatagram)
+ if ready!=nil{ready()}
  for {
   if ctx.Err()!=nil{return s,nil}
-  n,_,flags,_,e:=syscall.Recvmsg(fd,buf,nil,0)
+  // No source sockaddr: Go syscall does not decode sockaddr_hci.
+  // MSG_TRUNC returns the full datagram length on supported sockets.
+  nr,_,e:=syscall.Syscall6(syscall.SYS_RECVFROM,uintptr(fd),uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)),syscall.MSG_TRUNC,0,0)
+  runtime.KeepAlive(buf)
+  n:=int(nr)
   at:=time.Now()
   if e==syscall.EAGAIN||e==syscall.EINTR{continue}
-  if e!=nil{return s,fmt.Errorf("Bluetooth management receive: %w",e)}
+  if e!=0{return s,fmt.Errorf("Bluetooth management receive: %w",e)}
   s.Datagrams++
-  if flags&syscall.MSG_TRUNC!=0||n>len(buf){s.Truncated++;continue}
+  if n>len(buf){s.Truncated++;continue}
   d,e:=Decode(buf[:n],at)
   if e!=nil{s.Malformed++;continue}
   if d==nil{s.Unrelated++;continue}
