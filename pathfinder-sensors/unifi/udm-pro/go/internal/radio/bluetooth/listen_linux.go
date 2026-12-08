@@ -49,12 +49,12 @@ func ListenReady(ctx context.Context,controller uint16,ready func(),emit func(Di
   if ctx.Err()!=nil{return s,nil}
   // No source sockaddr: Go syscall does not decode sockaddr_hci.
   // MSG_TRUNC returns the full datagram length on supported sockets.
-  nr,_,e:=syscall.Syscall6(syscall.SYS_RECVFROM,uintptr(fd),uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)),syscall.MSG_TRUNC,0,0)
+  nr,_,receiveErrno:=syscall.Syscall6(syscall.SYS_RECVFROM,uintptr(fd),uintptr(unsafe.Pointer(&buf[0])),uintptr(len(buf)),syscall.MSG_TRUNC,0,0)
   runtime.KeepAlive(buf)
   n:=int(nr)
   at:=time.Now()
-  if e==syscall.EAGAIN||e==syscall.EINTR{continue}
-  if e!=0{return s,fmt.Errorf("Bluetooth management receive: %w",e)}
+  if receiveErrno==syscall.EAGAIN||receiveErrno==syscall.EINTR{continue}
+  if receiveErrno!=0{return s,fmt.Errorf("Bluetooth management receive: %w",receiveErrno)}
   s.Datagrams++
   if n>len(buf){s.Truncated++;continue}
   d,e:=Decode(buf[:n],at)

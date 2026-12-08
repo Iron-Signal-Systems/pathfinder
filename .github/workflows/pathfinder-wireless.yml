@@ -1,0 +1,44 @@
+name: Pathfinder wireless diagnostic
+on:
+  push:
+    branches: [dev/sensor-wireless-20261208]
+    paths: ['pathfinder-sensors/**', '.github/workflows/pathfinder-wireless.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bluetooth:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Decoder tests and static checks
+        run: |
+          GOWORK=off go test -count=1 -v ./internal/radio/bluetooth
+          GOWORK=off go test -race ./internal/radio/bluetooth
+          GOWORK=off go vet ./internal/radio/bluetooth ./cmd/pathfinder-bluetooth-probe
+          GOWORK=off go test -run '^$' -fuzz FuzzDecode -fuzztime=10s ./internal/radio/bluetooth
+      - name: Build standalone diagnostic for Pi
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
+          mkdir "$stage"
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$stage/pathfinder-bluetooth-probe" ./cmd/pathfinder-bluetooth-probe
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-amd64" ./cmd/pathfinder-bluetooth-probe
+          sh -n "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh"
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh" "$stage/"
+          printf 'SOURCE_COMMIT=%s\nTARGET=linux/arm64\nDIAGNOSTIC_ONLY=true\n' "$GITHUB_SHA" > "$stage/BUILD-INFO"
+          cd "$stage"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-wireless-probe-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-wireless-probe/
+          if-no-files-found: error
