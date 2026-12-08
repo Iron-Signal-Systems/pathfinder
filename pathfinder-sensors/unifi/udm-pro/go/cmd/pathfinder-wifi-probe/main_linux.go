@@ -9,6 +9,8 @@ import (
  "fmt"
  "net"
  "os"
+ "os/signal"
+ "syscall"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/radio/wifi"
@@ -18,31 +20,25 @@ func run()error{
  name:=flag.String("interface","","wireless interface to inspect")
  seconds:=flag.Int("seconds",15,"per-operation timeout")
  passive:=flag.Bool("passive-scan",false,"explicitly request passive scan before cache dump")
+ cycles:=flag.Uint64("cycles",1,"bounded number of acquisition cycles")
+ interval:=flag.Int("interval-seconds",60,"delay between completed cycles")
  flag.Parse()
- if *name==""||*seconds<1||*seconds>60||flag.NArg()!=0{return fmt.Errorf("invalid diagnostic configuration")}
- iface,err:=net.InterfaceByName(*name)
- if err!=nil{return err}
- if *passive{
-  scanCtx,scanCancel:=context.WithTimeout(context.Background(),time.Duration(*seconds)*time.Second)
-  scan,err:=wifi.PassiveScan(scanCtx,uint32(iface.Index))
-  scanCancel()
-  result,_:=json.Marshal(scan)
-  fmt.Printf("PATHFINDER_WIFI_SCAN_PROBE_STATS %s\n",result)
-  if err!=nil{return err}
- }
- ctx,cancel:=context.WithTimeout(context.Background(),time.Duration(*seconds)*time.Second)
- defer cancel()
- var signal,age,boot,ies,malformed uint64
- s,err:=wifi.ReadCache(ctx,uint32(iface.Index),func(b wifi.BSS)error{
-  if b.SignalMBM!=nil||b.SignalUnspecified!=nil{signal++}
-  if b.SeenMSAgo!=nil{age++}
-  if b.LastSeenBootNS!=nil{boot++}
-  if b.InformationElements!=nil||b.BeaconElements!=nil{ies++}
-  if b.InformationElements!=nil&&b.InformationElements.State!="complete"||b.BeaconElements!=nil&&b.BeaconElements.State!="complete"{malformed++}
+ if *name==""||*seconds<1||*seconds>60||*cycles<1||*cycles>60||*interval<1||*interval>3600||flag.NArg()!=0{return fmt.Errorf("invalid diagnostic configuration")}
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ s:=wifi.Schedule{Interval:time.Duration(*interval)*time.Second,OperationTimeout:time.Duration(*seconds)*time.Second,Passive:*passive,MaxCycles:*cycles}
+ var completed,failed uint64
+ err:=s.Run(ctx,func()(uint32,error){
+  iface,err:=net.InterfaceByName(*name);if err!=nil{return 0,err};return uint32(iface.Index),nil
+ },wifi.PassiveScan,wifi.ReadCache,func(c wifi.Cycle)error{
+  b,e:=json.Marshal(c);if e!=nil{return e}
+  if _,e=fmt.Printf("PATHFINDER_WIFI_CYCLE %s\n",b);e!=nil{return e}
+  completed++
+  if c.ScanError!=""||c.DumpError!=""||!c.Dump.Complete{failed++}
   return nil
  })
- result,_:=json.Marshal(map[string]interface{}{"dump":s,"signal_entries":signal,"age_entries":age,"boot_time_entries":boot,"ie_entries":ies,"malformed_ie_entries":malformed,"scan_requested":*passive,"cache_entries_are_independent_sightings":false})
- fmt.Printf("PATHFINDER_WIFI_CACHE_PROBE_STATS %s\n",result)
- return err
+ fmt.Printf("PATHFINDER_WIFI_SUMMARY cycles=%d failed=%d cancelled=%t\n",completed,failed,ctx.Err()!=nil)
+ if err!=nil{return err}
+ if failed!=0||completed!=*cycles{return fmt.Errorf("Wi-Fi diagnostic incomplete or failed")}
+ return nil
 }
 func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}
