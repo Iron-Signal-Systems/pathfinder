@@ -51,6 +51,9 @@ jobs:
           GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
           GOWORK=off go test ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
           GOWORK=off go test -race ./internal/sender -run '^TestWirelessLocalCustody$'
+          GOWORK=off go test -race ./internal/radio/radioproducer
+          GOWORK=off go vet ./internal/radio/radioproducer
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
           GOWORK=off go vet ./internal/sender ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
       - name: Build standalone diagnostic for Pi
