@@ -41,7 +41,7 @@ Source: `pathfinder-backend/sor/sql/wireless-candidate-admission.sql` and `wire/
 | `beacon_values` | `bytea[]` | Nullable | Ordered beacon element payloads. |
 | `stream` | `text` | Required | Fixed stream family, composite foreign key member. |
 
-Primary key `record_id`, unique `(batch_id,record_ordinal)`, composite FK `(batch_id,sensor_id,stream)` to `sensor_batch`. Sensor/time index supports bounded evidence queries. Schema and record type are fixed by the stream contract.
+Primary key `(record_id,observed_at)`, unique `(batch_id,record_ordinal,observed_at)`, composite FK `(batch_id,sensor_id,stream)` to `sensor_batch`. Sensor/time index supports bounded evidence queries. Schema and record type are fixed by the stream contract.
 
 ## `pathfinder.sensor_bluetooth_discovery`
 
@@ -71,8 +71,8 @@ Primary key `record_id`, unique `(batch_id,record_ordinal)`, composite FK `(batc
 | `element_values` | `bytea[]` | Required | Ordered EIR payload bytes. |
 | `stream` | `text` | Required | Fixed stream family, composite foreign key member. |
 
-Primary key `record_id`, unique `(batch_id,record_ordinal)`, composite FK `(batch_id,sensor_id,stream)` to `sensor_batch`. Sensor/time index supports bounded evidence queries. Schema and record type are fixed by the stream contract.
+Primary key `(record_id,observed_at)`, unique `(batch_id,record_ordinal,observed_at)`, composite FK `(batch_id,sensor_id,stream)` to `sensor_batch`. Sensor/time index supports bounded evidence queries. Schema and record type are fixed by the stream contract.
 
 ## Lifecycle
 
-Receiver original custody can be reclaimed after exact independent B proof, only with the explicit wireless verified-retirement gate on B and receiver. Retired receipt preserves replay identity. Database age-based expiration and physical tier migration are not enabled for these candidate tables; the wireless admission floors stay at negative infinity until separate maintenance acceptance. No mixed or expired wireless disposition is authorized in this revision.
+Receiver original custody can be reclaimed after exact independent B proof, only with the explicit wireless verified-retirement gate on B and receiver. Retired receipt preserves replay identity. Daily UTC partitions, automatic current/future provisioning and sparse historical demand are integrated with the existing maintenance service. Verified closed partitions use the existing FAST/WARM/COLD relocation transaction. Database age-based expiration remains disabled for these candidate tables; the wireless admission floors stay at negative infinity until separate maintenance acceptance. No mixed or expired wireless disposition is authorized in this revision.

@@ -42,6 +42,8 @@ func moveAt(ctx context.Context,conn *pgx.Conn,ready string,p Policy,spaces map[
  case "conntrack":
   stream=sensoringest.Conntrack
   parents=[]string{"sensor_conntrack_event"}
+ case "wifi","bluetooth":
+  stream=sensoringest.Stream(r.Family);parents=[]string{radioParent(r.Family)}
  default:return errors.New("unsupported move family")
  }
  tx,e:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return e}

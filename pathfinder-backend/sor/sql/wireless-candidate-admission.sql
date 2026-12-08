@@ -38,7 +38,7 @@ BEGIN
  INSERT INTO pathfinder.sensor_retention_floor(stream) VALUES('wifi'),('bluetooth');
 END $radio$;
 CREATE TABLE pathfinder.sensor_wifi_bss (
- record_id uuid PRIMARY KEY,
+ record_id uuid NOT NULL,
  sensor_id uuid NOT NULL,
  batch_id uuid NOT NULL,
  record_ordinal integer NOT NULL CHECK(record_ordinal>0),
@@ -72,11 +72,12 @@ CREATE TABLE pathfinder.sensor_wifi_bss (
  beacon_ids integer[],
  beacon_values bytea[],
  stream text NOT NULL CHECK(stream='wifi'),
- UNIQUE(batch_id,record_ordinal),
+ PRIMARY KEY(record_id,observed_at),
+ UNIQUE(batch_id,record_ordinal,observed_at),
  FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream)
-);
+) PARTITION BY RANGE(observed_at);
 CREATE TABLE pathfinder.sensor_bluetooth_discovery (
- record_id uuid PRIMARY KEY,
+ record_id uuid NOT NULL,
  sensor_id uuid NOT NULL,
  batch_id uuid NOT NULL,
  record_ordinal integer NOT NULL CHECK(record_ordinal>0),
@@ -99,9 +100,10 @@ CREATE TABLE pathfinder.sensor_bluetooth_discovery (
  element_types integer[] NOT NULL,
  element_values bytea[] NOT NULL,
  stream text NOT NULL CHECK(stream='bluetooth'),
- UNIQUE(batch_id,record_ordinal),
+ PRIMARY KEY(record_id,observed_at),
+ UNIQUE(batch_id,record_ordinal,observed_at),
  FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream)
-);
+) PARTITION BY RANGE(observed_at);
 CREATE INDEX sensor_wifi_bss_sensor_time ON pathfinder.sensor_wifi_bss(sensor_id,observed_at);
 CREATE INDEX sensor_bluetooth_sensor_time ON pathfinder.sensor_bluetooth_discovery(sensor_id,observed_at);
 DO $priv$
@@ -116,4 +118,43 @@ BEGIN
   THEN RAISE EXCEPTION 'unsafe wireless table privileges';END IF;
  END LOOP;
 END $priv$;
+-- Bounded sparse day requests, separate from source evidence. A has
+-- EXECUTE only; maintenance owns partition DDL and queue consumption.
+CREATE TABLE pathfinder.sensor_wireless_demand(
+ stream text NOT NULL CHECK(stream IN('wifi','bluetooth')),
+ cohort_day date NOT NULL CHECK(isfinite(cohort_day)),
+ PRIMARY KEY(stream,cohort_day)
+);
+REVOKE ALL ON pathfinder.sensor_wireless_demand FROM PUBLIC;
+CREATE FUNCTION pathfinder.request_sensor_wireless_days(s text, first_at timestamptz,last_at timestamptz)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $request$
+DECLARE lo date; hi date; d date; p text; leaf text; ready boolean:=true; floor_at timestamptz;
+BEGIN
+ IF s NOT IN('wifi','bluetooth') OR s IS NULL OR first_at IS NULL OR last_at IS NULL OR
+ NOT isfinite(first_at) OR NOT isfinite(last_at) OR first_at>last_at THEN
+ RAISE EXCEPTION 'invalid wireless partition request'; END IF;
+ SELECT admitted_from INTO STRICT floor_at FROM pathfinder.sensor_retention_floor WHERE stream=s FOR SHARE;
+ -- Preserve existing replay and admission refusal semantics; never
+ -- recreate a partition below the floor.
+ IF first_at<floor_at THEN RETURN true; END IF;
+ lo:=(first_at AT TIME ZONE 'UTC')::date;hi:=(last_at AT TIME ZONE 'UTC')::date;
+ IF hi-lo>31 OR hi>(clock_timestamp() AT TIME ZONE 'UTC')::date+14 THEN
+ RAISE EXCEPTION 'wireless batch time range exceeds partition request bounds'; END IF;
+ p:=CASE s WHEN 'wifi' THEN 'sensor_wifi_bss' ELSE 'sensor_bluetooth_discovery' END;
+ FOR d IN SELECT lo+i FROM generate_series(0,hi-lo) AS i LOOP
+  leaf:=p||'_'||to_char(d,'YYYYMMDD');
+  IF NOT EXISTS(SELECT 1 FROM pg_inherits h JOIN pg_class c ON c.oid=h.inhrelid
+    WHERE h.inhparent=format('pathfinder.%I',p)::regclass AND c.relname=leaf
+    AND c.relnamespace='pathfinder'::regnamespace AND c.relkind='r' AND NOT h.inhdetachpending) THEN
+   ready:=false;
+   INSERT INTO pathfinder.sensor_wireless_demand(stream,cohort_day) VALUES(s,d) ON CONFLICT DO NOTHING;
+  END IF;
+ END LOOP;
+ RETURN ready;
+END $request$;
+REVOKE ALL ON FUNCTION pathfinder.request_sensor_wireless_days(text,timestamptz,timestamptz) FROM PUBLIC;
+DO $request_priv$
+BEGIN
+ EXECUTE format('GRANT EXECUTE ON FUNCTION pathfinder.request_sensor_wireless_days(text,timestamptz,timestamptz) TO %I',current_setting('pathfinder.wireless_writer'));
+END $request_priv$;
 SELECT 'WIRELESS_CANDIDATE_SCHEMA_PREPARED' AS result;

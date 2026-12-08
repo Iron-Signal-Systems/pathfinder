@@ -37,6 +37,7 @@ func(s MaintenanceSettings) spaces()(map[string]Tier,error){
 type MaintenanceReport struct{
  Provisioned int
  ConntrackProvisioned int
+ WirelessProvisioned int
  ConntrackDefault string // absent, empty, or nonempty; not an expiration cohort
  ControlProvisioned bool
  Moved []MoveRequest
@@ -92,6 +93,7 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  if _,ok:=ctx.Deadline();!ok{return out,errors.New("bounded maintenance context required")}
  out.Provisioned,e=ProvisionObservations(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
  out.ConntrackProvisioned,e=ProvisionConntrack(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
+ out.WirelessProvisioned,e=ProvisionWireless(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
  out.ControlProvisioned,e=processControlDemand(ctx,conn,spaces);if e!=nil{return out,e}
  tx,e:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return out,e}
  defer tx.Rollback(context.Background())

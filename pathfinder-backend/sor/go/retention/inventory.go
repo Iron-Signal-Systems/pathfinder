@@ -62,6 +62,8 @@ func groupLeavesWithControls(leaves []leaf,spaces map[string]Tier,control map[ti
   switch l.parent{
   case "sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name":family="observations"
   case "sensor_conntrack_event":family="conntrack"
+  case "sensor_wifi_bss":family="wifi"
+  case "sensor_bluetooth_discovery":family="bluetooth"
   default:if !controlNames[l.parent]||control==nil{return Inventory{},errors.New("unexpected parent")};family="observations"
   }
   lo,hi:=l.start.UTC(),l.end.UTC()
@@ -93,6 +95,7 @@ func groupLeavesWithControls(leaves []leaf,spaces map[string]Tier,control map[ti
    }
    for _,n:=range []string{"sensor_observation","sensor_dns_question","sensor_dns_record","sensor_enrichment_name"}{g.PlacementOK=g.PlacementOK&&members[key][n]}
   }
+  if radioParent(g.Family)!=""{g.PlacementOK=g.PlacementOK&&g.Start.Equal(dayStartUTC(g.Start))&&g.End.Equal(g.Start.AddDate(0,0,1))}
   g.PlacementOK=g.PlacementOK&&len(members[key])==expected
   sort.Strings(g.Members)
   out.Candidates=append(out.Candidates,*g)
@@ -126,7 +129,7 @@ func Inspect(ctx context.Context,conn *pgx.Conn,ready string,c Cutoffs,spaces ma
  for i:=range out.Candidates{
   g:=&out.Candidates[i]
   if !g.PlacementOK||g.End.After(c.FastBefore){continue}
-  stream:=sensoringest.Observations;if g.Family=="conntrack"{stream=sensoringest.Conntrack}
+  stream:=sensoringest.Stream(g.Family)
   g.Batches,e=CheckRangeBatches(ctx,tx,ready,stream,g.Start,g.End,batchLimit)
   if e!=nil{return Inventory{},fmt.Errorf("%s cohort %s: %w",g.Family,g.Start,e)}
   g.BatchCheckPerformed=true
@@ -138,6 +141,7 @@ func Inspect(ctx context.Context,conn *pgx.Conn,ready string,c Cutoffs,spaces ma
  // inspectPlacement is shared by read-only discovery and locked relocation.
  func inspectPlacement(ctx context.Context,tx pgx.Tx,spaces map[string]Tier,leafLimit int)(Inventory,error){
  parents,control,e:=controlInventoryRoster(ctx,tx,leafLimit);if e!=nil{return Inventory{},e}
+ radio,e:=wirelessParents(ctx,tx);if e!=nil{return Inventory{},e};parents=append(parents,radio...)
  rows,e:=tx.Query(ctx,`WITH db AS (SELECT dattablespace FROM pg_database WHERE datname=current_database()),
  leaves AS (
  SELECT p.relname::text parent,c.relname::text name,c.oid,c.reltoastrelid,

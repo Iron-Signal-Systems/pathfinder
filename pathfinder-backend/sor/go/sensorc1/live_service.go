@@ -44,6 +44,7 @@ type LiveOptions struct {
 type LiveProgress struct {
  Side string
  Completed, Records, Deferred int64
+ WirelessPending int64 // missing radio partitions requested by A
  ControlPending int64 // missing sparse protocol partitions requested by A
  RetentionBlocked int64 // retained READY originals blocked by the admission floor
  ExpiredBatches,ExpiredRecords int64
@@ -278,6 +279,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
    done,e=w.process(ctx,key,r);if e!=nil{
+    if o.WirelessAdmission&&e==errWirelessPartitionPending{mu.Lock();progress.Deferred++;progress.WirelessPending++;mu.Unlock();return}
     if o.V7Admission&&e==errLiveControlPending{mu.Lock();progress.Deferred++;progress.ControlPending++;mu.Unlock();return}
     var mixed *liveMixedOutcome
     if o.MixedAdmission&&errors.As(e,&mixed){

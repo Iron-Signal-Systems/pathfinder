@@ -78,7 +78,12 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
  }
  var gate *liveControlGate
  var radio *wirelessSQLContract
- if sensoringest.IsWireless(meta.Stream){radio,err=prepareWirelessSQL(ctx,w.conn,string(meta.Stream),true);if err!=nil{return result,err}}
+ if sensoringest.IsWireless(meta.Stream){
+  radio,err=prepareWirelessSQL(ctx,w.conn,string(meta.Stream),true);if err!=nil{return result,err}
+  var available bool
+  if err=w.conn.QueryRow(ctx,"SELECT pathfinder.request_sensor_wireless_days($1,$2,$3)",string(meta.Stream),plan.Evidence.First,plan.Evidence.Last).Scan(&available);err!=nil{return result,err}
+  if !available{return result,errWirelessPartitionPending}
+ }
  var v7writer *candidateV7Writer
  if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err};gate=newLiveControlGate()}
  result.SourceSummaryTime=time.Since(summaryStart)

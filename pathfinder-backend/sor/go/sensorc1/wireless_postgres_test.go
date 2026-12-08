@@ -13,6 +13,7 @@ import(
  "github.com/jackc/pgx/v5"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wireless"
 )
@@ -84,6 +85,15 @@ func TestWirelessLivePostgres(t *testing.T){
  for _,stream:=range []string{"wifi","bluetooth"}{
   key,meta:=preserveWirelessFixture(t,ctx,dir,sensor,stream)
   if e=verifier.verifyLiveRelational(ctx,dir,key,sensor,2,4096);e!=errLiveOriginalNotCommitted{t.Fatal("B before A",e)}
+  if _,e=writer.commitLiveRelational(ctx,dir,key,sensor,2,4096);e!=errWirelessPartitionPending{t.Fatal("A missing partition",e)}
+  // The fixture uses the same named tablespaces as the existing retention tests.
+  var spaces []string
+  if e=admin.QueryRow(ctx,"SELECT array_agg(spcname::text ORDER BY spcname) FROM pg_tablespace WHERE spcname NOT IN('pg_default','pg_global')").Scan(&spaces);e!=nil||len(spaces)<2{t.Fatal("fixture tablespaces",spaces,e)}
+  tiers:=map[string]retention.Tier{"pg_default":retention.Fast}
+  for i,n:=range spaces{if i==0{tiers[n]=retention.Warm}else{tiers[n]=retention.Cold}}
+  // Provision all requested historical days via the existing maintenance connection.
+  day:=time.Date(2026,12,7,0,0,0,0,time.UTC)
+  if _,e=retention.ProvisionWirelessDay(ctx,admin,tiers,"pg_default",stream,day);e!=nil{t.Fatal("provision wireless",e)}
   for i:=0;i<2;i++{
    result,e:=writer.commitLiveRelational(ctx,dir,key,sensor,2,4096);if e!=nil{t.Fatal(stream,i,e)}
    if i==0&&result.NewRecords!=3||i==1&&result.ReplayedRecords!=3{t.Fatal(result)}

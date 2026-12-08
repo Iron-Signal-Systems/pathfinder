@@ -8,6 +8,8 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
 )
+var errWirelessPartitionPending=errors.New("C1 live: wireless partition demand pending")
+
 type wirelessSQLContract struct{
  table string
  schema map[string][]string

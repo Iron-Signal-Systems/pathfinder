@@ -41,7 +41,7 @@ radio bytes (bytea and ordered arrays, no raw JSON/JSONB fallback).
 
 After receiver/A/B acceptance, explicitly add --wireless-verified-retirement
 to B and the receiver to enable normal verified transport-copy reclamation.
-Age-based database expiry and physical tier migration are not enabled.
+Daily UTC partitions are provisioned by existing maintenance; historical missing days defer A with a durable demand rather than losing READY. Verified closed partitions use existing tier relocation. Age-based database expiry is not yet enabled.
 Wireless admission floors stay at negative infinity.
 Do not use this schema activation on production or overwrite deployed V7
 custody. Bluetooth and Wi-Fi acquisition hardware has been tested; the

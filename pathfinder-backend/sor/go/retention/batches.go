@@ -32,7 +32,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
   return out,errors.New("invalid bounded batch inventory")
  }
  switch stream{
- case sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health:
+ case sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health,sensoringest.WiFi,sensoringest.Bluetooth:
  default:return out,errors.New("unsupported retention stream")
  }
  rows,e:=tx.Query(ctx,`SELECT s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,
