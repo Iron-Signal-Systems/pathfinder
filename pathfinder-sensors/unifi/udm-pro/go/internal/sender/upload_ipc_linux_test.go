@@ -46,3 +46,31 @@ func TestLocalUploadRegistrationRejectsUID(t *testing.T){
  tuple:=capture.UploadTuple{Interface:"eth0",InterfaceIndex:2,LocalMAC:"02:00:00:00:00:01",Local:netip.MustParseAddrPort("192.0.2.1:12345"),Remote:netip.MustParseAddrPort("192.0.2.2:9443")}
  if lease,err:=register(ctx,tuple);err==nil{lease.Release();t.Fatal("wrong UID accepted")}
 }
+
+func TestLocalUploadRegistrationCollectorLossClosesConnection(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"register.sock")
+ listener,err:=net.ListenUnix("unix",&net.UnixAddr{Name:path,Net:"unix"});if err!=nil{t.Fatal(err)}
+ ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+ done:=make(chan error,1)
+ registry:=&capture.UploadRegistry{}
+ go func(){done<-capture.ServeUploadRegistration(ctx,listener,uint32(os.Geteuid()),registry)}()
+ register,err:=LocalUploadRegistrar(path);if err!=nil{t.Fatal(err)}
+ lease,err:=register(ctx,capture.UploadTuple{Interface:"eth0",InterfaceIndex:2,LocalMAC:"02:00:00:00:00:01",Local:netip.MustParseAddrPort("192.0.2.1:12345"),Remote:netip.MustParseAddrPort("192.0.2.2:9443")});if err!=nil{t.Fatal(err)}
+ a,b:=net.Pipe();defer b.Close()
+ c:=&registeredUploadConn{Conn:a,lease:lease}
+ defer c.Close()
+ c.watchLease()
+ cancel()
+ select{case e:=<-done:if e!=nil{t.Fatal(e)};case <-time.After(time.Second):t.Fatal("server shutdown blocked")}
+ if err=b.SetReadDeadline(time.Now().Add(time.Second));err!=nil{t.Fatal(err)}
+ var data [1]byte
+ if _,err=b.Read(data[:]);err==nil{t.Fatal("network connection survived collector loss")}else if e,ok:=err.(net.Error);ok&&e.Timeout(){t.Fatal("connection did not close promptly")}
+ // A new server can accept a fresh lease for the same tuple.
+ listener,err=net.ListenUnix("unix",&net.UnixAddr{Name:path,Net:"unix"});if err!=nil{t.Fatal(err)}
+ ctx2,stop2:=context.WithCancel(context.Background())
+ done2:=make(chan error,1)
+ go func(){done2<-capture.ServeUploadRegistration(ctx2,listener,uint32(os.Geteuid()),&capture.UploadRegistry{})}()
+ defer func(){stop2();<-done2}()
+ next,err:=register(ctx2,capture.UploadTuple{Interface:"eth0",InterfaceIndex:2,LocalMAC:"02:00:00:00:00:01",Local:netip.MustParseAddrPort("192.0.2.1:12345"),Remote:netip.MustParseAddrPort("192.0.2.2:9443")});if err!=nil{t.Fatal(err)}
+ if err=next.Release();err!=nil{t.Fatal(err)}
+}

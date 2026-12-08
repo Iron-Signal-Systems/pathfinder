@@ -27,6 +27,13 @@ type registeredUploadConn struct{
  once sync.Once
  closeErr error
 }
+// Local leases signal collector disconnect. Close the actual network
+// connection immediately, without waiting on a release round trip.
+func(c *registeredUploadConn)watchLease(){
+ if lease,ok:=c.lease.(interface{Done()<-chan struct{}});ok{
+  go func(){<-lease.Done();_ = c.Conn.Close()}()
+ }
+}
 func(c *registeredUploadConn)Close()error{
  c.once.Do(func(){
   // Remove the matcher before freeing the socket's reserved port.
@@ -89,11 +96,17 @@ func dialRegisteredUpload(ctx context.Context,iface string,local netip.Addr,remo
  actual,ok:=conn.LocalAddr().(*net.TCPAddr)
  peer,peerOK:=conn.RemoteAddr().(*net.TCPAddr)
  if lease==nil||!ok||!peerOK||actual.AddrPort()!=expected||peer.AddrPort()!=remote{
-  err=errors.Join(errors.New("sender: connected upload tuple differs from registration"),conn.Close())
+  err=errors.New("sender: connected upload tuple differs from registration")
   if lease!=nil{err=errors.Join(err,lease.Release())}
+  err=errors.Join(err,conn.Close())
   return nil,err
  }
- return &registeredUploadConn{Conn:conn,lease:lease},nil
+ if l,ok:=lease.(interface{Done()<-chan struct{}});ok{
+  select{case <-l.Done():_ = lease.Release();_ = conn.Close();return nil,errors.New("upload registration lost before connection became ready");default:}
+ }
+ wrapped:=&registeredUploadConn{Conn:conn,lease:lease}
+ wrapped.watchLease()
+ return wrapped,nil
 }
 
 func reserveUploadPort(fd int,local netip.Addr)(netip.AddrPort,error){

@@ -120,3 +120,13 @@ The script stops the candidate, imports its authenticated advancing CRL
 checkpoint into the old configuration, restores V7 boot and runtime,
 and leaves pending candidate custody untouched. Any CRL validation
 failure blocks restart; resolve revocation state before proceeding.
+
+## Upload registration recovery
+The sender authenticates the collector's local Unix peer UID. Loss of
+the registration connection closes the corresponding TCP upload, so
+the next delivery attempt requires a fresh exact tuple acknowledgement.
+The immutable container is retained until a valid receiver settlement.
+Late teardown packets and the short interval before disconnect detection
+may be retained as ordinary evidence; ambiguous traffic is never broadly
+excluded. Native hotplug and actual restart recovery still require Pi
+acceptance.
