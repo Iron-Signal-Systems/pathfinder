@@ -1,6 +1,6 @@
 # Wireless relational and correlation extension
 
-Design only, based on the existing single-SoR V7 runtime. See [wire contract](../../docs/WIRELESS-OBSERVATION-CONTRACT.md) and [field map](../../docs/WIRELESS-DATA-MAP.md).
+Additive schema staged; runtime design only, based on the existing single-SoR V7 runtime. See [wire contract](../../docs/WIRELESS-OBSERVATION-CONTRACT.md) and [field map](../../docs/WIRELESS-DATA-MAP.md).
 
 ## Evidence storage
 
@@ -39,9 +39,11 @@ Proposed typed relation families:
 
 Only extract relationships whose required facts exist. No address-role guessing or cross-protocol equality. No joining by name, signal, time proximity or similar services to manufacture identity. Deduplicate repeated identical claims WITHIN each published fact tuple for relationship incidence, preserving list multiplicity separately in evidence. For each distinct claim in a summary, contribute report_count, not 1. Individual event contributes 1. This counts source reports containing the relationship, not unique devices or actual RF frames. Each relation has its own typed object columns or exact typed reference with enforced kind; no untyped polymorphic JSON, no string-concatenated key.
 
-Hourly default UTC correlation key: hour_start + stream/schema + relationship kind + typed subject and object + sensor + capture_instance + interface/index + radio + capture_method + timestamp_source + projection version. Nullable scope must use null-safe equality (UNIQUE NULLS NOT DISTINCT). Preserve first_ns=min, last_ns=max, count=sum(report_count) and exact measurement count/sum/min/max where applicable. Measurement stats describe reports contributing to that relation, not a distance estimate. Different capture methods or timestamp authorities never collapse into the same scope. SQL grouped staging and ordered set-based merge with checked bigint arithmetic; overflow rolls back and surfaces error. Coverage tracks batch/source window count and represented reports separately from relationship incidence (which can exceed report count). No repeated full-history scans, no permanent contribution copy or per-report UPSERT.
+Hourly default UTC correlation key: hour_start_ns + stream/schema + relationship kind + typed subject and object + sensor + capture_instance + interface/index + radio + capture_method + timestamp_source + projection version. Nullable scope must use null-safe equality (UNIQUE NULLS NOT DISTINCT). Preserve first_ns=min, last_ns=max, count=sum(report_count) and exact measurement count/sum/min/max where applicable. Measurement stats describe reports contributing to that relation, not a distance estimate. Different capture methods or timestamp authorities never collapse into the same scope. SQL grouped staging and ordered set-based merge with checked bigint arithmetic; overflow rolls back and surfaces error. Coverage tracks batch/source window count and represented reports separately from relationship incidence (which can exceed report count). No repeated full-history scans, no permanent contribution copy or per-report UPSERT.
 
 Correlation must never use min/max as proof of continuity. A query about a time range returns matching retained time buckets and observation extrema/counts. When range cuts a bucket, exact membership/count within the clipped range is unavailable unless source evidence proves it; mark partial bucket instead of claiming precision. No invented absence or presence. A raw individual event retains exact timestamp.
+
+The staged SQL defines 13 source fact/child/observation tables and four derived tables: wireless_security_fact, wireless_relationship, wireless_hourly_relationship and wireless_batch_coverage. Source and hourly parents use UTC date partitions; no DEFAULT partitions. Digest-indexed dictionaries require exact collision comparison by the future resolver. Null-safe scoped hourly uniqueness and FK-restricted dictionary reclamation are enforced in SQL. No admission constraints or role grants are changed. Child cardinality, full wire semantic equivalence, batch-wide ordinal uniqueness and exact digest reconstruction are A/B gates, not claimed by DDL alone.
 
 ## Lifecycle
 

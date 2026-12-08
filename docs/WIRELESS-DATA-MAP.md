@@ -1,6 +1,6 @@
 # Wireless proposed V1 data map
 
-Status: design roster, not installed SQL or generated COPY map. Common window fields are defined in [wire contract](WIRELESS-OBSERVATION-CONTRACT.md). All optional scalar facts preserve absence with NULL; empty bytes, zero and false are valid values. Each ordered list has an explicit presence/count field on its parent (NULL absent, 0 present-empty) plus zero-based child ordinal. Duplicate child values are preserved. No raw JSONB, arbitrary payload or opaque configuration blobs.
+Status: staged SQL roster, not installed on C220 or a generated COPY map. Common window fields are defined in [wire contract](WIRELESS-OBSERVATION-CONTRACT.md). All optional scalar facts preserve absence with NULL; empty bytes, zero and false are valid values. Each ordered list has an explicit presence/count field on its parent (NULL absent, 0 present-empty) plus zero-based child ordinal. Duplicate child values are preserved. No raw JSONB, arbitrary payload or opaque configuration blobs.
 
 ## Common relational mapping (all three parent tables)
 
@@ -14,7 +14,7 @@ Status: design roster, not installed SQL or generated COPY map. Common window fi
 | UTC window date | cohort_day | date |
 | window_seconds | window_seconds | integer |
 | first_ns, last_ns | first_ns, last_ns | bigint |
-| Exact ns converted for pruning only | first_at, last_at | timestamptz |
+| Exact ns and UTC date | first_ns, last_ns, cohort_day | bigint, bigint, date (no duplicate per-row timestamp; batch bounds retain existing timestamp fields) |
 | count | report_count | bigint |
 | capture_instance | capture_instance | text |
 | interface_name, interface_index | interface_name, interface_index | text, integer |
@@ -104,4 +104,4 @@ Store UUID width 16/32/128 and exact canonical network-order bytes; adapters mus
 
 Typed immutable scalar values and ordered typed child rows define equality. A canonical versioned digest may accelerate lookup but cannot be the only equality check: collision or contradictory child tuple fails closed. Resolve distinct tuples in bounded staging sets; never per-source-record round trips. Concurrent identical resolution must return one identity. A and B validate reconstructed values, never only digest or surrogate ID. B detects unexpected/missing child rows, including NULL vs empty and list multiplicity. Reclaim only dictionaries with no retained observation or derived relationship reference under safe FK/lock authority.
 
-Actual DDL, exact field constraints, generated COPY roster and independent data-map checker are next implementation deliverables; this is not a claim of complete 802.11 or Bluetooth coverage.
+Staged DDL is in [wireless-v1-stage.sql](../pathfinder-backend/sor/sql/wireless-v1-stage.sql). Each parent includes a constant stream and composite batch FK. Child-list counts are pairwise_cipher_count, akm_count, ie_count, service_count, eir_count, manufacturer_count and ad_count as applicable. Digest uniqueness is a lookup gate, not independent equality proof; complete scalar and ordered child comparison, field-level semantic constraints, generated COPY roster and independent map checker remain implementation gates; this is not a claim of complete 802.11 or Bluetooth coverage.
