@@ -167,7 +167,7 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  done,e=bw.process(ctx,mk,mr);if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
  exec("RESET ROLE")
  if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
- m,ok,e:=sensoringest.ReadMixedDisposition(sharedDir,mk,mr);if e!=nil||!ok||m.RetainedRecords!=2||m.ExpiredRecords!=1{t.Fatal(m,ok,e)}
+ disposition,ok,e:=sensoringest.ReadMixedDisposition(sharedDir,mk,mr);if e!=nil||!ok||disposition.RetainedRecords!=2||disposition.ExpiredRecords!=1{t.Fatal(disposition,ok,e)}
  var mid string
  if e=c.QueryRow(ctx,"SELECT batch_id::text FROM pathfinder.sensor_batch WHERE wire_batch_id='mixed-original'").Scan(&mid);e!=nil{t.Fatal(e)}
  var mergedRecords,reports,keys,sightings int64;var already bool
