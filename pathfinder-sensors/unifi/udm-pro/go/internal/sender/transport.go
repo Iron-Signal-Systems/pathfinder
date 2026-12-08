@@ -88,9 +88,13 @@ func supported(stream,version string) bool {
     default:return false
     }
 }
+// Candidate radio custody uses the same descriptor format but is not
+// authorized for network transport. Keep transport support separate.
+func wirelessLocal(stream,version string)bool{return (stream=="wifi"||stream=="bluetooth")&&version=="1"}
+func supportedLocal(stream,version string)bool{return supported(stream,version)||wirelessLocal(stream,version)}
 func (d Descriptor) validate() error {
     if !identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
-        !supported(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxManagedBatchBytes||
+        !supportedLocal(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxManagedBatchBytes||
         d.RecordCount<1||d.RecordCount>MaxManagedBatchRecords||d.EncodedBytes<1||d.EncodedBytes>MaxManagedBatchBytes||
         !validDigest(d.PayloadSHA256)||!validDigest(d.EncodedSHA256)||
         (d.Encoding!="gzip"&&d.Encoding!="identity"){
@@ -107,6 +111,7 @@ func (d Descriptor) validate() error {
 // The receiver validates the actual source schema and identity of every record.
 func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
     var d Descriptor
+    if !supported(stream,version){return d,nil,errors.New("sender: stream not admitted for transport sealing")}
     // Local candidate release metadata is not transport admission.
     if stream=="observations"&&version==CandidateObservationVersion{return d,nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
@@ -129,6 +134,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
+    if !supported(d.Stream,d.SchemaVersion){return Descriptor{},nil,errors.New("sender: stream not admitted for transport sealing")}
     if d.Stream=="observations"&&d.SchemaVersion==CandidateObservationVersion{return Descriptor{},nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
@@ -241,6 +247,7 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
         var cancel context.CancelFunc
         ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
     }
+    if !supported(d.Stream,d.SchemaVersion){return zero,errors.New("sender: stream not admitted for network delivery")}
     if d.SchemaVersion==CandidateObservationVersion&&d.Stream=="observations"{return zero,errors.New("sender: V7 network delivery not enabled")}
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}

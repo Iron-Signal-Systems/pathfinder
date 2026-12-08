@@ -18,11 +18,17 @@ Target: Pi Zero 2 W, Linux arm64. Existing V7 services were not replaced.
 - Interim diagnostic RSS: Bluetooth 4808 KiB, Wi-Fi 3692 KiB.
   CPU lifetime averages 0.3% and 0.0%, not peak measurements.
 
-Native acquisition PASS. Full coexistence acceptance remains open:
-provided script output ends after active service checks, without final
-association, controller session cleanup, sender settlement or queue
-counters. Investigate the Ethernet drop delta against a comparable
-baseline. No claim of zero packet loss or continuous delivery.
+Native acquisition PASS. Functional coexistence PASS with supplemental
+operator telemetry at 12:03 UTC: Wi-Fi associated, Bluetooth powered but
+not discovering, discoverable or pairable; both V7 services active.
+From 11:44 to 12:03 UTC settled observations increased 24,850 to
+2,377,633 (500 batches); health increased 17 to 2,493 (448 batches).
+No pending batches, delivery/handoff/container transfer failures.
+Queue depth 0, capacity 4096, high-water 72, no blocked sends.
+The association endpoint check does not prove uninterrupted association.
+Investigate Ethernet drop delta against a comparable baseline; no claim
+of lossless capture. The original script stopped before its final
+association check; the supplemental output establishes subsequent state.
 
 The new wireless wire schemas are candidate-only. No transport, durable
 publication, receiver or relational admission was authorized by this test.

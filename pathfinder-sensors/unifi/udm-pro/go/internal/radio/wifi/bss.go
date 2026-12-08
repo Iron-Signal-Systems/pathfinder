@@ -44,7 +44,7 @@ func decodeElements(raw []byte) *Elements{
  for len(raw)>0{
   if len(raw)<2||int(raw[1])>len(raw)-2{out.State="malformed";break}
   n:=int(raw[1])+2
-  out.Values=append(out.Values,Element{raw[0],hex.EncodeToString(raw[2:n])})
+  out.Values=append(out.Values,Element{ID:raw[0],ValueHex:hex.EncodeToString(raw[2:n])})
   raw=raw[n:]
  }
  return out
