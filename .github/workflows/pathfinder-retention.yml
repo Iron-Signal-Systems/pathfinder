@@ -4,6 +4,7 @@ on:
     branches:
       - main
       - dev/backend-v7-integration-20261206
+      - dev/sensor-wireless-20261208
     paths:
       - 'pathfinder-framework/go/**'
       - 'pathfinder-backend/sor/go/sensorsor/**'
@@ -19,6 +20,7 @@ on:
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/sor/sql/retention-*.sql'
       - 'pathfinder-backend/sor/sql/candidate-control-*.sql'
+      - 'pathfinder-backend/sor/sql/wireless-*.sql'
       - '.github/workflows/pathfinder-retention.yml'
   pull_request:
     paths:
@@ -160,7 +162,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/retention-snapshot-test.sql
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestSnapshotsPostgres$' -v ./retention)
           (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestMixedAdmissionPostgres$' -v ./sensorc1)
-          if [ "$GITHUB_REF_NAME" = dev/backend-v7-integration-20261206 ]; then
+          if [ "$GITHUB_REF_NAME" = dev/backend-v7-integration-20261206 ] || [ "$GITHUB_REF_NAME" = dev/sensor-wireless-20261208 ]; then
             for version in 0015 0016 0017 0018; do
               set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
               test "$#" -eq 1 && test -f "$1"
@@ -177,6 +179,10 @@ jobs:
             pg -1 -v authorization=I_APPROVE_V7_RELATIONAL_ADMISSION -v writer_role=pf_v7_fixture_a -v verifier_role=pf_v7_fixture_b -f - < pathfinder-backend/sor/sql/retention-v7-admission.sql
             pg -1 -v authorization=I_APPROVE_V7_MAINTENANCE_GATE -v writer_role=pf_v7_fixture_a -v verifier_role=pf_v7_fixture_b -f - < pathfinder-backend/sor/sql/retention-v7-maintenance-gate.sql
             (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestLiveV7Postgres$' -v ./sensorc1)
+            if [ "$GITHUB_REF_NAME" = dev/sensor-wireless-20261208 ]; then
+              pg -1 -v authorization=I_APPROVE_WIRELESS_CANDIDATE -v writer_role=pf_v7_fixture_a -v verifier_role=pf_v7_fixture_b -f - < pathfinder-backend/sor/sql/wireless-candidate-admission.sql
+              (cd pathfinder-backend/sor/go && go test -count=1 -run '^TestWirelessLivePostgres$' -v ./sensorc1)
+            fi
           fi
 
   c220-upgrade-package:

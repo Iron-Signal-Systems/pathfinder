@@ -26,6 +26,16 @@ BEGIN
  (stream IN('conntrack','identity','wifi','bluetooth') AND schema_version='1') OR
  (stream='health' AND schema_version='2'));
  ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v7_check;
+ -- The existing admission trigger requires a locked floor per stream.
+ -- Wireless floors remain at -infinity until a separate maintenance
+ -- implementation and expiration acceptance are approved.
+ SELECT count(*),min(c.conname) INTO matches,n FROM pg_constraint c
+ WHERE c.conrelid='pathfinder.sensor_retention_floor'::regclass AND c.contype='c'
+ AND c.conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=c.conrelid AND attname='stream')]::smallint[];
+ IF matches<>1 THEN RAISE EXCEPTION 'unexpected retention floor stream constraint'; END IF;
+ EXECUTE format('ALTER TABLE pathfinder.sensor_retention_floor DROP CONSTRAINT %I',n);
+ ALTER TABLE pathfinder.sensor_retention_floor ADD CHECK(stream IN('observations','conntrack','identity','health','wifi','bluetooth'));
+ INSERT INTO pathfinder.sensor_retention_floor(stream) VALUES('wifi'),('bluetooth');
 END $radio$;
 CREATE TABLE pathfinder.sensor_wifi_bss (
  record_id uuid PRIMARY KEY,

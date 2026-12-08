@@ -56,68 +56,7 @@ jobs:
           GOWORK=off go test -race ./internal/sender -run '^(TestReserveUploadPort|TestRegisteredUploadCloseOnce|TestRegisteredUploadRejectsAmbiguousEndpoints)$'
           GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
           GOWORK=off go test ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
-          GOWORK=off go test -race ./internal/sender -run '^(TestWirelessLocalCustody|TestWirelessContainerAdmission)
-          GOWORK=off go test -race ./internal/radio/bluez
-          GOWORK=off go vet ./internal/radio/bluez
-          GOWORK=off go test -race ./internal/radio/radioproducer
-          GOWORK=off go vet ./internal/radio/radioproducer
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
-          GOWORK=off go vet ./internal/sender ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
-      - name: Build standalone diagnostic for Pi
-        run: |
-          set -eu
-          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
-          mkdir "$stage"
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$stage/pathfinder-bluetooth-probe" ./cmd/pathfinder-bluetooth-probe
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-amd64" ./cmd/pathfinder-bluetooth-probe
-          sh -n "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh"
-          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh" "$stage/"
-          printf 'SOURCE_COMMIT=%s\nTARGET=linux/arm64\nDIAGNOSTIC_ONLY=true\n' "$GITHUB_SHA" > "$stage/BUILD-INFO"
-          cd "$stage"
-          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - name: Validate isolated BlueZ session adapter
-        working-directory: pathfinder-sensors/unifi/udm-pro/go/cmd/pathfinder-bluetooth-session-probe
-        run: |
-          GOWORK=off go mod verify
-          GOWORK=off go test -mod=readonly -race ./...
-          GOWORK=off go vet -mod=readonly ./...
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-wireless-probe/pathfinder-bluetooth-session-probe" .
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-session-amd64" .
-          cd "$RUNNER_TEMP/pathfinder-wireless-probe"
-          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - name: Build read-only Wi-Fi cache diagnostic
-        run: |
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-wireless-probe/pathfinder-wifi-probe" ./cmd/pathfinder-wifi-probe
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-wifi-amd64" ./cmd/pathfinder-wifi-probe
-          cd "$RUNNER_TEMP/pathfinder-wireless-probe"
-          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - name: Include bounded Pi coexistence test
-        run: |
-          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
-          script="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-wireless-coexistence.sh"
-          sh -n "$script"
-          cp "$script" "$stage/"
-          cd "$stage"
-          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe test-wireless-coexistence.sh > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - name: Build native interface inventory diagnostic
-        run: |
-          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$stage/pathfinder-interface-probe" ./cmd/pathfinder-interface-probe
-          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-interface-amd64" ./cmd/pathfinder-interface-probe
-          cd "$stage"
-          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe test-wireless-coexistence.sh pathfinder-interface-probe > SHA256SUMS
-          sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pathfinder-wireless-probe-${{ github.sha }}
-          path: ${{ runner.temp }}/pathfinder-wireless-probe/
-          if-no-files-found: error
-
+          GOWORK=off go test -race ./internal/sender -run '^(TestWirelessLocalCustody|TestWirelessContainerAdmission)$'
           GOWORK=off go test -race ./internal/radio/bluez
           GOWORK=off go vet ./internal/radio/bluez
           GOWORK=off go test -race ./internal/radio/radioproducer

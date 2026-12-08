@@ -55,6 +55,7 @@ type liveWorker interface {
 type liveA struct{w *LocalPGWriter;o LiveOptions}
 func(a *liveA)close(){_ = a.w.Close(context.Background())}
 func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if sensoringest.IsWireless(r.Stream)&&!a.o.WirelessAdmission{return false,errors.New("wireless admission not enabled")}
  if a.o.V7Admission&&r.Stream==sensoringest.Observations{
   release,e:=enterLiveObservationGate(ctx,a.w.conn);if e!=nil{return false,e}
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
@@ -62,7 +63,7 @@ func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
  sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
-  if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
+  if !sensoringest.IsWireless(r.Stream)&&a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
    count,ok,e:=a.w.commitMixedOriginal(ctx,a.o.Directory,key,a.o.Sensor);if e!=nil{return false,e}
    if ok{return false,&liveMixedOutcome{Retained:count}}
   }
@@ -75,6 +76,7 @@ func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
 type liveB struct{v *LocalPGVerifier;o LiveOptions}
 func(b *liveB)close(){_ = b.v.Close(context.Background())}
 func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(done bool,err error){
+ if sensoringest.IsWireless(r.Stream)&&!b.o.WirelessAdmission{return false,errors.New("wireless admission not enabled")}
  if b.o.V7Admission&&r.Stream==sensoringest.Observations{
   release,e:=enterLiveObservationGate(ctx,b.v.conn);if e!=nil{return false,e}
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
@@ -83,7 +85,7 @@ func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
-  if b.o.MixedAdmission{
+  if b.o.MixedAdmission&&!sensoringest.IsWireless(r.Stream){
    id:=sensorsor.ID("receiver-live-batch-v1",b.o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
    pin,ok,e:=readMixedPin(ctx,b.v.conn,id);if e!=nil{return false,e}
    if ok{
@@ -101,7 +103,7 @@ func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
   err:=b.v.verifyLiveRelational(ctx,b.o.Directory,key,b.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes,pins...)
   if errors.Is(err,errLiveMixedPending){return false,nil}
   if errors.Is(err,errLiveOriginalNotCommitted){
-   if b.o.ExpirationDisposition{
+   if b.o.ExpirationDisposition&&!sensoringest.IsWireless(r.Stream){
     expired,e:=b.expireUnadmittedOriginal(ctx,key,r);if e!=nil{return false,e}
     if expired{return false,errLiveExpiredDisposition}
    }
