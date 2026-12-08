@@ -13,6 +13,7 @@ on:
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/sor/go/retention/schedule.go'
+      - 'pathfinder-backend/sor/go/retention/runtime*.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/receiver/go/**'
       - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
@@ -30,6 +31,7 @@ on:
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/sor/go/retention/schedule.go'
+      - 'pathfinder-backend/sor/go/retention/runtime*.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/dev/deploy/c220/*wireless*'
       - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
@@ -94,7 +96,7 @@ jobs:
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
           pg -1 -f - < ../sql/wireless-v1-runtime-admission-test.sql
           pg -1 -v authorization=I_APPROVE_WIRELESS_RELATIONAL_ADMISSION -v writer_role=pf_wireless_test_a -v verifier_role=pf_wireless_test_b -f - < ../sql/wireless-v1-runtime-admission.sql
-          go test ./retention -run '^TestWirelessSharedBudgets$'
+          go test ./retention -run '^(TestWirelessSharedBudgets|TestRuntime.*)$'
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'
 
   transport:
@@ -126,3 +128,9 @@ jobs:
           stage=$(mktemp -d)
           sh pathfinder-backend/dev/deploy/c220/build-wireless-package.sh "$(git rev-parse HEAD)" "$stage/package"
           (cd "$stage/package" && sha256sum -c SHA256SUMS)
+          sh -n "$stage/package/stage-wireless-files.sh"
+          sh -n "$stage/package/verify-wireless-package.sh"
+          digest=$(sha256sum "$stage/package/SHA256SUMS" | cut -d ' ' -f 1)
+          sh "$stage/package/verify-wireless-package.sh" "$stage/package" "$(git rev-parse HEAD)" "$digest"
+          printf 'tamper\n' >> "$stage/package/BUILD-INFO"
+          if sh "$stage/package/verify-wireless-package.sh" "$stage/package" "$(git rev-parse HEAD)" "$digest"; then exit 1; fi

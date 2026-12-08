@@ -44,8 +44,8 @@ func run()error{
  if e=sensoringest.CheckVerificationRoot(r.ReadyDir);e!=nil{return e}
  if *wireless{if e=sensoringest.CheckWirelessCandidateRoot(r.ReadyDir);e!=nil{return e}}
  var wirelessState retention.WirelessMaintenanceState
- if *sharedWireless&&*wireless{return errors.New("wireless maintenance profiles are mutually exclusive")}
- if *sharedWireless{s.WirelessState=&wirelessState}
+ if (*sharedWireless||r.WirelessAdmission)&&*wireless{return errors.New("wireless maintenance profiles are mutually exclusive")}
+ if *sharedWireless||r.WirelessAdmission{s.WirelessState=&wirelessState}
  // Build a local socket configuration explicitly. No network fallback,
  // service file, password, or database selection from the operator.
  cfg,e:=pgx.ParseConfig("host=/tmp port=5432 user=postgres dbname=pathfinder_c1_clone sslmode=disable connect_timeout=5");if e!=nil{return e}

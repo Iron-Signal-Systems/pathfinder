@@ -20,11 +20,14 @@ for name in retention-fence stage extract merge runtime-admission; do
 done
 cp pathfinder-backend/dev/deploy/c220/wireless-preflight.sql "$out/sql/"
 cp pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md "$out/"
+cp pathfinder-backend/dev/deploy/c220/verify-wireless-package.sh pathfinder-backend/dev/deploy/c220/stage-wireless-files.sh "$out/"
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSTATUS=isolated-acceptance-required\n' "$want" > "$out/BUILD-INFO"
 (cd "$out"; if command -v sha256sum >/dev/null 2>&1; then
- LC_ALL=C sha256sum BUILD-INFO WIRELESS-UPGRADE.md bin/* sql/* > SHA256SUMS
+ LC_ALL=C sha256sum BUILD-INFO WIRELESS-UPGRADE.md verify-wireless-package.sh stage-wireless-files.sh bin/* sql/* > SHA256SUMS
  sha256sum -c SHA256SUMS
  else
- for f in BUILD-INFO WIRELESS-UPGRADE.md bin/* sql/*; do printf '%s  %s\n' "$(sha256 -q "$f")" "$f"; done > SHA256SUMS
+ for f in BUILD-INFO WIRELESS-UPGRADE.md verify-wireless-package.sh stage-wireless-files.sh bin/* sql/*; do printf '%s  %s\n' "$(sha256 -q "$f")" "$f"; done > SHA256SUMS
  fi)
-echo "PATHFINDER_WIRELESS_STAGE_PASS source=$want activation=false"
+if command -v sha256sum >/dev/null 2>&1; then digest=$(sha256sum "$out/SHA256SUMS" | cut -d ' ' -f 1); else digest=$(sha256 -q "$out/SHA256SUMS"); fi
+sh "$root/pathfinder-backend/dev/deploy/c220/verify-wireless-package.sh" "$out" "$want" "$digest"
+echo "PATHFINDER_WIRELESS_STAGE_PASS source=$want manifest_sha256=$digest activation=false"

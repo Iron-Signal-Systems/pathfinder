@@ -17,5 +17,6 @@
   "correlation_batches_per_pass": 128,
   "interval": "1m",
   "pass_timeout": "50s",
-  "max_expirations_per_pass": 0
+  "max_expirations_per_pass": 0,
+  "wireless_admission": false
 }
