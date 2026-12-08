@@ -37,6 +37,17 @@ jobs:
           cd "$stage"
           sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Validate isolated BlueZ session adapter
+        working-directory: pathfinder-sensors/unifi/udm-pro/go/cmd/pathfinder-bluetooth-session-probe
+        run: |
+          GOWORK=off go mod verify
+          GOWORK=off go test -mod=readonly -race ./...
+          GOWORK=off go vet -mod=readonly ./...
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-wireless-probe/pathfinder-bluetooth-session-probe" .
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-session-amd64" .
+          cd "$RUNNER_TEMP/pathfinder-wireless-probe"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: pathfinder-wireless-probe-${{ github.sha }}
