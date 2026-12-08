@@ -1,6 +1,6 @@
 # Wireless observation contract
 
-Status: proposed initial development contract; no runtime admission, schema migration or sensor activation. Base: current main (86a920476a38c9788d32be8358512c1070c103d2).
+Status: initial typed Go implementation under development; no runtime admission, schema migration or sensor activation. Base: current main (86a920476a38c9788d32be8358512c1070c103d2).
 
 ## Governing rule
 
@@ -30,7 +30,7 @@ One record for each exact tuple per window is desirable, not required. Bounded m
 
 ## Wire framing and common record
 
-Use the existing authenticated, bounded original batch envelope and NDJSON transport. The record fields below are proposed strict V1 logical schema; canonical JSON encoder, duplicate/unknown field rejection and maximum line/array lengths must be tested before activation. No compatibility acceptance via loose JSON maps. Source ordinal is one-based line position; batch and sensor UUID authority come from receiver registration and existing original identity rules.
+Use the existing authenticated, bounded original batch envelope and NDJSON transport. The record fields below are proposed strict V1 logical schema; the wirelessv1 package uses canonical compact Go JSON with explicit null keys, lowercase hexadecimal bytes, exact typed fields, and byte-for-byte re-encoding on decode (rejects missing, duplicate, unknown and noncanonical input). Source records are bounded to 256 KiB, ordered lists to 256 items and scope strings to 256 bytes. CI and native acceptance are required before activation. No compatibility acceptance via loose JSON maps. Source ordinal is one-based line position; batch and sensor UUID authority come from receiver registration and existing original identity rules.
 
 | Field | Wire representation / semantics |
 | --- | --- |

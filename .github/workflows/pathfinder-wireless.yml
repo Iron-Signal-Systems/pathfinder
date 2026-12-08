@@ -1,0 +1,31 @@
+name: Pathfinder wireless contract gates
+on:
+  push:
+    branches: [dev/wireless-observation-20261208]
+    paths:
+      - 'pathfinder-framework/go/**'
+      - 'docs/WIRELESS-*.md'
+      - 'pathfinder-backend/docs/WIRELESS-*.md'
+      - '.github/workflows/pathfinder-wireless.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'pathfinder-framework/go/wire/wirelessv1/**'
+      - '.github/workflows/pathfinder-wireless.yml'
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-framework/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-framework/go/go.mod
+          cache: false
+      - run: go test -count=1 -race ./wire/wirelessv1
+      - run: go vet ./wire/wirelessv1
+      - run: go test ./...
