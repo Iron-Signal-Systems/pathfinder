@@ -17,6 +17,7 @@ on:
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/receiver/go/**'
       - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
+      - 'pathfinder-sensors/unifi/udm-pro/go/internal/wirelesscapture/**'
       - 'pathfinder-backend/dev/deploy/c220/*wireless*'
       - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
       - '.github/workflows/pathfinder-wireless.yml'
@@ -33,6 +34,7 @@ on:
       - 'pathfinder-backend/sor/go/retention/schedule.go'
       - 'pathfinder-backend/sor/go/retention/runtime*.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-sensors/unifi/udm-pro/go/internal/wirelesscapture/**'
       - 'pathfinder-backend/dev/deploy/c220/*wireless*'
       - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
       - '.github/workflows/pathfinder-wireless.yml'
@@ -112,7 +114,10 @@ jobs:
         run: go test -count=1 ./...
       - name: Shared sender regression
         working-directory: pathfinder-sensors/unifi/udm-pro/go
-        run: go test -count=1 ./internal/sender
+        run: go test -count=1 ./internal/sender ./internal/wirelesscapture
+      - name: Linux ARM64 HCI adapter compile
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -o /tmp/pathfinder-wirelesscapture-arm64.test ./internal/wirelesscapture
 
   freebsd-package:
     runs-on: ubuntu-24.04
