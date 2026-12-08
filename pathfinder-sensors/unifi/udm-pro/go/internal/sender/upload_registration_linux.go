@@ -29,10 +29,9 @@ type registeredUploadConn struct{
 }
 func(c *registeredUploadConn)Close()error{
  c.once.Do(func(){
-  // Keep the registration until the application socket is closed.
-  // Late TCP teardown packets may be retained; never use an indefinite
-  // wildcard or stale tuple to hide traffic after ownership is released.
-  c.closeErr=errors.Join(c.Conn.Close(),c.lease.Release())
+  // Remove the matcher before freeing the socket's reserved port.
+  // Late TCP teardown packets remain evidence rather than risking stale exclusion.
+  c.closeErr=errors.Join(c.lease.Release(),c.Conn.Close())
  })
  return c.closeErr
 }

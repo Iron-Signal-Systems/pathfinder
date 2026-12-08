@@ -173,6 +173,7 @@ type Client struct{
     http *http.Client
     expires time.Time
     bulkObservationVersion string
+    wirelessAdmission bool
 }
 // NewClient has no system trust fallback, no proxy and no redirect. The
 // receiver's certificate must match the explicitly configured server name.
@@ -201,10 +202,12 @@ func NewClientWithRevocationAndEgress(endpoint,serverName string,roots *x509.Cer
 }
 // NewVersionedBulkClient requires revocation validation and a selected managed
 // observation version. V7 is never enabled on the legacy single-batch path.
-func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string)(*Client,error){
+func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string,wireless ...bool)(*Client,error){
     if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,errors.New("sender: unsupported managed bulk observation version")}
     c,err:=NewClientWithRevocationAndEgress(endpoint,serverName,roots,certificate,timeout,policy,egress)
     if err!=nil{return nil,err}
+    if len(wireless)>1||len(wireless)==1&&wireless[0]&&version!=CandidateObservationVersion{return nil,errors.New("sender: invalid wireless admission")}
+    c.wirelessAdmission=len(wireless)==1&&wireless[0]
     c.bulkObservationVersion=version
     return c,nil
 }

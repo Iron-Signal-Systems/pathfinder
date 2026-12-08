@@ -17,6 +17,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 type Config struct{
+ WirelessAdmission bool `json:"wireless_admission,omitempty"`
  SensorID string `json:"sensor_id"`
  ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
@@ -53,7 +54,7 @@ type Config struct{
  CRLRefreshSeconds int64 `json:"crl_refresh_seconds,omitempty"`
 }
 var streams=managedprofile.Streams()
-func(c Config) enabledStreams()[]string{return managedprofile.Enabled(c.ReleaseBytes)}
+func(c Config) enabledStreams()[]string{if c.WirelessAdmission{return managedprofile.EnabledCandidate(c.ReleaseBytes)};return managedprofile.Enabled(c.ReleaseBytes)}
 var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!="/"}
 func validInterval(n int64)bool{return n>=1&&n<=86400}
@@ -81,7 +82,11 @@ func(c Config) validate()error{
   u,err:=url.Parse(c.CRLSourceURL)
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path==""||u.User!=nil||u.Fragment!=""||u.RawQuery!=""||u.ForceQuery||!validPath(c.CRLSourceCA)||!validInterval(c.CRLRefreshSeconds){return errors.New("invalid CRL acquisition policy")}
  }else if c.CRLSourceCA!=""||c.CRLRefreshSeconds!=0{return errors.New("CRL source configuration is incomplete")}
- if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
+ if c.WirelessAdmission{
+  if c.observationVersion()!=sender.CandidateObservationVersion||c.BulkBytes==0||c.UploadRegistrationSocket==""{return errors.New("wireless admission requires V7 durable bulk and registered egress")}
+  if _,w:=c.ReleaseBytes["wifi"];!w{if _,b:=c.ReleaseBytes["bluetooth"];!b{return errors.New("wireless admission requires radio lanes")}}
+  if err:=managedprofile.ValidateCandidate(c.ReleaseBytes);err!=nil{return err}
+ }else if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
  for _,s:=range c.enabledStreams(){if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
  u,err:=url.Parse(c.Endpoint)
  if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=sender.BatchPath||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender receiver endpoint")}

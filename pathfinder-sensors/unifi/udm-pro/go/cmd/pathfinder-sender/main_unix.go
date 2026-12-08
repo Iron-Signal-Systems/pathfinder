@@ -54,12 +54,15 @@ func run(args []string)error{
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
  check:=flags.Bool("check-config",false,"validate config and credentials without opening custody or network")
  migrate:=flags.Bool("migrate-container-pool",false,"offline resumable legacy pool conversion; no network or producer stop")
+ enableWireless:=flags.Bool("enable-wireless-bulk",false,"explicit candidate wireless bulk delivery")
  enableV7:=flags.Bool("enable-v7-bulk",false,"explicitly authorize V7 bulk delivery to a compatible receiver")
  producerPath:=flags.String("producer-config","","compare shared settings with managed producer configuration")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("pathfinder-sender requires --config")}
  c,err:=loadConfig(*path);if err!=nil{return err}
  if (c.observationVersion()==sender.CandidateObservationVersion)!=*enableV7{return errors.New("V7 requires explicit --enable-v7-bulk; V6 must not use it")}
+ if c.WirelessAdmission!=*enableWireless{return errors.New("wireless admission requires matching explicit --enable-wireless-bulk")}
+ if *enableWireless&&!*enableV7{return errors.New("wireless bulk requires V7 bulk")}
  if *enableV7&&(*producerPath==""||*expectedRoot==""||*migrate){return errors.New("V7 requires explicit producer configuration and expected root; no legacy migration")}
  if *migrate&&(*check||c.BulkBytes==0){return errors.New("migration requires bulk configuration and excludes check-config")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
@@ -81,7 +84,7 @@ func run(args []string)error{
   switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return errors.New("unsafe custody entry")}
   default:return errors.New("unexpected managed root entry")}
  }
- if err:=managedprofile.CheckCustody(c.Root,c.ReleaseBytes);err!=nil{return err}
+ if c.WirelessAdmission{if err:=managedprofile.CheckCandidateCustody(c.Root,c.ReleaseBytes);err!=nil{return err}}else if err:=managedprofile.CheckCustody(c.Root,c.ReleaseBytes);err!=nil{return err}
  budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return err}
  var lanes []*sender.ReleaseSpool
  for _,stream:=range c.enabledStreams(){
@@ -109,7 +112,7 @@ func run(args []string)error{
  var containers *sender.ContainerPool
  if c.BulkBytes!=0{
   fmt.Fprintln(os.Stderr,"PATHFINDER_SENDER_RECOVERY_START mode=durable_container")
-  containers,err=sender.OpenVersionedContainerPool(poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID,c.observationVersion())
+  containers,err=sender.OpenVersionedContainerPool(poolRoot,c.PoolBytes,c.BulkBytes,budget,c.SensorID,c.observationVersion(),c.WirelessAdmission)
   if err!=nil{return err}
   fmt.Fprintf(os.Stderr,"PATHFINDER_SENDER_RECOVERY_PASS mode=durable_container elapsed_ms=%d pending_payload_reads=0\n",time.Since(recoveryStarted).Milliseconds())
  }else{

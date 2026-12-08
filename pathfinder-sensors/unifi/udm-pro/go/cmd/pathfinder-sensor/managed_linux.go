@@ -65,13 +65,15 @@ func managedObserve(args []string)error{
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
  candidateOnly:=flags.Bool("candidate-local-only",false,"explicit isolated V7 local custody; no network sender")
  wirelessOnly:=flags.Bool("wireless-local-only",false,"explicit isolated wireless candidate custody; no sender admission")
+ wirelessBulk:=flags.Bool("enable-wireless-bulk",false,"explicit isolated candidate wireless custody with matching sender")
  check:=flags.Bool("check-config",false,"validate configuration and hostname without opening custody or capture sockets")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
  c,err:=loadManagedConfig(*path);if err!=nil{return err}
  if (c.observationVersion()=="7")!=*candidateOnly{return errors.New("V7 requires explicit --candidate-local-only; V6 must not use it")}
- if (c.WiFi!=nil||c.Bluetooth!=nil)!=*wirelessOnly{return errors.New("wireless lanes require explicit --wireless-local-only")}
- if *wirelessOnly&&*expectedRoot==""{return errors.New("wireless candidate requires explicit isolated --expected-root")}
+ if *wirelessOnly&&*wirelessBulk||(c.WiFi!=nil||c.Bluetooth!=nil)!=(*wirelessOnly||*wirelessBulk){return errors.New("wireless lanes require one explicit wireless gate")}
+ if *wirelessBulk&&c.UploadRegistrationSocket==""{return errors.New("wireless bulk requires registered upload socket")}
+ if (*wirelessOnly||*wirelessBulk)&&*expectedRoot==""{return errors.New("wireless candidate requires explicit isolated --expected-root")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_PRODUCER_CONFIG_PASS capture=false custody=false");return nil}

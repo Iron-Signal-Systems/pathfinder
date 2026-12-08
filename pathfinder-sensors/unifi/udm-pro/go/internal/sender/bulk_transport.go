@@ -61,7 +61,7 @@ func(c *Client) deliverBulkBody(ctx context.Context,p bulk.Plan,body io.ReadClos
  var zero bulk.Response
  if c==nil||c.http==nil||ctx==nil||body==nil{return zero,errors.New("sender: bulk delivery requires client, context and source")}
  for _,m:=range p.Manifest.Members{
-  if !supported(m.Stream,m.SchemaVersion){return zero,errors.New("sender: stream not admitted for bulk delivery")}
+  if !supported(m.Stream,m.SchemaVersion)&&!(c.wirelessAdmission&&wirelessLocal(m.Stream,m.SchemaVersion)){return zero,errors.New("sender: stream not admitted for bulk delivery")}
   if m.Stream!="observations"{continue}
   if c.bulkObservationVersion!=""&&m.SchemaVersion!=c.bulkObservationVersion{return zero,errors.New("sender: bulk observation schema differs from configured version")}
   if m.SchemaVersion==CandidateObservationVersion&&c.bulkObservationVersion!=CandidateObservationVersion{return zero,errors.New("sender: V7 network delivery not enabled")}
