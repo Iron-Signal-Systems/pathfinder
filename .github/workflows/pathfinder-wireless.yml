@@ -18,6 +18,11 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Candidate wireless evidence contract
+        working-directory: pathfinder-framework/go
+        run: |
+          GOWORK=off go test -race ./wire/wireless
+          GOWORK=off go vet ./wire/wireless
       - name: Decoder tests and static checks
         run: |
           GOWORK=off go test -count=1 -v ./internal/radio/bluetooth

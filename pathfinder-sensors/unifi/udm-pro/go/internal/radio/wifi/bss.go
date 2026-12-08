@@ -9,6 +9,7 @@ import (
  "fmt"
  "net"
  "time"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wireless"
 )
 
 const (
@@ -36,15 +37,8 @@ func attributes(raw []byte)([]attribute,error){
  return out,nil
 }
 
-type Element struct{
- ID uint8 `json:"id"`
- ValueHex string `json:"value_hex"`
-}
-type Elements struct {
- RawHex string `json:"raw_hex"`
- State string `json:"state"`
- Values []Element `json:"values"`
-}
+type Element = wireless.WiFiElement
+type Elements = wireless.WiFiElements
 func decodeElements(raw []byte) *Elements{
  out:=&Elements{RawHex:hex.EncodeToString(raw),State:"complete",Values:[]Element{}}
  for len(raw)>0{
@@ -59,26 +53,7 @@ func decodeElements(raw []byte) *Elements{
 // BSS is the kernel's reported cache entry, not a new RF sighting.
 // SeenMSAgo and LastSeenBootNS refer to the kernel's observation;
 // ReadAt is the userspace cache read time.
-type BSS struct {
- InterfaceIndex uint32 `json:"interface_index"`
- ReadAt time.Time `json:"read_at"`
- Source string `json:"source"`
- BSSID string `json:"bssid"`
- FrequencyMHz *uint32 `json:"frequency_mhz"`
- TSFUS *uint64 `json:"tsf_us"`
- BeaconIntervalTU *uint16 `json:"beacon_interval_tu"`
- Capability *uint16 `json:"capability"`
- SignalMBM *int32 `json:"signal_mbm"`
- SignalUnspecified *uint8 `json:"signal_unspecified"`
- Status *uint32 `json:"status"`
- SeenMSAgo *uint32 `json:"seen_ms_ago"`
- LastSeenBootNS *uint64 `json:"last_seen_boot_ns"`
- ChannelWidth *uint32 `json:"channel_width"`
- ProbeResponseData bool `json:"probe_response_data"`
- InformationElements *Elements `json:"information_elements"`
- BeaconElements *Elements `json:"beacon_elements"`
- RawBSSHex string `json:"raw_bss_hex"`
-}
+type BSS = wireless.WiFiBSS
 
 func u16(v []byte)(*uint16,error){if len(v)!=2{return nil,ErrMalformed};x:=binary.LittleEndian.Uint16(v);return &x,nil}
 func u32(v []byte)(*uint32,error){if len(v)!=4{return nil,ErrMalformed};x:=binary.LittleEndian.Uint32(v);return &x,nil}

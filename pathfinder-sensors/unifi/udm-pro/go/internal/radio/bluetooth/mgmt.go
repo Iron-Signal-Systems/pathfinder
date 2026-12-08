@@ -8,6 +8,7 @@ import (
  "errors"
  "net"
  "time"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wireless"
 )
 
 const DeviceFound uint16 = 0x0012
@@ -15,25 +16,8 @@ const MaxDatagram = 6 + 65535
 
 var ErrMalformed = errors.New("malformed Bluetooth management event")
 
-type Element struct {
- Type uint8 `json:"type"`
- ValueHex string `json:"value_hex"`
-}
-type Discovery struct {
- Controller uint16 `json:"controller_index"`
- ObservedAt time.Time `json:"observed_at"`
- TimestampSource string `json:"timestamp_source"`
- Source string `json:"source"`
- Address string `json:"address"`
- AddressType uint8 `json:"address_type"`
- Transport string `json:"transport"`
- RSSIRaw int8 `json:"rssi_raw"`
- RSSIDBm *int8 `json:"rssi_dbm"`
- Flags uint32 `json:"flags"`
- EIRHex string `json:"eir_hex"`
- Elements []Element `json:"elements"`
- ElementState string `json:"element_state"`
-}
+type Element = wireless.BluetoothElement
+type Discovery = wireless.BluetoothDiscovery
 
 // Decode returns nil,nil for unrelated, structurally valid management events.
 // Device Found can contain merged advertising/scan response data. It is not
