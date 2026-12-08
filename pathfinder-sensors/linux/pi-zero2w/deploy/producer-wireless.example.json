@@ -54,6 +54,17 @@
       "pipeline_releases": false,
       "admission_wait_ms": 1000,
       "admission_retry_ms": 25
+    },
+    "wifi": {
+      "batch_records": 10000,
+      "batch_safety_bytes": 8388608,
+      "release_bytes": 134217728,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
     }
   },
   "dynamic_capture": {
@@ -69,6 +80,16 @@
     "idle_seconds": 0,
     "operation_timeout_seconds": 10,
     "bus_socket": "/run/dbus/system_bus_socket",
+    "window_seconds": 300,
+    "summary_flush_seconds": 15,
+    "summary_max_entries": 4096,
+    "summary_max_key_bytes": 2097152
+  },
+  "wifi": {
+    "interface": "wlan0",
+    "interval_seconds": 60,
+    "operation_timeout_seconds": 25,
+    "passive_scan": true,
     "window_seconds": 300,
     "summary_flush_seconds": 15,
     "summary_max_entries": 4096,

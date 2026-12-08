@@ -20,6 +20,7 @@ func TestPiCanonicalSenderFixture(t *testing.T){
    e=bulk.ReadMemberStreams(f,plan,func(d bulk.Descriptor,r io.Reader)error{
     if d.Stream!=stream||d.SchemaVersion!="1"{t.Fatalf("wrong stream: %+v",d)}
     got,e:=ValidateWirelessCandidateMember(context.Background(),d,r,"pi-zero2")
+    if stream=="wifi"&&os.Getenv("PATHFINDER_EXPECT_CACHE_REJECT")=="1"{if e==nil{t.Fatal("unmodified receiver accepted cache-read extension")};return nil}
     if e!=nil{return e}
     if got.Records!=1||got.Reports!=2||got.FirstNS!=1||got.LastNS!=2{t.Fatalf("wrong summary: %+v",got)}
     return nil

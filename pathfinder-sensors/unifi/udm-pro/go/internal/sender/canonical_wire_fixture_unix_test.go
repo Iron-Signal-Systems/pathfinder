@@ -19,7 +19,7 @@ func TestCanonicalWirelessContainerFixture(t *testing.T){
   writer,e:=OpenActiveWriter(cfg,spool);if e!=nil{t.Fatal(e)}
   store,e:=NewProducerStore(writer);if e!=nil{t.Fatal(e)}
   switch stream{
-  case "wifi":e=store.WriteCanonicalWiFi(canonicalWiFi())
+  case "wifi":v:=canonicalWiFi();v.Kind="cache_read";v.CaptureMethod="cached_report";v.TimestampSource="api_report";bssid:="02:00:00:00:00:01";v.Facts.BSSID=&bssid;e=store.WriteCanonicalWiFi(v)
   case "bluetooth_classic":e=store.WriteCanonicalClassic(canonicalClassic())
   case "bluetooth_le":e=store.WriteCanonicalLE(canonicalLE())
   }

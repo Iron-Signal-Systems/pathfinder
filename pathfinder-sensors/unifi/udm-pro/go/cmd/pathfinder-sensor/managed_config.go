@@ -37,6 +37,10 @@ type managedWiFiConfig struct{
  IntervalSeconds int64 `json:"interval_seconds"`
  OperationTimeoutSeconds int64 `json:"operation_timeout_seconds"`
  PassiveScan bool `json:"passive_scan"`
+ WindowSeconds int32 `json:"window_seconds"`
+ SummaryFlushSeconds int64 `json:"summary_flush_seconds"`
+ SummaryMaxEntries int `json:"summary_max_entries"`
+ SummaryMaxKeyBytes int `json:"summary_max_key_bytes"`
 }
 type managedBluetoothConfig struct{
  Controller uint16 `json:"controller"`
@@ -106,7 +110,9 @@ func(c managedConfig) validate()error{
  if wifiLane||btLane{
   if c.observationVersion()!="7"||runtime.GOOS!="linux"||(runtime.GOARCH!="arm64"&&runtime.GOARCH!="amd64"){return errors.New("candidate wireless requires Linux arm64/amd64 V7")}
  }
- if c.WiFi!=nil{return errors.New("canonical Wi-Fi source time contract not yet enabled")}
+ if w:=c.WiFi;w!=nil{
+  if !regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`).MatchString(w.Interface)||w.Interface=="."||w.Interface==".."||!managedDuration(w.IntervalSeconds)||w.OperationTimeoutSeconds<1||w.OperationTimeoutSeconds>60||w.WindowSeconds<1||w.WindowSeconds>3600||3600%w.WindowSeconds!=0||w.SummaryFlushSeconds<1||w.SummaryFlushSeconds>3600||w.SummaryMaxEntries<1||w.SummaryMaxEntries>1000000||w.SummaryMaxKeyBytes<1||w.SummaryMaxKeyBytes>1<<30{return errors.New("invalid canonical Wi-Fi acquisition policy")}
+ }
  if b:=c.Bluetooth;b!=nil{
   if b.WindowSeconds<1||b.WindowSeconds>3600||3600%b.WindowSeconds!=0||b.SummaryFlushSeconds<1||b.SummaryFlushSeconds>3600||b.SummaryMaxEntries<1||b.SummaryMaxEntries>1000000||b.SummaryMaxKeyBytes<1||b.SummaryMaxKeyBytes>1<<30||b.Controller==65535||b.LESec<0||b.ClassicSec<0||b.LESec>86400||b.ClassicSec>86400||b.LESec+b.ClassicSec==0||b.IdleSec<0||b.IdleSec>86400||b.OperationTimeoutSeconds<1||b.OperationTimeoutSeconds>60||!filepath.IsAbs(b.BusSocket)||filepath.Clean(b.BusSocket)!=b.BusSocket||b.BusSocket=="/"{return errors.New("invalid Bluetooth acquisition policy")}
  }

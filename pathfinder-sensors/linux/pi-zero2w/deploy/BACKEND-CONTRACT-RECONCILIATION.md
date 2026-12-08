@@ -60,3 +60,11 @@ hands the releases into the real shared container pool, exports its actual
 manifest-first wire bytes and tests them using the exact pinned C220 branch
 receiver validator. The Wi-Fi fixture is synthetic canonical data, not a
 claim of native Wi-Fi acquisition. Native acceptance and live A/B are separate.
+
+The Wi-Fi cache-read adapter is now connected to its managed lane. It
+publishes explicit cache samples, not RF sightings, and uses the shared
+exact fact dictionary contract. Receiver compatibility checks require
+unmodified C220 to reject the new cache kind while accepting Bluetooth,
+then require the same receiver with the new validator to accept all three.
+The live C220 validator and partitioned SoR check constraints must be
+updated before the full Pi candidate can be activated. Cutover stays blocked.
