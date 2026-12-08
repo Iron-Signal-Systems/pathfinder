@@ -1,0 +1,32 @@
+# Pi-to-C220 wireless contract reconciliation
+Backend reference: a49214d8126b550e70c6858ea48e30b3f56e135d
+Staged Pi runtime: 3c86e484fdb9dfc82eb01f5216b86dd67e753fac.
+**BLOCKED: do not activate the staged Pi wireless sender against this backend.**
+The backend's canonical wirelessv1 contract is now copied verbatim to this
+branch as the integration authority. The older wire/wireless package
+remains a native diagnostic representation, not the live transport
+authority. No runtime switch or backend schema change is included here.
+
+| Native evidence | Backend contract | Required integration |
+|---|---|---|
+| Ethernet observations/7 and health/2 | Same stream versions | Preserve existing producers |
+| nl80211 BSS cache, raw IE and freshness metadata | wifi/1 typed exact summaries | Preserve cache provenance and distinguish kernel observation time from cache retrieval; never count cache reads as fresh RF reports |
+| Linux MGMT Device Found, BR/EDR address type 0 | bluetooth_classic/1 | Map only source-supported facts and explicit report kind; retain missing fields as null |
+| Linux MGMT Device Found, LE types 1/2 | bluetooth_le/1 | Native management event can contain merged advertisement/scan response; don't guess which RF event produced it |
+| Unknown address type | No authorized family | Explicit diagnostic counter, not inferred identity |
+| Repeated reports | Canonical bounded aggregator | Exact-key grouping, count, extrema and representable integer measurements; no inferred presence |
+
+The deployed backend uses integer schema_version, capture_instance,
+scope, source, UTC window, first/last ns and Count. The Pi candidate
+currently uses string schema_version, boot_id, acquisition_id and an
+evidence object. Renaming streams or accepting a loose map is not a
+compatible conversion. Wi-Fi last_seen_boot_ns is boot-relative; age
+milliseconds are coarse; a cache read is not an observation timestamp.
+Preserve these as diagnostic facts until the authoritative contract has
+an explicit source-time representation. MGMT Device Found is a host
+receive report, not proof of individual RF transmissions. Existing
+wirelessv1 validators do not authorize a generic combined LE report
+kind; coordinate a typed extension rather than fabricating an event.
+The source adapter, aggregation and three-lane producer/sender roster
+must share the backend's contract, with a same-revision end-to-end test
+before deployment. Old staged custody is not to be activated or deleted.

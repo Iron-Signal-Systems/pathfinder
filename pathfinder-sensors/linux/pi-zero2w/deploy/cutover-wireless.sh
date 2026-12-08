@@ -3,6 +3,10 @@
 set -eu
 umask 077
 [ "$(id -u)" = 0 ] && [ "${1:-}" = I_VERIFIED_WIRELESS_BACKEND_READY ] && [ "$#" = 1 ] || exit 1
+# This branch's staged runtime still emits the incompatible diagnostic
+# wire format. Refuse activation until the shared contract is integrated.
+echo 'PATHFINDER_WIRELESS_CUTOVER_BLOCKED: backend wirelessv1 contract reconciliation required' >&2
+exit 1
 root=/var/lib/pathfinder-pi-wireless
 old=/var/lib/pathfinder-pi-v7
 os=pathfinder-pi-v7-sensor.service
