@@ -62,7 +62,7 @@ BEGIN
  BEGIN
  DELETE FROM pathfinder_correlation.wireless_relationship;
  RAISE EXCEPTION 'referenced dictionary deleted';
- EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ EXCEPTION WHEN foreign_key_violation OR restrict_violation THEN NULL; END;
 END $test$;
 -- Test source parent only after explicitly relaxing admission inside this
 -- rolled-back disposable fixture. Never part of the staged schema.
@@ -82,6 +82,6 @@ BEGIN
  BEGIN
  DELETE FROM pathfinder.sensor_wifi_fact WHERE ssid=''::bytea;
  RAISE EXCEPTION 'referenced fact deleted';
- EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ EXCEPTION WHEN foreign_key_violation OR restrict_violation THEN NULL; END;
 END $test$;
 SELECT 'WIRELESS_V1_STAGED_SCHEMA_FIXTURE_PASS' AS result;

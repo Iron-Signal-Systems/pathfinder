@@ -201,6 +201,7 @@ CREATE TABLE pathfinder.sensor_wifi_observation (
  UNIQUE(cohort_day,batch_id,source_ordinal),
  FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT
 ) PARTITION BY RANGE(cohort_day);
+CREATE INDEX sensor_wifi_observation_batch_ordinal ON pathfinder.sensor_wifi_observation(batch_id,source_ordinal);
 CREATE INDEX sensor_wifi_observation_fact_day ON pathfinder.sensor_wifi_observation(fact_id,cohort_day);
 CREATE TABLE pathfinder.sensor_bt_classic_observation (
  cohort_day date NOT NULL,
@@ -241,6 +242,7 @@ CREATE TABLE pathfinder.sensor_bt_classic_observation (
  UNIQUE(cohort_day,batch_id,source_ordinal),
  FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT
 ) PARTITION BY RANGE(cohort_day);
+CREATE INDEX sensor_bt_classic_observation_batch_ordinal ON pathfinder.sensor_bt_classic_observation(batch_id,source_ordinal);
 CREATE INDEX sensor_bt_classic_observation_fact_day ON pathfinder.sensor_bt_classic_observation(fact_id,cohort_day);
 CREATE TABLE pathfinder.sensor_ble_observation (
  cohort_day date NOT NULL,
@@ -281,6 +283,7 @@ CREATE TABLE pathfinder.sensor_ble_observation (
  UNIQUE(cohort_day,batch_id,source_ordinal),
  FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT
 ) PARTITION BY RANGE(cohort_day);
+CREATE INDEX sensor_ble_observation_batch_ordinal ON pathfinder.sensor_ble_observation(batch_id,source_ordinal);
 CREATE INDEX sensor_ble_observation_fact_day ON pathfinder.sensor_ble_observation(fact_id,cohort_day);
 -- Separate typed exact security projection: unrelated frame facts cannot
 -- split one BSSID/security relationship. Arrays preserve observed order,
