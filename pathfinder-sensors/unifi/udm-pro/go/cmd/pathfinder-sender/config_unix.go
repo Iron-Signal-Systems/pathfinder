@@ -84,7 +84,7 @@ func(c Config) validate()error{
  }else if c.CRLSourceCA!=""||c.CRLRefreshSeconds!=0{return errors.New("CRL source configuration is incomplete")}
  if c.WirelessAdmission{
   if c.observationVersion()!=sender.CandidateObservationVersion||c.BulkBytes==0||c.UploadRegistrationSocket==""{return errors.New("wireless admission requires V7 durable bulk and registered egress")}
-  if _,w:=c.ReleaseBytes["wifi"];!w{if _,b:=c.ReleaseBytes["bluetooth"];!b{return errors.New("wireless admission requires radio lanes")}}
+  _,wifi:=c.ReleaseBytes["wifi"];_,classic:=c.ReleaseBytes["bluetooth_classic"];_,le:=c.ReleaseBytes["bluetooth_le"];if !wifi&&!classic&&!le{return errors.New("wireless admission requires canonical radio lanes")}
   if err:=managedprofile.ValidateCandidate(c.ReleaseBytes);err!=nil{return err}
  }else if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
  for _,s:=range c.enabledStreams(){if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}

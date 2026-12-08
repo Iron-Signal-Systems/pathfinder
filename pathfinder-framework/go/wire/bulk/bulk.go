@@ -63,7 +63,7 @@ func(d Descriptor) validate()error{
  switch d.Stream{
  // Framing support is not receiver admission; the receiver must validate every record.
  case "observations":valid=d.SchemaVersion=="5"||d.SchemaVersion=="6"||d.SchemaVersion=="7"
- case "conntrack","identity","wifi","bluetooth":valid=d.SchemaVersion=="1"
+ case "conntrack","identity","wifi","bluetooth","bluetooth_classic","bluetooth_le":valid=d.SchemaVersion=="1"
  case "health":valid=d.SchemaVersion=="2"
  }
  if !valid||!identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||

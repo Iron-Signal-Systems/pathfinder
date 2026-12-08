@@ -11,11 +11,12 @@ import(
  "testing"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
 )
 func TestWirelessContainerAdmission(t *testing.T){
  base,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
  root:=filepath.Join(base,"pool")
- raw:=[]byte("{}\n");h:=sha256.Sum256(raw);sum:=hex.EncodeToString(h[:])
+ raw,e:=w.Encode(canonicalWiFi());if e!=nil{t.Fatal(e)};raw=append(raw,'\n');h:=sha256.Sum256(raw);sum:=hex.EncodeToString(h[:])
  d:=bulk.Descriptor{SensorID:"pi-zero2",Stream:"wifi",SchemaVersion:"1",BatchID:"radio-1",PayloadSHA256:sum,PayloadBytes:len(raw),RecordCount:1,Encoding:"identity",EncodedSHA256:sum,EncodedBytes:len(raw)}
  m:=bulk.Manifest{Members:[]bulk.Descriptor{d}}
  open:=func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(raw)),nil}

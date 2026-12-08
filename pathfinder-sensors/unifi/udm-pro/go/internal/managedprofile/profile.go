@@ -48,7 +48,7 @@ func CheckCustody[T any](root string, lanes map[string]T) error {
 // Validate and CheckCustody, which refuse these unadmitted streams.
 func EnabledCandidate[T any](lanes map[string]T)[]string{
  out:=Enabled(lanes)
- for _,name:=range []string{"wifi","bluetooth"}{if _,ok:=lanes[name];ok{out=append(out,name)}}
+ for _,name:=range []string{"wifi","bluetooth_classic","bluetooth_le"}{if _,ok:=lanes[name];ok{out=append(out,name)}}
  return out
 }
 func ValidateCandidate[T any](lanes map[string]T)error{

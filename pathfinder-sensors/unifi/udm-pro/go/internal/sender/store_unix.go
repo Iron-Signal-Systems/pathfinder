@@ -9,7 +9,7 @@ import (
  "sync/atomic"
  "math"
  "io"
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wireless"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
  v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
  protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
@@ -65,15 +65,13 @@ func(s *ProducerStore) WriteNativeV7Observation(r *v6.Record,control *protocol.C
 }
 // Radio evidence remains in its own immutable local custody lane. The
 // encoder validates once, and admission retries reuse the exact bytes.
-func(s *ProducerStore) WriteWiFi(r wireless.WiFiRecord,scratch []byte)([]byte,error){
- if s.writer.spool.stream!=wireless.WiFiStream||s.writer.spool.version!=wireless.Version||s.writer.spool.sensor!=r.SensorID{return scratch,ErrConflict}
- b,err:=wireless.AppendWiFi(scratch[:0],r);if err!=nil{return scratch,err}
- return s.writeWirelessPrepared(b)
-}
-func(s *ProducerStore) WriteBluetooth(r wireless.BluetoothRecord,scratch []byte)([]byte,error){
- if s.writer.spool.stream!=wireless.BluetoothStream||s.writer.spool.version!=wireless.Version||s.writer.spool.sensor!=r.SensorID{return scratch,ErrConflict}
- b,err:=wireless.AppendBluetooth(scratch[:0],r);if err!=nil{return scratch,err}
- return s.writeWirelessPrepared(b)
+func(s *ProducerStore) WriteCanonicalWiFi(r w.WiFiRecord)error{return writeCanonical(s,"wifi",r)}
+func(s *ProducerStore) WriteCanonicalClassic(r w.ClassicRecord)error{return writeCanonical(s,"bluetooth_classic",r)}
+func(s *ProducerStore) WriteCanonicalLE(r w.LERecord)error{return writeCanonical(s,"bluetooth_le",r)}
+func writeCanonical[T w.Facts](s *ProducerStore,stream string,r w.Record[T])error{
+ if s.writer.spool.stream!=stream||s.writer.spool.version!="1"||s.writer.spool.sensor!=r.SensorID||w.Stream[T]()!=stream{return ErrConflict}
+ b,e:=w.Encode(r);if e!=nil{return e}
+ _,e=s.writeWirelessPrepared(b);return e
 }
 func(s *ProducerStore) writeWirelessPrepared(b []byte)([]byte,error){
  b=append(b,'\n')

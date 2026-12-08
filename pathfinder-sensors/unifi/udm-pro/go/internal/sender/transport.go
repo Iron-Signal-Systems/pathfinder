@@ -90,7 +90,7 @@ func supported(stream,version string) bool {
 }
 // Candidate radio custody uses the same descriptor format but is not
 // authorized for network transport. Keep transport support separate.
-func wirelessLocal(stream,version string)bool{return (stream=="wifi"||stream=="bluetooth")&&version=="1"}
+func wirelessLocal(stream,version string)bool{return (stream=="wifi"||stream=="bluetooth_classic"||stream=="bluetooth_le")&&version=="1"}
 func supportedLocal(stream,version string)bool{return supported(stream,version)||wirelessLocal(stream,version)}
 func (d Descriptor) validate() error {
     if !identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
