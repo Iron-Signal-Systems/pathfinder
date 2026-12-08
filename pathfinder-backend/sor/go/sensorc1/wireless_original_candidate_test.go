@@ -3,6 +3,8 @@ package sensorc1
 import(
  "context"
  "bytes"
+ "errors"
+ "io"
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
@@ -126,4 +128,58 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_retention_floor WHERE stream IN ('wifi','bluetooth_classic','bluetooth_le') AND admitted_from='1970-01-02 00:00:00+00'").Scan(&count);e!=nil||count!=3{t.Fatal(count,e)}
  if e=c.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder.sensor_wifi_fact)+(SELECT count(*) FROM pathfinder_correlation.wireless_relationship)").Scan(&count);e!=nil||count!=0{t.Fatal("unreferenced dictionaries retained",count,e)}
  if got,e:=receiver.PreserveWirelessCandidate(ctx,d,bytes.NewReader(payload));e!=nil||!got.AlreadyPreserved{t.Fatal("retired replay after expiry",got,e)}
+ // Exercise the real shared READY profile and late disposition dispatch.
+ sharedDir,sharedProof:=t.TempDir(),t.TempDir()
+ for _,path:=range []string{sharedDir,sharedProof}{if e=os.Chmod(path,0750);e!=nil{t.Fatal(e)}}
+ shared,e:=sensoringest.OpenReadyCustodyV7Wireless(sharedDir);if e!=nil{t.Fatal(e)}
+ if e=shared.EnableSoRRetirement(sharedProof);e!=nil{t.Fatal(e)}
+ persist:=func(id string,raw []byte,n int)(string,sensoringest.ReadyReceipt){
+  t.Helper();sum:=sha256.Sum256(raw);digest:=hex.EncodeToString(sum[:])
+  d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:"wifi",SchemaVersion:"1",BatchID:id,PayloadSHA256:digest,PayloadBytes:len(raw),RecordCount:n,Encoding:"identity",EncodedSHA256:digest,EncodedBytes:len(raw)}
+  var frame bytes.Buffer
+  if _,e:=bulk.Write(&frame,bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes,func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(raw)),nil});e!=nil{t.Fatal(e)}
+  p,e:=bulk.ReadManifest(&frame,bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+  if _,e=shared.PreserveBulk(ctx,&frame,p);e!=nil{t.Fatal(e)}
+  k,e:=sensoringest.ReadyKey(d.SensorID,sensoringest.Stream(d.Stream),d.BatchID);if e!=nil{t.Fatal(e)}
+  m,e:=sensoringest.ReadReadyReceipt(sharedDir,k);if e!=nil{t.Fatal(e)}
+  return k,m
+ }
+ encode:=func(x w.WiFiRecord)[]byte{t.Helper();v,e:=w.Encode(x);if e!=nil{t.Fatal(e)};return append(v,'\n')}
+ old:=r;old.WindowStartNS=0;old.FirstNS=5;old.LastNS=6;old.Count=100
+ day:=time.Now().UTC().Truncate(24*time.Hour)
+ // Reuse today's provisioned cohort, with explicit provisioning if CI
+ // crosses midnight between the earlier pass and this fixture.
+ if _,e=retention.ProvisionWirelessCandidate(ctx,c,map[string]retention.Tier{"pg_default":retention.Fast},"pg_default",0);e!=nil{t.Fatal(e)}
+ current:=r;current.WindowStartNS=day.UnixNano();current.FirstNS=current.WindowStartNS+1;current.LastNS=current.FirstNS+1;current.Count=17
+ mixed:=append(encode(current),encode(old)...);current.Count=23;mixed=append(mixed,encode(current)...)
+ mk,mr:=persist("mixed-original",mixed,3)
+ opts:=LiveOptions{Directory:sharedDir,Sensor:sensor,Relational:true,V7Admission:true,WirelessAdmission:true,MixedAdmission:true}
+ aw:=liveA{w:&LocalPGWriter{conn:c},o:opts}
+ exec("SET ROLE pf_wireless_test_a")
+ done,e:=aw.process(ctx,mk,mr);var mo *liveMixedOutcome
+ if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
+ done,e=aw.process(ctx,mk,mr);if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal("mixed replay",done,e)}
+ exec("RESET ROLE")
+ if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_wifi_observation WHERE source_ordinal IN (1,3)").Scan(&obs);e!=nil||obs!=2{t.Fatal(obs,e)}
+ opts.Side="b";opts.VerificationRoot=sharedProof;opts.ExpirationDisposition=true
+ bw:=liveB{v:&LocalPGVerifier{conn:c},o:opts}
+ exec("SET ROLE pf_wireless_test_b")
+ done,e=bw.process(ctx,mk,mr);if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
+ exec("RESET ROLE")
+ if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
+ m,ok,e:=sensoringest.ReadMixedDisposition(sharedDir,mk,mr);if e!=nil||!ok||m.RetainedRecords!=2||m.ExpiredRecords!=1{t.Fatal(m,ok,e)}
+ var mid string
+ if e=c.QueryRow(ctx,"SELECT batch_id::text FROM pathfinder.sensor_batch WHERE wire_batch_id='mixed-original'").Scan(&mid);e!=nil{t.Fatal(e)}
+ var mergedRecords,reports,keys,sightings int64;var already bool
+ if e=c.QueryRow(ctx,"SELECT * FROM pathfinder_correlation.merge_wireless_candidate_batch($1::text::uuid)",mid).Scan(&mergedRecords,&reports,&keys,&sightings,&already);e!=nil||mergedRecords!=2||reports!=40||sightings!=40||already{t.Fatal(mergedRecords,reports,keys,sightings,already,e)}
+ ek,er:=persist("expired-original",encode(old),1)
+ exec("SET ROLE pf_wireless_test_a")
+ if done,e=aw.process(ctx,ek,er);done||!liveRetentionBlocked(e){t.Fatal("expired A",done,e)}
+ exec("RESET ROLE")
+ exec("SET ROLE pf_wireless_test_b")
+ if done,e=bw.process(ctx,ek,er);done||!errors.Is(e,errLiveExpiredDisposition){t.Fatal("expired B",done,e)}
+ exec("RESET ROLE")
+ if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
+ if ok,e:=sensoringest.ReadExpiredDisposition(sharedDir,ek,er);e!=nil||!ok{t.Fatal(ok,e)}
+ if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_batch WHERE wire_batch_id='expired-original'").Scan(&count);e!=nil||count!=0{t.Fatal("expired source resurrected",count,e)}
 }

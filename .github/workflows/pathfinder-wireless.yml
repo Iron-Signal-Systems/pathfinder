@@ -16,6 +16,8 @@ on:
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/receiver/go/**'
       - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
+      - 'pathfinder-backend/dev/deploy/c220/*wireless*'
+      - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
       - '.github/workflows/pathfinder-wireless.yml'
   pull_request:
     branches: [main]
@@ -29,6 +31,8 @@ on:
       - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/sor/go/retention/schedule.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-backend/dev/deploy/c220/*wireless*'
+      - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
       - '.github/workflows/pathfinder-wireless.yml'
 permissions:
   contents: read
@@ -107,3 +111,18 @@ jobs:
       - name: Shared sender regression
         working-directory: pathfinder-sensors/unifi/udm-pro/go
         run: go test -count=1 ./internal/sender
+
+  freebsd-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Source-pinned FreeBSD backend candidate
+        run: |
+          set -eu
+          stage=$(mktemp -d)
+          sh pathfinder-backend/dev/deploy/c220/build-wireless-package.sh "$(git rev-parse HEAD)" "$stage/package"
+          (cd "$stage/package" && sha256sum -c SHA256SUMS)

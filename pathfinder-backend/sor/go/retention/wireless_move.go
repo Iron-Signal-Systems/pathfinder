@@ -97,7 +97,7 @@ func checkWirelessCohortCoverage(ctx context.Context,tx pgx.Tx,ready string,memb
   parent:=wirelessParents[l.parent-1]
   leaf:=pgx.Identifier{parent.schema,l.name}.Sanitize()
   var bad bool
-  q:="SELECT EXISTS(SELECT 1 FROM ONLY "+leaf+" o LEFT JOIN pathfinder.sensor_batch b ON b.batch_id=o.batch_id LEFT JOIN pathfinder_correlation.wireless_batch_coverage c ON c.batch_id=o.batch_id WHERE b.batch_id IS NULL OR b.stream<>o.stream OR b.first_observed_at >= $2 + interval '1 microsecond' OR b.last_observed_at < $1 OR c.batch_id IS NULL OR c.source_records<>b.record_count OR c.projection_version<>1)"
+  q:="SELECT EXISTS(SELECT 1 FROM ONLY "+leaf+" o LEFT JOIN pathfinder.sensor_batch b ON b.batch_id=o.batch_id LEFT JOIN pathfinder_correlation.wireless_batch_coverage c ON c.batch_id=o.batch_id WHERE b.batch_id IS NULL OR b.stream<>o.stream OR b.first_observed_at >= $2::timestamptz + interval '1 microsecond' OR b.last_observed_at < $1 OR c.batch_id IS NULL OR c.source_records<>b.record_count OR c.projection_version<>1)"
   if e=tx.QueryRow(ctx,q,day,end).Scan(&bad);e!=nil{return e}
   if bad{return errors.New("wireless source lacks exact correlation coverage")}
  }

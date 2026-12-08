@@ -42,7 +42,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  FROM pathfinder.sensor_batch b
  JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  LEFT JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
- WHERE b.stream=$1 AND b.first_observed_at < $3 + CASE WHEN b.stream IN ('wifi','bluetooth_classic','bluetooth_le') THEN interval '1 microsecond' ELSE interval '0' END AND b.last_observed_at>=$2
+ WHERE b.stream=$1 AND b.first_observed_at < $3::timestamptz + CASE WHEN b.stream IN ('wifi','bluetooth_classic','bluetooth_le') THEN interval '1 microsecond' ELSE interval '0' END AND b.last_observed_at>=$2
  ORDER BY b.batch_id LIMIT $4`,string(stream),start.UTC(),end.UTC(),limit+1)
  if e!=nil{return out,e}
  defer rows.Close()
