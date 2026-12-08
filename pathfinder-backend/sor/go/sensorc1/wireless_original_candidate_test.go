@@ -38,9 +38,9 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  // This last CI test uses a disposable container database. The changes
  // below are fixture-only, not part of the staged schema or a migration.
  exec:=func(q string){t.Helper();if _,e:=c.Exec(ctx,q);e!=nil{t.Fatal(e)}}
- exec("ALTER TABLE pathfinder.sensor_segment DROP CONSTRAINT sensor_segment_stream_check")
- exec("ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_stream_check")
- exec("ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v6_check")
+ // CI applies the actual wireless role and admission migration first.
+ var activated bool
+ if e=c.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_wire_schema_wireless_check' AND convalidated)").Scan(&activated);e!=nil||!activated{t.Fatal("wireless migration required",e)}
  exec("INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES('00000000-0000-0000-0000-000000000011','wireless-original-fixture','fixture','fixture')")
  exec("CREATE TABLE pathfinder.sensor_wifi_original_fixture PARTITION OF pathfinder.sensor_wifi_observation FOR VALUES FROM ('1970-01-01') TO ('1970-01-02')")
  sensor:=LiveSensor{SensorID:"wireless-original-fixture",SensorUUID:"00000000-0000-0000-0000-000000000011"}
@@ -100,8 +100,15 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if _,e=receiver.PreserveWirelessCandidate(ctx,d,bytes.NewReader(payload));e!=nil{t.Fatal(e)}
  k,e:=sensoringest.ReadyKey(d.SensorID,sensoringest.Stream(d.Stream),d.BatchID);if e!=nil{t.Fatal(e)}
  if e=verifyAndAuthorizeWirelessCandidate[w.WiFiFacts](ctx,c,root,k,state,proof,sensor,1);e==nil{t.Fatal("proof before A")}
- if replay,e:=commitWirelessOriginalCandidate[w.WiFiFacts](ctx,c,root,k,sensor,1);e!=nil||replay{t.Fatal(replay,e)}
- if e=verifyAndAuthorizeWirelessCandidate[w.WiFiFacts](ctx,c,root,k,state,proof,sensor,1);e!=nil{t.Fatal(e)}
+ exec("SET ROLE pf_wireless_test_a")
+ receipt,e:=sensoringest.ReadReadyReceipt(root,k);if e!=nil{t.Fatal(e)}
+ if done,e:=processWirelessA(ctx,c,root,k,sensor,receipt);e!=nil||!done{t.Fatal(done,e)}
+ exec("RESET ROLE")
+ exec("SET ROLE pf_wireless_test_b")
+ if done,e:=processWirelessB(ctx,c,root,k,sensor,receipt);e!=nil||!done{t.Fatal(done,e)}
+ if _,e=c.Exec(ctx,"UPDATE pathfinder.sensor_wifi_observation SET report_count=1");e==nil{t.Fatal("B gained write privilege")}
+ exec("RESET ROLE")
+ if e=publishLiveProof(LiveOptions{WirelessAdmission:true,Side:"b",VerificationRoot:proof},k,receipt);e!=nil{t.Fatal(e)}
  if n,e:=receiver.ReapVerified(proof);e!=nil||n!=1{t.Fatal(n,e)}
  // Complete the four-member historical day (no historical recreation
  // in the normal provisioner). The other source streams are empty.

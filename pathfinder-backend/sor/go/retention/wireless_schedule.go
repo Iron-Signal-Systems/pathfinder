@@ -15,21 +15,30 @@ type WirelessMaintenanceReport struct{
  SourceRecords,RepresentedReports,RelationshipKeys,RelationshipSightings int64
  GC WirelessGCReport
 }
-type WirelessMaintenanceState struct{NextStream int;GC WirelessGCState}
+type WirelessMaintenanceState struct{NextStream int;GC WirelessGCState;turn bool}
 
 // RunWirelessCandidatePass uses the existing policy and budgets. Explicit
 // isolated caller only; no new daemon. Never interprets candidate B
 // checkpoints as retired custody.
 func RunWirelessCandidatePass(ctx context.Context,conn *pgx.Conn,ready string,s MaintenanceSettings,state *WirelessMaintenanceState)(WirelessMaintenanceReport,error){
+ return runWirelessPass(ctx,conn,ready,s,state,true,s.CorrelationBatchesPerPass,s.MaxMovesPerPass,s.MaxExpirationsPerPass)
+}
+func runWirelessPass(ctx context.Context,conn *pgx.Conn,ready string,s MaintenanceSettings,state *WirelessMaintenanceState,isolated bool,correlationLimit,moveLimit,expireLimit int)(WirelessMaintenanceReport,error){
  var out WirelessMaintenanceReport
  spaces,e:=s.spaces();if e!=nil{return out,e}
  if ctx==nil||conn==nil||state==nil||s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid wireless pass settings")}
  if _,ok:=ctx.Deadline();!ok{return out,errors.New("bounded wireless pass required")}
  if state.NextStream<0||state.NextStream>=len(wirelessStreams){return out,errors.New("invalid wireless scheduler cursor")}
- if e=sensoringest.CheckWirelessCandidateRoot(ready);e!=nil{return out,e}
+ if isolated{if e=sensoringest.CheckWirelessCandidateRoot(ready);e!=nil{return out,e}}else{
+  if e=sensoringest.CheckVerificationRoot(ready);e!=nil{return out,e}
+  var admitted bool
+  if e=conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_wire_schema_wireless_check' AND convalidated)").Scan(&admitted);e!=nil{return out,e}
+  if !admitted{return out,sensoringest.ErrUnsupported}
+ }
+ if correlationLimit<0||correlationLimit>s.CorrelationBatchesPerPass||moveLimit<0||moveLimit>s.MaxMovesPerPass||expireLimit<0||expireLimit>s.MaxExpirationsPerPass{return out,errors.New("invalid shared wireless maintenance budgets")}
  out.Provisioned,e=ProvisionWirelessCandidate(ctx,conn,spaces,s.FastSpace,s.AheadDays);if e!=nil{return out,e}
  // Rotate stream priority between passes; bounded scans and original commits.
- for step:=0;step<len(wirelessStreams)&&out.Correlated<s.CorrelationBatchesPerPass;step++{
+ for step:=0;step<len(wirelessStreams)&&out.Correlated<correlationLimit;step++{
   stream:=wirelessStreams[(state.NextStream+step)%len(wirelessStreams)]
   rows,e:=conn.Query(ctx,`SELECT b.batch_id::text,s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,b.payload_sha256::text,b.payload_bytes,b.record_count,c.indexed_record_count,b.retention_mixed_floor,b.retention_original_records,b.retention_ordinal_sha256
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor s USING(sensor_id)
@@ -46,7 +55,7 @@ func RunWirelessCandidatePass(ctx context.Context,conn *pgx.Conn,ready string,s 
    x.pin.Stream=sensoringest.Stream(kind);work=append(work,x)
   };e=rows.Err();rows.Close();if e!=nil{return out,e}
   for _,x:=range work{
-   if out.Correlated>=s.CorrelationBatchesPerPass{break}
+   if out.Correlated>=correlationLimit{break}
    if e=ctx.Err();e!=nil{return out,e}
    if x.pin.MixedFloor!=nil||x.pin.OriginalRecords!=nil||x.pin.OrdinalDigest!=nil{return out,errors.New("wireless mixed disposition not enabled")}
    ok,e:=VerifyRetiredBatch(ready,x.pin);if e!=nil{return out,e};if !ok{continue}
@@ -70,11 +79,11 @@ func RunWirelessCandidatePass(ctx context.Context,conn *pgx.Conn,ready string,s 
   _,tier,e:=wirelessCohort(inv,day,spaces);if e!=nil{return out,e}
   want,e:=cut.ClosedCohortTier(day,day.AddDate(0,0,1),true);if e!=nil{return out,e}
   if want==Expired{
-   if out.Expired>=s.MaxExpirationsPerPass{continue}
+   if out.Expired>=expireLimit{continue}
    if e=ExpireWirelessCandidate(ctx,conn,ready,s.Policy,spaces,day,s.BatchLimit);e!=nil{return out,e}
    out.Expired++;continue
   }
-  if out.Moved>=s.MaxMovesPerPass||tierRank(want)<=tierRank(tier){continue}
+  if out.Moved>=moveLimit||tierRank(want)<=tierRank(tier){continue}
   target:=s.WarmSpace;if want==Cold{target=s.ColdSpace}
   if e=MoveWirelessCandidate(ctx,conn,ready,s.Policy,spaces,day,target,s.BatchLimit);e!=nil{return out,e}
   out.Moved++

@@ -36,6 +36,7 @@ func run()error{
  once:=flag.Bool("once",false,"perform one bounded maintenance pass")
  authorize:=flag.String("authorization","","explicit development activation")
  wireless:=flag.Bool("wireless-candidate",false,"isolated wireless-only maintenance profile")
+ sharedWireless:=flag.Bool("development-wireless",false,"enable shared wireless maintenance in existing pass")
  flag.Parse()
  if flag.NArg()!=0||*authorize!="I_VERIFIED_AN_ISOLATED_PATHFINDER_RETENTION_CLONE"{return errors.New("explicit isolated retention authorization required")}
  data,e:=configBytes(*file);if e!=nil{return e}
@@ -43,6 +44,8 @@ func run()error{
  if e=sensoringest.CheckVerificationRoot(r.ReadyDir);e!=nil{return e}
  if *wireless{if e=sensoringest.CheckWirelessCandidateRoot(r.ReadyDir);e!=nil{return e}}
  var wirelessState retention.WirelessMaintenanceState
+ if *sharedWireless&&*wireless{return errors.New("wireless maintenance profiles are mutually exclusive")}
+ if *sharedWireless{s.WirelessState=&wirelessState}
  // Build a local socket configuration explicitly. No network fallback,
  // service file, password, or database selection from the operator.
  cfg,e:=pgx.ParseConfig("host=/tmp port=5432 user=postgres dbname=pathfinder_c1_clone sslmode=disable connect_timeout=5");if e!=nil{return e}

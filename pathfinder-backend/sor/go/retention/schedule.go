@@ -22,6 +22,7 @@ type MaintenanceSettings struct {
  MaxExpirationsPerPass int
  BatchLimit int
  CorrelationBatchesPerPass int
+ WirelessState *WirelessMaintenanceState // explicit shared runtime opt-in
 }
 
 func(s MaintenanceSettings) spaces()(map[string]Tier,error){
@@ -46,6 +47,7 @@ type MaintenanceReport struct{
  ExpiredSnapshots []SnapshotExpiryReport
  CorrelatedBatches int
  Correlation CorrelationReport
+ Wireless *WirelessMaintenanceReport `json:",omitempty"`
 }
 
 // candidateMoves uses only catalog placement and age. Receipt checks are
@@ -107,15 +109,28 @@ func RunMaintenancePass(ctx context.Context,conn *pgx.Conn,ready string,s Mainte
  if defaultName!=""{out.ConntrackDefault="empty";if nonempty{out.ConntrackDefault="nonempty"}}
  if e=tx.Commit(ctx);e!=nil{return out,e}
  if s.CorrelationBatchesPerPass<1||s.CorrelationBatchesPerPass>s.BatchLimit{return out,errors.New("invalid correlation work limit")}
- out.Correlation,out.CorrelatedBatches,e=ProcessCorrelation(ctx,conn,ready,spaces,s.BatchLimit,s.CorrelationBatchesPerPass);if e!=nil{return out,e}
+ // Share the configured total budgets, not a second independent budget.
+ // Alternate the odd slot so even a limit of one cannot starve wireless.
+ wiredCorrelation,wiredMoves,wiredExpiry:=s.CorrelationBatchesPerPass,s.MaxMovesPerPass,s.MaxExpirationsPerPass
+ if s.WirelessState!=nil{
+  wiredCorrelation=sharedWiredBudget(wiredCorrelation,s.WirelessState.turn)
+  wiredMoves=sharedWiredBudget(wiredMoves,s.WirelessState.turn)
+  wiredExpiry=sharedWiredBudget(wiredExpiry,s.WirelessState.turn)
+  wr,x:=runWirelessPass(ctx,conn,ready,s,s.WirelessState,false,s.CorrelationBatchesPerPass-wiredCorrelation,s.MaxMovesPerPass-wiredMoves,s.MaxExpirationsPerPass-wiredExpiry)
+  out.Wireless=&wr
+  s.WirelessState.turn=!s.WirelessState.turn
+  if x!=nil{return out,x}
+ }
+ if wiredCorrelation>0{out.Correlation,out.CorrelatedBatches,e=ProcessCorrelation(ctx,conn,ready,spaces,s.BatchLimit,wiredCorrelation);if e!=nil{return out,e}}
  moves,due,blocked,e:=candidateMoves(c,inv,s);if e!=nil{return out,e}
  out.ExpirationDue=due
  out.Blocked=append(out.Blocked,blocked...)
  out.Blocked=append(out.Blocked,unclassifiedWarnings(inv.Unclassified,defaultName,nonempty)...)
- if e=runScheduledExpirations(ctx,conn,ready,s,spaces,c,inv,&out,time.Time{});e!=nil{return out,e}
+ wiredSettings:=s;wiredSettings.MaxExpirationsPerPass=wiredExpiry
+ if e=runScheduledExpirations(ctx,conn,ready,wiredSettings,spaces,c,inv,&out,time.Time{});e!=nil{return out,e}
  // Bound attempts, not just successful moves. Leave time for ingestion.
  for i,r:=range moves{
-  if i>=s.MaxMovesPerPass{break}
+  if i>=wiredMoves{break}
   if e=ctx.Err();e!=nil{return out,e}
   if e=Move(ctx,conn,ready,s.Policy,spaces,r,s.BatchLimit);e!=nil{
    out.Blocked=append(out.Blocked,fmt.Sprintf("%s %s: %v",r.Family,r.Start.Format(time.RFC3339),e))
@@ -182,3 +197,5 @@ func runScheduledExpirations(ctx context.Context,conn *pgx.Conn,ready string,s M
  }
  return nil
 }
+
+func sharedWiredBudget(total int,wirelessFirst bool)int{if wirelessFirst{return total/2};return total-total/2}

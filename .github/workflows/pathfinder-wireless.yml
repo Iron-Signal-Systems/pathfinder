@@ -12,6 +12,7 @@ on:
       - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
+      - 'pathfinder-backend/sor/go/retention/schedule.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - 'pathfinder-backend/receiver/go/**'
       - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
@@ -26,6 +27,7 @@ on:
       - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
+      - 'pathfinder-backend/sor/go/retention/schedule.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
       - '.github/workflows/pathfinder-wireless.yml'
 permissions:
@@ -86,6 +88,9 @@ jobs:
           go test ./cmd/sensor-retention ./cmd/sensor-c1-live
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestWireless(Provision|Move)CandidatePostgres$'
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
+          pg -1 -f - < ../sql/wireless-v1-runtime-admission-test.sql
+          pg -1 -v authorization=I_APPROVE_WIRELESS_RELATIONAL_ADMISSION -v writer_role=pf_wireless_test_a -v verifier_role=pf_wireless_test_b -f - < ../sql/wireless-v1-runtime-admission.sql
+          go test ./retention -run '^TestWirelessSharedBudgets$'
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'
 
   transport:
