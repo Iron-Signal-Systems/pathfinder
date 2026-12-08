@@ -53,6 +53,7 @@ type ReadyCustody struct {
     hintFailed bool
     retireMu sync.RWMutex
     retirement bool
+    wirelessCandidate bool
     tiered *TieredRetirementConfig
 }
 
@@ -62,6 +63,7 @@ func OpenReadyCustody(directory string)(*ReadyCustody,error){
     if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory{return nil,errors.New("ready custody: canonical absolute directory required")}
     info,err:=os.Lstat(directory);if err!=nil{return nil,err}
     if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0750{return nil,errors.New("ready custody: receiver-owned directory must have mode 0750")}
+    if _,e:=os.Lstat(filepath.Join(directory,wirelessCandidateMarker));e==nil{return nil,ErrUnsupported}else if !errors.Is(e,os.ErrNotExist){return nil,e}
     return &ReadyCustody{directory:directory},nil
 }
 
@@ -133,6 +135,7 @@ func (s *ReadyCustody) PreservePinned(batch Batch,expectedSHA string,expectedCou
 func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount int)(pendingReady,error){
     var zero pendingReady
     if s==nil{return zero,errors.New("ready custody not configured")}
+    if s.wirelessCandidate{return zero,ErrUnsupported}
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
     count,err:=validateBatchProfile(batch,s.allowV6);if err!=nil{return zero,err}

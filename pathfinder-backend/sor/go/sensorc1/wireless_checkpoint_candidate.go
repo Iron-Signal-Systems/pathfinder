@@ -49,3 +49,20 @@ func verifyAndCheckpointWirelessCandidate[T w.Facts](ctx context.Context,conn *p
  // A conflicting checkpoint is an error, not a reason to overwrite.
  return livePublish(filepath.Join(state,key+wirelessCandidateSuffix),body)
 }
+
+// Verify and publish only after full independent reconstruction succeeds.
+// The isolated receiver's proof consumer is separately provisioned.
+// Expiration requires a completed retirement plus correlation coverage;
+// the ordinary receiver remains unable to retire wireless custody.
+func verifyAndAuthorizeWirelessCandidate[T w.Facts](ctx context.Context,conn *pgx.Conn,directory,key,state,proofRoot string,sensor LiveSensor,maxRecords int)error{
+ if proofRoot==state||proofRoot==directory||strings.HasPrefix(proofRoot,directory+"/")||strings.HasPrefix(directory,proofRoot+"/"){return errors.New("C1 wireless: separate B proof root required")}
+ if e:=sensoringest.CheckVerificationRoot(proofRoot);e!=nil{return e}
+ // Pin receipt before verification; verifyAndCheckpoint independently
+ // checks it during and after traversal. No A rows are reused.
+ r,e:=sensoringest.ReadReadyReceipt(directory,key);if e!=nil{return e}
+ if e=verifyAndCheckpointWirelessCandidate[T](ctx,conn,directory,key,state,sensor,maxRecords);e!=nil{return e}
+ current,e:=sensoringest.ReadReadyReceipt(directory,key);if e!=nil{return e}
+ if r!=current{return errors.New("C1 wireless: custody changed")}
+ if e=ctx.Err();e!=nil{return e}
+ return sensoringest.PublishWirelessCandidateVerificationProof(proofRoot,key,r)
+}

@@ -68,6 +68,20 @@ func moveWirelessCandidateAt(ctx context.Context,conn *pgx.Conn,ready string,p P
  locked,lockedTier,e:=wirelessCohort(inv,day,spaces);if e!=nil{return e}
  if lockedTier!=tier{return errors.New("wireless cohort placement changed")}
  for i,l:=range members{if l!=locked[i]{return errors.New("wireless cohort membership changed")}}
+ if e=checkWirelessCohortCoverage(ctx,tx,ready,members,day,end,batchLimit);e!=nil{return e}
+ for _,l:=range members{
+  parent:=wirelessParents[l.parent-1]
+  if e=moveLeaf(ctx,tx,parent.schema,l.name,target);e!=nil{return fmt.Errorf("wireless cohort move: %w",e)}
+ }
+ inv,e=wirelessProvisionInventory(ctx,tx);if e!=nil{return e}
+ after,afterTier,e:=wirelessCohort(inv,day,spaces);if e!=nil{return e}
+ if afterTier!=dest||after[0].space!=target{return errors.New("wireless post-move placement mismatch")}
+ for i,l:=range members{if l.name!=after[i].name{return errors.New("wireless post-move membership mismatch")}}
+ return tx.Commit(ctx)
+}
+
+func checkWirelessCohortCoverage(ctx context.Context,tx pgx.Tx,ready string,members []wirelessLeaf,day,end time.Time,batchLimit int)error{
+ var e error
  // Reuse existing exact retirement verification. No count inference or
  // movement based merely on an A completion. Limit total checked pins.
  checked:=0
@@ -95,13 +109,5 @@ func moveWirelessCandidateAt(ctx context.Context,conn *pgx.Conn,ready string,p P
    if nonempty{return errors.New("wireless nonempty cohort lacks verified batch metadata")}
   }
  }
- for _,l:=range members{
-  parent:=wirelessParents[l.parent-1]
-  if e=moveLeaf(ctx,tx,parent.schema,l.name,target);e!=nil{return fmt.Errorf("wireless cohort move: %w",e)}
- }
- inv,e=wirelessProvisionInventory(ctx,tx);if e!=nil{return e}
- after,afterTier,e:=wirelessCohort(inv,day,spaces);if e!=nil{return e}
- if afterTier!=dest||after[0].space!=target{return errors.New("wireless post-move placement mismatch")}
- for i,l:=range members{if l.name!=after[i].name{return errors.New("wireless post-move membership mismatch")}}
- return tx.Commit(ctx)
+ return nil
 }

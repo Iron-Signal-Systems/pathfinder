@@ -31,6 +31,7 @@ func(s *ReadyCustody) PreserveBulkScheduled(ctx context.Context,r io.Reader,p bu
 }
 func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a BulkMemberAdmission)([]CustodyReceipt,error){
  if s==nil||ctx==nil{return nil,ErrInvalidBatch}
+ if s.wirelessCandidate{return nil,ErrUnsupported}
  // Direct callers must not bypass the HTTP manifest admission fence.
  for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream){return nil,ErrUnsupported}}
  s.retireMu.RLock();defer s.retireMu.RUnlock()

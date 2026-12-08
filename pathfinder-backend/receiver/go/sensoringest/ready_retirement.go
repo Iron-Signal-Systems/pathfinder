@@ -84,7 +84,8 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
  retired:=e==nil
  if errors.Is(e,os.ErrNotExist){r,e=ReadReadyReceipt(s.directory,key)}
  if e!=nil{return false,e}
- if bulk.IsWirelessStream(string(r.Stream)){return false,ErrUnsupported}
+ if bulk.IsWirelessStream(string(r.Stream))!=s.wirelessCandidate{return false,ErrUnsupported}
+ if s.wirelessCandidate&&(kind!=VerifiedSuffix||s.tiered!=nil){return false,ErrUnsupported}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if kind==ExpiredSuffix||kind==MixedSuffix{
   if s.tiered!=nil{return false,ErrInvalidBatch}
@@ -196,6 +197,9 @@ func CheckVerificationRoot(root string)error{
 }
 func PublishVerificationProof(root,key string,r ReadyReceipt)error{
  if bulk.IsWirelessStream(string(r.Stream)){return ErrUnsupported}
+ return publishExactVerificationProof(root,key,r)
+}
+func publishExactVerificationProof(root,key string,r ReadyReceipt)error{
  if !validRetirementKey(key){return ErrInvalidBatch}
  expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return ErrInvalidBatch}
  proof,e:=VerificationProof(r);if e!=nil{return e}
