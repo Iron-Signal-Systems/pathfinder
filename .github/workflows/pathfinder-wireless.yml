@@ -30,6 +30,10 @@ jobs:
           GOWORK=off go test -race ./internal/radio/wifi
           GOWORK=off go vet ./internal/radio/wifi ./cmd/pathfinder-wifi-probe
           GOWORK=off go test -run '^$' -fuzz FuzzDecodeBSS -fuzztime=10s ./internal/radio/wifi
+      - name: Exact sender tuple and capture eligibility tests
+        run: |
+          GOWORK=off go test -race ./internal/capture -run 'TestExactUploadTuple|TestUploadTupleIPv6AndValidation'
+          GOWORK=off go test -race ./internal/interfaces -run '^TestCapturePlan$'
       - name: Build standalone diagnostic for Pi
         run: |
           set -eu
