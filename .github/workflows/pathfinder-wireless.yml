@@ -64,7 +64,8 @@ jobs:
           done
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-extract.sql
-          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/wireless-v1-stage-test.sql pathfinder-backend/sor/sql/wireless-v1-extract-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-merge.sql
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/wireless-v1-stage-test.sql pathfinder-backend/sor/sql/wireless-v1-extract-test.sql pathfinder-backend/sor/sql/wireless-v1-merge-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc "SELECT count(*) FROM pathfinder.sensor_batch" | grep -qx 0
           cd pathfinder-backend/sor/go
           go vet ./wirelesssor
