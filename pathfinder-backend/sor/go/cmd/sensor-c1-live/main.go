@@ -27,6 +27,7 @@ func main(){
  flag.BoolVar(&o.Relational,"relational-only",false,"require fresh relational-only SoR catalog")
  flag.StringVar(&o.VerificationRoot,"verified-dir","","B-only proof publication directory; empty disables retirement")
  flag.BoolVar(&o.ExpirationDisposition,"expiration-disposition",false,"B-only disposition of independently verified wholly expired originals")
+ flag.BoolVar(&o.WirelessAdmission,"development-wireless",false,"explicit isolated wireless relational admission; no retirement proof")
  flag.BoolVar(&o.V7Admission,"development-v7",false,"explicit V7 relational admission after schema and retention acceptance")
  flag.BoolVar(&o.MixedAdmission,"mixed-retention-admission",false,"enable bounded mixed-age relational admission and independent verification")
  flag.Func("sensor", "registered sensor key=UUID (repeat for shared roster; exclusive with legacy flags)",func(s string)error{

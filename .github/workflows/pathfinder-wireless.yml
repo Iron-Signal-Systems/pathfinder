@@ -2,7 +2,7 @@ name: Pathfinder wireless diagnostic
 on:
   push:
     branches: [dev/sensor-wireless-20261208]
-    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', '.github/workflows/pathfinder-wireless.yml']
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/**', '.github/workflows/pathfinder-wireless.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,12 @@ jobs:
         run: |
           GOWORK=off go test -race ./wire/wireless
           GOWORK=off go vet ./wire/wireless
+      - name: Receiver and independent SoR wireless candidate tests
+        run: |
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
+          GOWORK=off go test ./sensoringest ./sensorreceiver ./cmd/sensor-receiver
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/sor/go"
+          GOWORK=off go test ./sensorsor ./sensorc1 ./cmd/sensor-c1-live
       - name: Decoder tests and static checks
         run: |
           GOWORK=off go test -count=1 -v ./internal/radio/bluetooth

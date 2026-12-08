@@ -22,6 +22,7 @@ type readyStreamWriter struct{
  batch Batch
  allowV6 bool
  allowV7 bool
+ allowWireless bool
  validatorV7 v7.Validator
  tail []byte
  count int
@@ -31,11 +32,14 @@ type readyStreamWriter struct{
 func(w *readyStreamWriter) validate(line []byte)error{
  // Preserve the existing ScanLines CRLF interpretation. The original
  // bytes remain unchanged, and relational admission still checks framing.
- if len(line)>0&&line[len(line)-1]=='\r'{line=line[:len(line)-1]}
+ if len(line)>0&&line[len(line)-1]=='\r'{if IsWireless(w.batch.Stream){return ErrInvalidBatch};line=line[:len(line)-1]}
  if len(line)==0||len(line)>MaxRecordBytes||w.count>=bulk.MaxMemberRecords{return ErrInvalidBatch}
  var record Record
  var err error
- if w.allowV7&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="7"{
+ if IsWireless(w.batch.Stream){
+  if !w.allowWireless||w.batch.SchemaVersion!="1"{return ErrUnsupported}
+  record,err=ValidateWireless(w.batch.Stream,line,w.batch.SensorID)
+ }else if w.allowV7&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="7"{
   record,err=validateV7With(&w.validatorV7,line,w.batch.SensorID)
  }else if w.allowV6&&w.batch.Stream==Observations&&w.batch.SchemaVersion=="6"{
   record,err=ValidateV6Observation(line,w.batch.SensorID)
@@ -79,7 +83,7 @@ func(s *ReadyCustody) prepareReadyStream(ctx context.Context,d bulk.Descriptor,e
  f,err:=os.CreateTemp(s.directory,".pending-ready-");if err!=nil{return zero,err}
  defer os.Remove(f.Name())
  defer f.Close()
- w:=&readyStreamWriter{ctx:ctx,dst:f,batch:batch,allowV6:s.allowV6,allowV7:s.allowV7}
+ w:=&readyStreamWriter{ctx:ctx,dst:f,batch:batch,allowV6:s.allowV6,allowV7:s.allowV7,allowWireless:s.allowWireless}
  if err=bulk.DecodeMemberTo(d,encoded,w);err!=nil{
   if w.diskErr!=nil{return zero,w.diskErr}
   if ctx.Err()!=nil{return zero,ctx.Err()}

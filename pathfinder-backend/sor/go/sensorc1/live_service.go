@@ -32,6 +32,7 @@ type LiveOptions struct {
  Relational bool
  VerificationRoot string // B-only writable, receiver read-only
  ExpirationDisposition bool // explicit B-only expired-original disposition
+ WirelessAdmission bool // isolated typed wireless candidate
  V7Admission bool // explicitly enabled only after schema and retention acceptance
  MixedAdmission bool // explicit A/B mixed-age admission support
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
@@ -182,6 +183,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  (o.Side!="a"&&o.Side!="b")||!o.validRoster(){return errors.New("C1 live: invalid configuration")}
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
+ if o.WirelessAdmission&&!o.Relational{return errors.New("wireless admission requires relational clone")}
  if o.V7Admission&&!o.Relational{return errors.New("C1 live: V7 requires relational mode")}
  if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
  if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
@@ -253,13 +255,14 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
     pool.cancel(e);return
    }
+   if sensoringest.IsWireless(r.Stream)&&!o.WirelessAdmission{pool.cancel(errors.New("C1 live: wireless admission not enabled"));return}
    if r.Stream==sensoringest.Observations&&r.SchemaVersion=="7"&&!o.V7Admission{pool.cancel(errors.New("C1 live: V7 admission not enabled"));return}
    if _,ok:=o.sensorFor(r.SensorID);!ok{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
    path:=filepath.Join(o.StateDir,key+".done")
    done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
    if done{
-    if o.VerificationRoot!=""{
+    if o.VerificationRoot!=""&&!sensoringest.IsWireless(r.Stream){
      if _,e=sensoringest.ReadRetiredReceipt(o.Directory,key);errors.Is(e,os.ErrNotExist){e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r)}
      if e!=nil{pool.cancel(e)}
     }
@@ -298,7 +301,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
    }
    if done{
     if e=livePublish(path,marker);e!=nil{pool.cancel(e);return}
-    if o.VerificationRoot!=""{if e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r);e!=nil{pool.cancel(e);return}}
+    if o.VerificationRoot!=""&&!sensoringest.IsWireless(r.Stream){if e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r);e!=nil{pool.cancel(e);return}}
    }
    mu.Lock()
    if done{progress.Completed++;progress.Records+=int64(r.RecordCount);pool.records.Add(int64(r.RecordCount));pool.units.Add(1)}else{progress.Deferred++}

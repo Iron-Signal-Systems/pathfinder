@@ -107,5 +107,6 @@ func appendLiveRecord(e *sensorsor.Evidence,pc sensorsor.Context,meta sensoringe
   default:return errors.New("C1 live: unsupported observation schema")
   }
  }
+ if sensoringest.IsWireless(meta.Stream){return e.AppendWirelessNative(string(meta.Stream),pc,int64(ordinal),raw,sensor.SensorID)}
  return e.AppendValidatedNative(string(meta.Stream),pc,int64(ordinal),raw,sensor.SensorID)
 }

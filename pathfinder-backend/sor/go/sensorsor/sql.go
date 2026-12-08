@@ -54,6 +54,8 @@ func (b BatchSQL) Validate() error {
 		if b.SchemaVersion != "5" && !((b.SchemaVersion=="6"||b.SchemaVersion=="7") && b.Evidence.IsNative()) {
 			return fmt.Errorf("bad schema")
 		}
+	case "wifi","bluetooth":
+        if b.SchemaVersion!="1"||!b.Evidence.IsNative()||!b.Evidence.IsRelational(){return fmt.Errorf("bad wireless schema")}
 	case "conntrack", "identity":
 		if b.SchemaVersion != "1" {
 			return fmt.Errorf("bad schema")

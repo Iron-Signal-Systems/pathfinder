@@ -96,7 +96,7 @@ type BluetoothRecord struct{
 func validHeader(version,kind,want,sensor,boot,acquisition string)bool{
  return version==Version&&kind==want&&identity.MatchString(sensor)&&sensor!="no_record"&&sensor!="not_known"&&identity.MatchString(boot)&&identity.MatchString(acquisition)
 }
-func validTime(t time.Time)bool{return !t.IsZero()&&t.Location()==time.UTC&&t.Year()>=1970&&t.Year()<=9999}
+func validTime(t time.Time)bool{return !t.IsZero()&&t.Location()==time.UTC&&t.Year()>=1970&&t.Before(time.Unix(0,1<<63-1).UTC())}
 func validMAC(s string)bool{m,e:=net.ParseMAC(s);return e==nil&&len(m)==6&&m.String()==s}
 func rawHex(s string,max int)([]byte,error){
  if len(s)>max*2||len(s)%2!=0{return nil,ErrInvalid}

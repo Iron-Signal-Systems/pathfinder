@@ -83,6 +83,7 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
  retired:=e==nil
  if errors.Is(e,os.ErrNotExist){r,e=ReadReadyReceipt(s.directory,key)}
  if e!=nil{return false,e}
+ if IsWireless(r.Stream){return false,nil} // candidate originals retained until retention acceptance
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if kind==ExpiredSuffix||kind==MixedSuffix{
   if s.tiered!=nil{return false,ErrInvalidBatch}

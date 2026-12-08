@@ -49,6 +49,7 @@ type ReadyCustody struct {
     directory string
     allowV6 bool
     allowV7 bool
+    allowWireless bool
     hintMu sync.Mutex
     hintFailed bool
     retireMu sync.RWMutex
@@ -80,9 +81,15 @@ func OpenReadyCustodyV7(directory string)(*ReadyCustody,error){
  return s,nil
 }
 
+// OpenReadyCustodyWireless is an explicit streaming-only candidate gate.
+func OpenReadyCustodyWireless(directory string)(*ReadyCustody,error){
+ s,err:=OpenReadyCustodyV7(directory);if err!=nil{return nil,err}
+ s.allowWireless=true
+ return s,nil
+}
 func ReadyKey(sensor string,stream Stream,batch string)(string,error){
     if !safeIdentity.MatchString(sensor)||!safeIdentity.MatchString(batch){return "",ErrInvalidBatch}
-    switch stream{case Observations,Conntrack,Identity,Health:default:return "",ErrUnsupported}
+    switch stream{case Observations,Conntrack,Identity,Health,WiFi,Bluetooth:default:return "",ErrUnsupported}
     h:=sha256.Sum256([]byte(ReadyFormat+"\x00"+sensor+"\x00"+string(stream)+"\x00"+batch))
     return hex.EncodeToString(h[:]),nil
 }

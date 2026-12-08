@@ -30,6 +30,8 @@ func summarizeLiveOriginal(ctx context.Context,directory,key string,sensor LiveS
    var h struct{TimestampNS *int64 `json:"timestamp_ns"`}
    if e:=json.Unmarshal(raw,&h);e!=nil||h.TimestampNS==nil{return errors.New("C1 live: missing V6 timestamp")}
    at=time.Unix(0,*h.TimestampNS).UTC()
+  }else if sensoringest.IsWireless(meta.Stream){
+   r,e:=sensoringest.ValidateWireless(meta.Stream,raw,sensor.SensorID);if e!=nil{return e};at=r.ObservedAt
   }else{
    var h struct{ObservedAt string `json:"observed_at"`}
    if e:=json.Unmarshal(raw,&h);e!=nil{return e}
@@ -75,6 +77,8 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
   plan,err=summarizeLiveOriginal(ctx,directory,key,sensor);if err!=nil{return result,err}
  }
  var gate *liveControlGate
+ var radio *wirelessSQLContract
+ if sensoringest.IsWireless(meta.Stream){radio,err=prepareWirelessSQL(ctx,w.conn,string(meta.Stream),true);if err!=nil{return result,err}}
  var v7writer *candidateV7Writer
  if plan.SchemaVersion=="7"{v7writer,err=prepareCandidateV7Writer(ctx,w);if err!=nil{return result,err};gate=newLiveControlGate()}
  result.SourceSummaryTime=time.Since(summaryStart)
@@ -122,6 +126,9 @@ func(w *LocalPGWriter) commitLiveRelational(ctx context.Context,directory,key st
    ready,e:=gate.check(ctx,tx,chunk.Evidence);if e!=nil{return e}
    if !ready{next+=chunk.Evidence.Count;return nil}
    if e:=copyProjectionTables(ctx,tx,chunk.Evidence,&result,v7writer.order,v7writer.types);e!=nil{return e}
+  }else if radio!=nil{
+   if e:=radio.validateWindow(chunk.Evidence);e!=nil{return e}
+   if e:=copyProjectionTables(ctx,tx,chunk.Evidence,&result,[]string{radio.table},radio.types);e!=nil{return e}
   }else{
    if e:=w.validateBulkOriginal(part);e!=nil{return e}
    if e:=w.copyLiveProjection(ctx,tx,chunk.Evidence,&result);e!=nil{return e}

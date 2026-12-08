@@ -44,6 +44,7 @@ func run() error {
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
+ allowWireless:=flag.Bool("development-wireless",false,"explicit isolated wireless/1 bulk admission; preserve originals")
  allowV7:=flag.Bool("development-v7",false,"explicit isolated V7 streaming bulk admission; requires V6 gate and SoR retirement")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
  sorRetirement:=flag.Bool("sor-retirement",false,"explicit isolated transition to SoR B-only retirement; reconcile old archive retirement first")
@@ -63,6 +64,7 @@ func run() error {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
+ if *allowWireless&&!*allowV7{return fmt.Errorf("development-wireless requires V7 admission")}
  if *allowV7&&(!*allowV6||*bulkBytes==0||!*sorRetirement){return fmt.Errorf("development-v7 requires bulk, V6 and SoR retirement gates")}
  if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
@@ -88,7 +90,7 @@ func run() error {
  identities, err := readIdentities(*allowFile)
 	if err != nil { return err }
 	var custody sensorreceiver.BatchCustody
-	if *allowV7 { custody,err=sensoringest.OpenReadyCustodyV7(*readyDir) } else if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
+	if *allowWireless { custody,err=sensoringest.OpenReadyCustodyWireless(*readyDir) } else if *allowV7 { custody,err=sensoringest.OpenReadyCustodyV7(*readyDir) } else if *allowV6 { custody,err=sensoringest.OpenReadyCustodyV6(*readyDir) } else if *readyDir!="" { custody,err=sensoringest.OpenReadyCustody(*readyDir) } else { custody,err=sensoringest.OpenCustody(*custodyDir) }
  if err != nil { return fmt.Errorf("open custody: %w",err) }
  var retirement *sensoringest.ReadyCustody
  tiered:=*archiveCompletion!=""||*archiveProof!=""||*catalogAck!=""

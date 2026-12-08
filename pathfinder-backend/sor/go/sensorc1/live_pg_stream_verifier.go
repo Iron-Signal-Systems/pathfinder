@@ -25,11 +25,18 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  if v==nil||v.conn==nil||!v.relational||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return errors.New("C1 live B: invalid streaming verifier")}
  meta,err:=sensoringest.ReadReadyReceipt(directory,key);if err!=nil{return err}
  initial,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return err}
- base,err:=readbackBase(initial.Stream);if err!=nil{return err}
- names:=localFamilyTables(base,true)
+ var radio *wirelessSQLContract
+ var base string
+ var names []string
+ if sensoringest.IsWireless(meta.Stream){
+  radio,err=prepareWirelessSQL(ctx,v.conn,initial.Stream,false);if err!=nil{return err};base=radio.table;names=[]string{base}
+ }else{
+  base,err=readbackBase(initial.Stream);if err!=nil{return err};names=localFamilyTables(base,true)
+ }
  var v7verifier *candidateV7Verifier
  if initial.SchemaVersion=="7"{v7verifier,err=prepareCandidateV7Verifier(ctx,v);if err!=nil{return err};names=v7verifier.order}
  compareRows:=func(rows pgx.Rows,table *sensorsor.Columns,name string,count int)error{
+  if radio!=nil{return v.compareTableRowsWithContract(rows,table,name,count,radio.types[name],radio.schema[name])}
   if v7verifier!=nil{return v.compareTableRowsWithContract(rows,table,name,count,v7verifier.types[name],v7verifier.schema[name])}
   return v.compareTableRows(rows,table,name,count)
  }
@@ -51,7 +58,7 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
  cursors:=make(map[string]string,len(names))
  for _,name:=range names{
   var q string;var e error
-  if v7verifier!=nil{q,e=candidateBQuery(name,v7verifier.schema[name])}else{q,e=localBQuery(name,true)};if e!=nil{return e}
+  if radio!=nil{q=radio.query()}else if v7verifier!=nil{q,e=candidateBQuery(name,v7verifier.schema[name])}else{q,e=localBQuery(name,true)};if e!=nil{return e}
   // The query is a fixed catalog-generated statement. Only the validated
   // deterministic UUID is substituted; cursor names are fixed catalog names.
   // A persistent pgx connection caches FETCH descriptions by SQL text.
@@ -69,6 +76,7 @@ func(v *LocalPGVerifier) verifyLiveRelational(ctx context.Context,directory,key 
   if parent:=chunk.Evidence.Tables[base];parent==nil||parent.RowCount()!=chunk.Evidence.Count{return errors.New("C1 live B: missing parent projection")}
   for name,table:=range chunk.Evidence.Tables{
    valid:=table!=nil&&localAllowedTable(base,name,true)&&localSameSchema(table,name,true)
+   if radio!=nil{valid=table!=nil&&name==radio.table&&reflect.DeepEqual(table.Names,radio.schema[name])}
    if v7verifier!=nil{_,exists:=cursors[name];valid=table!=nil&&exists&&reflect.DeepEqual(table.Names,v7verifier.schema[name])}
    if !valid||table.NativeRows==nil||len(table.Rows)!=0{return fmt.Errorf("C1 live B: invalid projected table %s",name)}
   }
