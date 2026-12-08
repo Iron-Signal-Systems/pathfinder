@@ -6,6 +6,7 @@ import (
  "sync/atomic"
 
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
 )
 
 // A and B instantiate separate pools. Each worker owns one SQL connection
@@ -19,12 +20,19 @@ func liveWorkerBounds(o LiveOptions)(int,int,bool){
 func openLiveWorker(ctx context.Context,o LiveOptions)(liveWorker,string,error){
  var w liveWorker
  var query func(context.Context,string,...any)pgx.Row
+ var conn *pgx.Conn
  if o.Side=="a"{
   a,e:=OpenLocalPGWriter(ctx,o.Socket,o.Role,o.Authorization,o.Relational);if e!=nil{return nil,"",e}
-  w=&liveA{a,o};query=a.conn.QueryRow
+  w=&liveA{a,o};query=a.conn.QueryRow;conn=a.conn
  }else{
   b,e:=OpenLocalPGVerifier(ctx,o.Socket,o.Role,o.Relational);if e!=nil{return nil,"",e}
-  w=&liveB{b,o};query=b.conn.QueryRow
+  w=&liveB{b,o};query=b.conn.QueryRow;conn=b.conn
+ }
+ if o.WirelessAdmission{
+  tables:=[]string{"sensor_wifi_fact","sensor_wifi_suite","sensor_wifi_ie","sensor_wifi_observation","sensor_bt_classic_fact","sensor_bt_classic_service","sensor_bt_classic_eir","sensor_bt_classic_observation","sensor_ble_fact","sensor_ble_service","sensor_ble_ad","sensor_ble_manufacturer","sensor_ble_observation"}
+  if e:=localCatalogPrivileges(ctx,conn,tables,o.Side=="a");e!=nil{w.close();return nil,"",e}
+  var enabled bool
+  if e:=query(ctx,"SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_wire_schema_wireless_check' AND convalidated)").Scan(&enabled);e!=nil||!enabled{w.close();return nil,"",sensoringest.ErrUnsupported}
  }
  oid,e:=liveRegister(ctx,o,query)
  if e!=nil{w.close();return nil,"",e}

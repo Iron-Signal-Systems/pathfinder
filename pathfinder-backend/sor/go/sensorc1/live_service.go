@@ -17,6 +17,7 @@ import (
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/jackc/pgx/v5"
  "github.com/jackc/pgx/v5/pgconn"
 )
@@ -33,6 +34,7 @@ type LiveOptions struct {
  VerificationRoot string // B-only writable, receiver read-only
  ExpirationDisposition bool // explicit B-only expired-original disposition
  V7Admission bool // explicitly enabled only after schema and retention acceptance
+ WirelessAdmission bool // explicit matched wireless runtime gate
  MixedAdmission bool // explicit A/B mixed-age admission support
  Workers int // legacy fixed worker count; mutually exclusive with adaptive bounds
  MinWorkers, MaxWorkers int
@@ -59,6 +61,7 @@ func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
  }
  sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
+ if bulk.IsWirelessStream(string(r.Stream)){if !a.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};return processWirelessA(ctx,a.w.conn,a.o.Directory,key,a.o.Sensor,r)}
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
   if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
@@ -79,6 +82,7 @@ func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
  }
  sensor,ok:=b.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};b.o.Sensor=sensor
+ if bulk.IsWirelessStream(string(r.Stream)){if !b.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};return processWirelessB(ctx,b.v.conn,b.o.Directory,key,b.o.Sensor,r)}
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{
@@ -183,6 +187,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  if err=liveDirectory(o.Directory,0750);err!=nil{return err}
  if err=liveDirectory(o.StateDir,0700);err!=nil{return err}
  if o.V7Admission&&!o.Relational{return errors.New("C1 live: V7 requires relational mode")}
+ if o.WirelessAdmission&&(!o.V7Admission||!o.Relational||o.Side=="b"&&o.VerificationRoot==""){return errors.New("C1 live: wireless requires V7 relational A and B proof root")}
  if o.MixedAdmission&&(!o.Relational||(o.Side=="b"&&(!o.ExpirationDisposition||o.VerificationRoot==""))){return errors.New("C1 live: mixed admission requires relational A and disposition-enabled independent B")}
  if o.ExpirationDisposition&&(!o.Relational||o.Side!="b"||o.VerificationRoot==""){return errors.New("C1 live: expired disposition requires independent relational B proof root")}
  if o.VerificationRoot!=""{
@@ -253,6 +258,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     if o.Relational&&errors.Is(e,os.ErrNotExist){if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return}}
     pool.cancel(e);return
    }
+   if bulk.IsWirelessStream(string(r.Stream))&&!o.WirelessAdmission{pool.cancel(sensoringest.ErrUnsupported);return}
    if r.Stream==sensoringest.Observations&&r.SchemaVersion=="7"&&!o.V7Admission{pool.cancel(errors.New("C1 live: V7 admission not enabled"));return}
    if _,ok:=o.sensorFor(r.SensorID);!ok{pool.cancel(errors.New("C1 live: unregistered READY sensor"));return}
    marker,e:=liveMarker(o,r);if e!=nil{pool.cancel(e);return}
@@ -260,7 +266,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
    done,e:=liveDone(path,marker);if e!=nil{pool.cancel(e);return}
    if done{
     if o.VerificationRoot!=""{
-     if _,e=sensoringest.ReadRetiredReceipt(o.Directory,key);errors.Is(e,os.ErrNotExist){e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r)}
+     if _,e=sensoringest.ReadRetiredReceipt(o.Directory,key);errors.Is(e,os.ErrNotExist){e=publishLiveProof(o,key,r)}
      if e!=nil{pool.cancel(e)}
     }
     return
@@ -298,7 +304,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
    }
    if done{
     if e=livePublish(path,marker);e!=nil{pool.cancel(e);return}
-    if o.VerificationRoot!=""{if e=sensoringest.PublishVerificationProof(o.VerificationRoot,key,r);e!=nil{pool.cancel(e);return}}
+    if o.VerificationRoot!=""{if e=publishLiveProof(o,key,r);e!=nil{pool.cancel(e);return}}
    }
    mu.Lock()
    if done{progress.Completed++;progress.Records+=int64(r.RecordCount);pool.records.Add(int64(r.RecordCount));pool.units.Add(1)}else{progress.Deferred++}
@@ -378,7 +384,7 @@ func pruneRetiredCheckpoints(o LiveOptions)error{
 // check violation, timeout, or missing partition as a retention decision.
 func liveRetentionBlocked(err error)bool{
  var pgErr *pgconn.PgError
- return errors.As(err,&pgErr)&&pgErr.Code=="23514"&&pgErr.Message=="sensor batch outside admitted retention range"
+ return errors.As(err,&pgErr)&&pgErr.Code=="23514"&&(pgErr.Message=="sensor batch outside admitted retention range"||pgErr.Message=="wireless original outside admitted retention range")
 }
 
 // A mixed outcome is successful for the retained subset only. B already

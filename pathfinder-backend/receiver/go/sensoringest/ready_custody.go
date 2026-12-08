@@ -54,6 +54,7 @@ type ReadyCustody struct {
     retireMu sync.RWMutex
     retirement bool
     wirelessCandidate bool
+    wirelessAdmission bool
     tiered *TieredRetirementConfig
 }
 
@@ -284,3 +285,10 @@ func(s *ReadyCustody)publishHint(key string){
         fmt.Fprintf(os.Stderr,"PATHFINDER_RECEIVER_HINT_UNAVAILABLE err=%v\n",err)
     }
 }
+
+ // OpenReadyCustodyV7Wireless is an explicit mixed-stream profile. The
+ // operator must install matching A/B, retention and schema before use.
+ func OpenReadyCustodyV7Wireless(directory string)(*ReadyCustody,error){
+  s,e:=OpenReadyCustodyV7(directory);if e!=nil{return nil,e};s.wirelessAdmission=true;return s,nil
+ }
+ func(s *ReadyCustody) WirelessAdmissionEnabled()bool{return s!=nil&&s.wirelessAdmission&&s.retirement}

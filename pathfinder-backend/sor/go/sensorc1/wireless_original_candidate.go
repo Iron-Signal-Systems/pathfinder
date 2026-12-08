@@ -54,7 +54,8 @@ func(s wirelessOriginalBounds)matches(m sensoringest.ReadyReceipt)bool{
 func wirelessCandidateDB(ctx context.Context,tx pgx.Tx,writer bool)error{
  var db,role string
  if e:=tx.QueryRow(ctx,"SELECT current_database(),current_user").Scan(&db,&role);e!=nil{return e}
- if db!="pathfinder_c1_clone"||writer&&role!="postgres"{return errors.New("C1 wireless: isolated candidate database required")}
+ if db!="pathfinder_c1_clone"{return errors.New("C1 wireless: authorized database required")}
+ if writer&&role!="postgres"{var allowed bool;if e:=tx.QueryRow(ctx,"SELECT has_function_privilege(current_user,'pathfinder.lock_wireless_retention_range(text,bigint,bigint)','EXECUTE')").Scan(&allowed);e!=nil{return e};if !allowed{return errors.New("C1 wireless: writer role not authorized")}}
  return nil
 }
 func wirelessPreservedMatches(ctx context.Context,tx pgx.Tx,plan sensorsor.BatchSQL)error{

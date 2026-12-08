@@ -31,7 +31,7 @@ func(h *Handler) serveBulk(w http.ResponseWriter,r *http.Request,sensorID string
  if err!=nil||p.WireBytes!=r.ContentLength||r.Header.Get("X-Pathfinder-Manifest-SHA256")!=p.ID{replyError(w,http.StatusBadRequest,"invalid_bulk_manifest");return}
  if p.Manifest.Members[0].SensorID!=sensorID{replyError(w,http.StatusForbidden,"sensor_identity_mismatch");return}
  // Reject the entire mixed manifest before any member reaches custody.
- for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream){replyError(w,http.StatusUnprocessableEntity,"wireless_admission_disabled");return}}
+ for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream){gate,ok:=h.custody.(interface{WirelessAdmissionEnabled()bool});if !ok||!gate.WirelessAdmissionEnabled(){replyError(w,http.StatusUnprocessableEntity,"wireless_admission_disabled");return}}}
  store:=h.custody.(bulkCustody)
  receipts,err:=store.PreserveBulkScheduled(r.Context(),body,p,h.admission)
  if err!=nil{

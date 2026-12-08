@@ -8,7 +8,8 @@ on:
       - 'pathfinder-backend/docs/WIRELESS-*.md'
       - 'pathfinder-backend/sor/sql/wireless-*.sql'
       - 'pathfinder-backend/sor/go/wirelesssor/**'
-      - 'pathfinder-backend/sor/go/sensorc1/wireless_*'
+      - 'pathfinder-backend/sor/go/sensorc1/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
@@ -21,7 +22,8 @@ on:
       - 'pathfinder-framework/go/wire/wirelessv1/**'
       - 'pathfinder-backend/sor/sql/wireless-*.sql'
       - 'pathfinder-backend/sor/go/wirelesssor/**'
-      - 'pathfinder-backend/sor/go/sensorc1/wireless_*'
+      - 'pathfinder-backend/sor/go/sensorc1/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
       - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
@@ -81,7 +83,7 @@ jobs:
           pg -Atc "SELECT count(*) FROM pathfinder.sensor_batch" | grep -qx 0
           cd pathfinder-backend/sor/go
           go vet ./wirelesssor
-          go test ./cmd/sensor-retention
+          go test ./cmd/sensor-retention ./cmd/sensor-c1-live
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestWireless(Provision|Move)CandidatePostgres$'
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'

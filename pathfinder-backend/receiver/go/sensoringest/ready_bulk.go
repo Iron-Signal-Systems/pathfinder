@@ -33,7 +33,7 @@ func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a
  if s==nil||ctx==nil{return nil,ErrInvalidBatch}
  if s.wirelessCandidate{return nil,ErrUnsupported}
  // Direct callers must not bypass the HTTP manifest admission fence.
- for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream){return nil,ErrUnsupported}}
+ for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream)&&!s.WirelessAdmissionEnabled(){return nil,ErrUnsupported}}
  s.retireMu.RLock();defer s.retireMu.RUnlock()
  ctx,cancel:=context.WithCancel(ctx)
  defer cancel()
@@ -61,7 +61,7 @@ func(s *ReadyCustody) preserveBulk(ctx context.Context,r io.Reader,p bulk.Plan,a
  }
  prepare:=func(d bulk.Descriptor,encoded io.Reader,slot *pendingReady)error{
   if err:=ctx.Err();err!=nil{return err}
-  pending,err:=s.prepareReadyStream(ctx,d,encoded)
+  pending,err:=s.prepareReadyStreamProfile(ctx,d,encoded,bulk.IsWirelessStream(d.Stream))
   if err!=nil{return err}
   *slot=pending
   return nil

@@ -30,7 +30,8 @@ func (a *Window[T]) WriteCandidate(ctx context.Context,tx pgx.Tx)error{
  if ctx==nil||tx==nil||len(a.rows)==0{return errors.New("invalid wireless write window")}
  var db,iso,role string
  if e:=tx.QueryRow(ctx,"SELECT current_database(),current_setting('transaction_isolation'),current_user").Scan(&db,&iso,&role);e!=nil{return e}
- if db!="pathfinder_c1_clone"||iso!="read committed"||role!="postgres"{return errors.New("isolated owner candidate transaction required")}
+ if db!="pathfinder_c1_clone"||iso!="read committed"{return errors.New("authorized wireless transaction required")}
+ if role!="postgres"{var allowed bool;if e:=tx.QueryRow(ctx,"SELECT has_function_privilege(current_user,'pathfinder.pin_wireless_fact_keys(text,bytea[])','EXECUTE')").Scan(&allowed);e!=nil{return e};if !allowed{return errors.New("wireless writer authority required")}}
  spec:=families[w.Stream[T]()];fact:="pathfinder."+spec.prefix+"_fact";obs:="pathfinder."+spec.prefix+"_observation"
  fc:=with("fact_sha256",spec.fields)
  // Names come exclusively from static compiled roster, not wire fields.
@@ -55,8 +56,14 @@ func (a *Window[T]) WriteCandidate(ctx context.Context,tx pgx.Tx)error{
  q:="WITH inserted AS (INSERT INTO "+fact+"("+names(fc)+") SELECT "+names(fc)+" FROM "+sfq+" ORDER BY fact_sha256 ON CONFLICT(fact_sha256) DO NOTHING RETURNING fact_id,fact_sha256) INSERT INTO "+snq+" SELECT * FROM inserted"
  if e:=exec(ctx,tx,q);e!=nil{return e}
  // Pin referenced rows against concurrent maintenance reclamation.
- rows,e:=tx.Query(ctx,"SELECT d.fact_id FROM "+fact+" d JOIN "+sfq+" s USING(fact_sha256) ORDER BY d.fact_sha256 FOR KEY SHARE OF d")
- if e!=nil{return e};n:=0;for rows.Next(){var id int64;if e=rows.Scan(&id);e!=nil{rows.Close();return e};n++};e=rows.Err();rows.Close();if e!=nil{return e};if n!=len(ordered){return ErrConflict}
+ if role=="postgres"{
+  rows,e:=tx.Query(ctx,"SELECT d.fact_id FROM "+fact+" d JOIN "+sfq+" s USING(fact_sha256) ORDER BY d.fact_sha256 FOR KEY SHARE OF d")
+  if e!=nil{return e};n:=0;for rows.Next(){var id int64;if e=rows.Scan(&id);e!=nil{rows.Close();return e};n++};e=rows.Err();rows.Close();if e!=nil{return e};if n!=len(ordered){return ErrConflict}
+ }else{
+  var n int64
+  if e:=tx.QueryRow(ctx,"SELECT pathfinder.pin_wireless_fact_keys($1,ARRAY(SELECT fact_sha256 FROM "+sfq+" ORDER BY fact_sha256))",w.Stream[T]()).Scan(&n);e!=nil{return e}
+  if n!=int64(len(ordered)){return ErrConflict}
+ }
  q="SELECT EXISTS(SELECT 1 FROM "+sfq+" s JOIN "+fact+" d USING(fact_sha256) WHERE ROW("+qualified("s",spec.fields)+") IS DISTINCT FROM ROW("+qualified("d",spec.fields)+"))"
  if e:=mismatch(ctx,tx,q);e!=nil{return e}
  for i,c:=range spec.children{
