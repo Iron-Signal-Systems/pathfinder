@@ -57,7 +57,6 @@ func runWirelessPass(ctx context.Context,conn *pgx.Conn,ready string,s Maintenan
   for _,x:=range work{
    if out.Correlated>=correlationLimit{break}
    if e=ctx.Err();e!=nil{return out,e}
-   if x.pin.MixedFloor!=nil||x.pin.OriginalRecords!=nil||x.pin.OrdinalDigest!=nil{return out,errors.New("wireless mixed disposition not enabled")}
    ok,e:=VerifyRetiredBatch(ready,x.pin);if e!=nil{return out,e};if !ok{continue}
    var records,reports,keys,sightings int64;var already bool
    e=conn.QueryRow(ctx,"SELECT * FROM pathfinder_correlation.merge_wireless_candidate_batch($1::text::uuid)",x.id).Scan(&records,&reports,&keys,&sightings,&already);if e!=nil{return out,e}

@@ -44,7 +44,8 @@ BEGIN
   IF has_table_privilege(a,'pathfinder.'||n,'UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') OR has_any_column_privilege(a,'pathfinder.'||n,'UPDATE,REFERENCES')
   OR has_table_privilege(b,'pathfinder.'||n,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') OR has_any_column_privilege(b,'pathfinder.'||n,'INSERT,UPDATE,REFERENCES') THEN RAISE EXCEPTION 'unsafe wireless role privileges'; END IF;
  END LOOP;
- EXECUTE format('GRANT EXECUTE ON FUNCTION pathfinder.lock_wireless_retention_range(text,bigint,bigint),pathfinder.pin_wireless_fact_keys(text,bytea[]) TO %I',a);
+ EXECUTE format('GRANT EXECUTE ON FUNCTION pathfinder.lock_wireless_retention_range(text,bigint,bigint),pathfinder.pin_wireless_fact_keys(text,bytea[]),pathfinder.lock_sensor_retention_floor(text) TO %I',a);
+ EXECUTE format('GRANT SELECT ON pathfinder.sensor_retention_floor TO %I',b);
  EXECUTE format('GRANT EXECUTE ON FUNCTION pathfinder.wireless_ns_day(bigint),pathfinder.wireless_measurement_valid(bigint,integer,integer,bigint,bigint),pathfinder.wireless_address_valid(text,bytea,text,boolean),pathfinder.wireless_selector_list_valid(bytea[]) TO %I',a);
  IF has_schema_privilege(a,'pathfinder','CREATE') OR has_schema_privilege(b,'pathfinder','CREATE') OR has_function_privilege(b,'pathfinder.pin_wireless_fact_keys(text,bytea[])','EXECUTE') OR has_function_privilege(b,'pathfinder.lock_wireless_retention_range(text,bigint,bigint)','EXECUTE') THEN RAISE EXCEPTION 'unsafe wireless authority'; END IF;
 END

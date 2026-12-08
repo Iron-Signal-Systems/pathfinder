@@ -86,7 +86,7 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
  if e!=nil{return false,e}
  wireless:=bulk.IsWirelessStream(string(r.Stream))
  if wireless&&!s.wirelessCandidate&&!s.wirelessAdmission||!wireless&&s.wirelessCandidate{return false,ErrUnsupported}
- if wireless&&(kind!=VerifiedSuffix||s.tiered!=nil){return false,ErrUnsupported}
+ if wireless&&s.tiered!=nil{return false,ErrUnsupported}
  if s.wirelessCandidate&&(kind!=VerifiedSuffix||s.tiered!=nil){return false,ErrUnsupported}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if kind==ExpiredSuffix||kind==MixedSuffix{

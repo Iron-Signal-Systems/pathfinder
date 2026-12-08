@@ -61,7 +61,7 @@ func(a liveA)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
  }
  sensor,ok:=a.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};a.o.Sensor=sensor
- if bulk.IsWirelessStream(string(r.Stream)){if !a.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};return processWirelessA(ctx,a.w.conn,a.o.Directory,key,a.o.Sensor,r)}
+ if bulk.IsWirelessStream(string(r.Stream)){if !a.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};done,e:=processWirelessA(ctx,a.w.conn,a.o.Directory,key,a.o.Sensor,r);if a.o.MixedAdmission&&(liveRetentionBlocked(e)||errors.Is(e,errLiveOriginalConflict)){n,ok,x:=processWirelessLateA(ctx,a.w.conn,a.o.Directory,key,a.o.Sensor,r);if x!=nil{return false,x};if ok{return false,&liveMixedOutcome{Retained:n}}};return done,e}
  if a.o.Relational{
   _,err:=a.w.commitLiveRelational(ctx,a.o.Directory,key,a.o.Sensor,liveProjectionRecords,liveProjectionSourceBytes)
   if a.o.MixedAdmission&&(liveRetentionBlocked(err)||errors.Is(err,errLiveOriginalConflict)){
@@ -82,7 +82,7 @@ func(b liveB)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)
   defer func(){if e:=release();e!=nil{done=false;err=errors.Join(err,e)}}()
  }
  sensor,ok:=b.o.sensorFor(r.SensorID);if !ok{return false,errors.New("C1 live: unregistered READY sensor")};b.o.Sensor=sensor
- if bulk.IsWirelessStream(string(r.Stream)){if !b.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};return processWirelessB(ctx,b.v.conn,b.o.Directory,key,b.o.Sensor,r)}
+ if bulk.IsWirelessStream(string(r.Stream)){if !b.o.WirelessAdmission{return false,sensoringest.ErrUnsupported};return processWirelessLateB(ctx,b.v.conn,b.o,key,r)}
  // Relational B checks completion inside its own read-only snapshot.
  // Avoid a second SQL request and a separate visibility decision.
  if b.o.Relational{

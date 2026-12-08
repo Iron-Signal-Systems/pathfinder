@@ -55,7 +55,7 @@ LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $extract$
 BEGIN
  IF wanted IS NULL OR wanted_stream IS NULL OR wanted_stream NOT IN ('wifi','bluetooth_classic','bluetooth_le')
  OR lo IS NULL OR hi IS NULL OR NOT isfinite(lo) OR NOT isfinite(hi)
- OR hi<lo OR hi-lo>31 OR first_ordinal IS NULL OR last_ordinal IS NULL
+ OR hi<lo OR hi-lo>32 OR first_ordinal IS NULL OR last_ordinal IS NULL
  OR first_ordinal<1 OR last_ordinal<first_ordinal OR last_ordinal>1000000
  OR last_ordinal-first_ordinal>=4096 THEN
   RAISE EXCEPTION 'invalid wireless extraction window';

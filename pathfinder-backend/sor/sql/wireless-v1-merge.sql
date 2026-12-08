@@ -15,7 +15,7 @@ LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp
 SET timezone='UTC' SET bytea_output='hex' SET lock_timeout='2s'
 AS $merge$
 DECLARE
- family text; parent_name text; expected bigint; lo date; hi date;
+ family text; parent_name text; expected bigint; original_count bigint; lo date; hi date;
  actual bigint; distinct_ord bigint; min_ord bigint; max_ord bigint; reports bigint;
  exact_first bigint; exact_last bigint; floor_at timestamptz;
  offset_ord bigint; end_ord bigint; nkeys bigint; sightings bigint;
@@ -32,15 +32,15 @@ BEGIN
  IF family NOT IN ('wifi','bluetooth_classic','bluetooth_le') THEN RAISE EXCEPTION 'invalid wireless source family'; END IF;
  SELECT f.admitted_from INTO STRICT floor_at FROM pathfinder.sensor_retention_floor f WHERE f.stream=family FOR SHARE;
  -- Same batch reservation serializes replay.
- SELECT b.stream,b.record_count,b.first_observed_at::date,b.last_observed_at::date
- INTO STRICT family,expected,lo,hi
+ SELECT b.stream,b.record_count,coalesce(b.retention_original_records,b.record_count),(b.first_observed_at-interval '1 microsecond')::date,b.last_observed_at::date
+ INTO STRICT family,expected,original_count,lo,hi
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor_batch_index_completion c
  ON c.batch_id=b.batch_id AND c.indexed_record_count=b.record_count
  WHERE b.batch_id=wanted AND b.schema_version='1' FOR UPDATE OF b;
  parent_name:=CASE family WHEN 'wifi' THEN 'sensor_wifi_observation'
  WHEN 'bluetooth_classic' THEN 'sensor_bt_classic_observation'
  WHEN 'bluetooth_le' THEN 'sensor_ble_observation' ELSE NULL END;
- IF parent_name IS NULL OR expected NOT BETWEEN 1 AND 1000000 OR NOT isfinite(lo) OR NOT isfinite(hi) OR hi-lo NOT BETWEEN 0 AND 31 THEN
+ IF parent_name IS NULL OR expected NOT BETWEEN 1 AND 1000000 OR original_count NOT BETWEEN expected AND 1000000 OR NOT isfinite(lo) OR NOT isfinite(hi) OR hi-lo NOT BETWEEN 0 AND 32 THEN
   RAISE EXCEPTION 'invalid wireless source family or range';
  END IF;
  SELECT p.source_records,p.represented_reports,p.relationship_keys,p.relationship_sightings
@@ -54,17 +54,17 @@ BEGIN
  -- cover 1..expected; extra rows outside the declared date range reject.
  EXECUTE format('SELECT count(*),count(DISTINCT source_ordinal),min(source_ordinal),max(source_ordinal),sum(report_count)::bigint,min(first_ns),max(last_ns) FROM pathfinder.%I WHERE batch_id=$1 AND cohort_day BETWEEN $2 AND $3',parent_name)
  INTO actual,distinct_ord,min_ord,max_ord,reports,exact_first,exact_last USING wanted,lo,hi;
- IF actual<>expected OR distinct_ord<>expected OR min_ord<>1 OR max_ord<>expected OR reports IS NULL THEN RAISE EXCEPTION 'wireless source coverage mismatch'; END IF;
+ IF actual<>expected OR distinct_ord<>expected OR min_ord<1 OR max_ord>original_count OR (original_count=expected AND (min_ord<>1 OR max_ord<>expected)) OR reports IS NULL THEN RAISE EXCEPTION 'wireless source coverage mismatch'; END IF;
  EXECUTE format('SELECT count(*) FROM pathfinder.%I WHERE batch_id=$1',parent_name) INTO actual USING wanted;
  IF actual<>expected THEN RAISE EXCEPTION 'unexpected wireless source rows'; END IF;
  PERFORM pathfinder.lock_wireless_retention_range(family,exact_first,exact_last);
  -- One batch-local delta table, never a permanent contribution history.
  -- Key ceiling is fail-closed; SQL may spill to temporary disk.
  CREATE TEMP TABLE wireless_merge_delta (LIKE pathfinder_correlation.wireless_hourly_relationship INCLUDING CONSTRAINTS INCLUDING INDEXES) ON COMMIT DROP;
- offset_ord:=1;
+ offset_ord:=min_ord;
  nkeys:=0;
- WHILE offset_ord<=expected LOOP
-  end_ord:=least(expected,offset_ord+window_records-1);
+ WHILE offset_ord<=max_ord LOOP
+  end_ord:=least(max_ord,offset_ord+window_records-1);
   CREATE TEMP TABLE wireless_merge_claim ON COMMIT DROP AS
    SELECT e.*,CASE WHEN e.kind='wifi_bssid_security' THEN sha256(convert_to(jsonb_build_array('pathfinder-wireless-security-v1',e.capability_bits,e.rsn_version,e.rsn_capabilities,e.group_cipher,e.group_management_cipher,e.pairwise_ciphers,e.akm_suites)::text,'UTF8')) END AS security_digest
    FROM pathfinder_correlation.extract_wireless_window(wanted,family,lo,hi,offset_ord,end_ord) e;
