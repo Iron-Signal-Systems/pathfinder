@@ -101,3 +101,15 @@ func TestOverflowAtomic(t *testing.T){
 	r.Count=1;if e:=a.Add(r);!errors.Is(e,ErrOverflow){t.Fatal(e)}
 	if e:=a.Drain(func(r WiFiRecord)error{if r.Count!=math.MaxInt64{t.Fatal("mutated on overflow")};return nil});e!=nil{t.Fatal(e)}
 }
+
+func TestExplicitWiFiCacheReadIsNotScanObservation(t *testing.T){
+ r:=fixture()
+ r.Kind="cache_read";r.CaptureMethod="cached_report";r.TimestampSource="api_report"
+ if raw,e:=Encode(r);e!=nil{t.Fatal(e)}else if _,e=Decode[WiFiFacts](raw,r.SensorID);e!=nil{t.Fatal(e)}
+ r.Kind="scan_result";if Validate(r,r.SensorID)==nil{t.Fatal("cache read accepted as historical scan")}
+ r.Kind="cache_read";r.TimestampSource="driver_clock";if Validate(r,r.SensorID)==nil{t.Fatal("wrong cache time source")}
+ r.TimestampSource="api_report";r.CaptureMethod="passive_report";if Validate(r,r.SensorID)==nil{t.Fatal("wrong cache source")}
+ r.CaptureMethod="cached_report";r.Facts.BSSID=nil;if Validate(r,r.SensorID)==nil{t.Fatal("missing BSSID")}
+ r=fixture();r.Kind="cache_read";r.CaptureMethod="cached_report";r.TimestampSource="api_report";r.Facts.Transmitter=ptr("02:11:22:33:44:55")
+ if Validate(r,r.SensorID)==nil{t.Fatal("invented cache frame role accepted")}
+}
