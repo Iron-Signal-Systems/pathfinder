@@ -1,0 +1,58 @@
+# Wireless relational and correlation extension
+
+Design only, based on the existing single-SoR V7 runtime. See [wire contract](../../docs/WIRELESS-OBSERVATION-CONTRACT.md) and [field map](../../docs/WIRELESS-DATA-MAP.md).
+
+## Evidence storage
+
+One PostgreSQL database, receiver and independent A/B workers. Add three daily partitioned source window parents and normalized immutable typed fact dictionaries with ordered children. These are source evidence, not entity identity or configuration history. Time-keyed records reference exact fact values; dictionaries do not duplicate the same full fact tuple across every window. No static network row updated in place to erase history. Dictionary identity does not establish identity of a physical device.
+
+Use existing sensor, sensor_batch, sensor_batch_index_completion and original custody/replay identities. Source row count and represented report count are different; expose both. A uses bounded source windows (existing 4096 records / 8 MiB ceilings, plus bounded child amplification), bulk stage distinct tuples and resolve with set-based SQL. All source rows, exact dictionary references and original completion commit atomically. B independently reads original source, reconstructs exact tuples and compares all fields and children in one read-only snapshot with deterministic ordinal ordering. Avoid independent dictionary writes by B. Every row must be covered including unexpected children and count mismatch. No unbounded distinct map, repeated entire dictionary scan or per-record SQL.
+
+## Correlation
+
+Extend existing pathfinder_correlation maintenance in the same database. Existing hourly_relationship remains unchanged. The current CorrelateBatch and ProcessCorrelation explicitly filter stream=observations; add explicit wireless dispatch and fair bounded selection instead of a new daemon. Reuse exact retired batch pins, retention floor locking, transactional coverage and idempotency. Coverage rows must represent zero-relationship batches as complete only after successful processing; never equate unsupported with no observations.
+
+```mermaid
+flowchart TD
+  R[Verified and retired batch] --> W[Bounded typed source read]
+  W --> E[Exact relationship extraction]
+  E --> S[Batch-local grouped deltas]
+  S --> T[Atomic coverage and rollup commit]
+  T --> H[Indexed historical observations]
+```
+
+Proposed typed relation families:
+
+| Family | Subject | Observed object |
+| --- | --- | --- |
+| wifi_bssid_ssid | BSSID | exact SSID bytes |
+| wifi_bssid_advertised_channel | BSSID | explicit advertised channel |
+| wifi_bssid_security | BSSID | exact advertised security tuple |
+| wifi_association_frame | explicit station address | explicit BSSID plus frame kind/status |
+| classic_address_name | scoped address | exact name bytes |
+| classic_address_class | scoped address | reported class bits |
+| classic_address_service | scoped address | exact UUID width/value |
+| ble_address_name | scoped address | exact name bytes |
+| ble_address_service | scoped address | exact UUID width/value |
+| ble_address_manufacturer | scoped address | reported company ID |
+| ble_address_appearance | scoped address | reported appearance code |
+
+Only extract relationships whose required facts exist. No address-role guessing or cross-protocol equality. No joining by name, signal, time proximity or similar services to manufacture identity. Deduplicate repeated identical claims WITHIN each published fact tuple for relationship incidence, preserving list multiplicity separately in evidence. For each distinct claim in a summary, contribute report_count, not 1. Individual event contributes 1. This counts source reports containing the relationship, not unique devices or actual RF frames. Each relation has its own typed object columns or exact typed reference with enforced kind; no untyped polymorphic JSON, no string-concatenated key.
+
+Hourly default UTC correlation key: hour_start + stream/schema + relationship kind + typed subject and object + sensor + capture_instance + interface/index + radio + capture_method + timestamp_source + projection version. Nullable scope must use null-safe equality (UNIQUE NULLS NOT DISTINCT). Preserve first_ns=min, last_ns=max, count=sum(report_count) and exact measurement count/sum/min/max where applicable. Measurement stats describe reports contributing to that relation, not a distance estimate. Different capture methods or timestamp authorities never collapse into the same scope. SQL grouped staging and ordered set-based merge with checked bigint arithmetic; overflow rolls back and surfaces error. Coverage tracks batch/source window count and represented reports separately from relationship incidence (which can exceed report count). No repeated full-history scans, no permanent contribution copy or per-report UPSERT.
+
+Correlation must never use min/max as proof of continuity. A query about a time range returns matching retained time buckets and observation extrema/counts. When range cuts a bucket, exact membership/count within the clipped range is unavailable unless source evidence proves it; mark partial bucket instead of claiming precision. No invented absence or presence. A raw individual event retains exact timestamp.
+
+## Lifecycle
+
+Inherit configured FAST 2 days / WARM through 7 / COLD through 90 by default. Add three independent stream floors, aligned UTC daily source cohorts, and wireless correlation partitions. Windows never straddle UTC day; mixed-age originals select complete retained window records, preserve exact source ordinals, and use independent mixed proof. If a future nonaligned floor intersects one summary, hold it rather than invent a subset count. Fully expired dispositions require exact proof. Replay never resurrects expired evidence. Source and rollup cohorts move and expire only under existing verification, coverage and admission locks; dictionary garbage collection only after last retained reference is removed and no concurrent admission can race. Maintain actual heap/index/TOAST and capacity checks. No live migration or deletion authorized.
+
+## Existing integration seams
+
+- Receiver: stream/version roster, strict validation, min/max range, bulk admission and exact receipt.
+- A/B: live_projection.go, live_pg_stream_writer.go, live_pg_stream_verifier.go, mixed/expired selection, roster and privileges.
+- Maintenance: retention-admission-fence.sql, correlation.go, correlation_schedule.go, correlation partition move/expire, inventory and provisioning. Expand explicit allowlists, never bypass guards or generalize DDL from sensor strings.
+- Sender: independent lanes, shared transport and backpressure.
+- Health: radio capabilities, actual mode, channel/dwell/scan coverage, report filtering, drops, cache evictions and per-stream backlog.
+
+Preserve adaptive maxima and bounded work per pass. Test fairness across all seven streams. Performance target remains >=50k combined source records/s on C220 with headroom, additionally report represented reports/s, bytes/s, child rows/s, WAL and storage amplification. Do not confuse high aggregation ratio with backend capacity.

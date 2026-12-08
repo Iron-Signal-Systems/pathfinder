@@ -1,0 +1,36 @@
+# Wireless acceptance gates
+
+Design-stage acceptance only. No production release, hardware capture capability or deployed schema is claimed.
+
+| Gate | Required proof |
+| --- | --- |
+| Exact-value grouping | Same complete tuple merges; case-sensitive/byte-distinct names, NULL vs empty, address namespace, ordered children and capture scope never collapse |
+| Time | UTC half-open bucket and midnight boundaries, late/reordered reports, ns precision; no inferred continuity |
+| Count | Report counts and integer measurement extrema/sums conserved across flushes, restart and bounded cache pressure; no hidden drops |
+| Identity | Address rotations, anonymous reports and platform identifiers never manufacture a device identity |
+| Protocol | Valid, unsupported, malformed and truncated fixtures per supported record kind; no unapproved payload fields |
+| Wire | Unknown/duplicate field rejection, strict limits, canonical encoding, per-stream version gating |
+| A | Atomic original transaction; bulk exact dictionary resolution, concurrent identical tuple handling and rollback on conflict |
+| B | Independent source traversal and exact readback; reject wrong tuple, missing/extra child, order/count/measurement tamper |
+| Correlation | Independent oracle; exact counts across repeats, multiple sensors, multiple windows, duplicate claim within report, zero relationships, retry and concurrent replay |
+| Retention | Mixed/expired proof, aligned daily cohorts, movement including dependent storage, correlation coverage, dictionary FK-safe reclaim, no resurrection |
+| Fairness | Ethernet, identity, conntrack, health unaffected by wireless backlog; adaptive worker and storage bounds |
+| Native | Per-OS API/driver capability, active/passive distinction, channel coverage and drop telemetry; restart and outage acceptance |
+| Documentation | Generated wire-to-COPY map, SQL dictionary, laptop-readable diagrams, source-pinned package, all CI gates |
+
+## Initial deterministic fixture expectations
+
+1. One exact Wi-Fi beacon tuple, 3000 reports in a 300-second bucket: one source summary; B verifies count 3000; hourly BSSID/SSID incidence 3000. Min/max timestamps are not continuity.
+2. Same tuple flushed as 1000 and 2000 reports: two distinct original records, one hourly relationship key, count 3000. Replaying either original changes nothing.
+3. Same BSSID and differently cased SSID bytes: two relationship keys. Empty SSID is not missing SSID.
+4. Same Bluetooth address bytes in public and random namespaces: distinct keys. A platform UUID cannot equal hardware address. Anonymous report has no address relationship.
+5. One BLE report with repeated identical UUID claim: source child multiplicity two; relationship incidence one. If summary count 200 then incidence 200.
+6. Same fact observed by two sensors: two scoped keys; no claim of two devices or one device.
+7. Two source reports at 05:00 and 05:04: exact extrema and count two. A query for 05:02 alone cannot establish presence or absence from that summary.
+8. Summary touching midnight splits at boundary; no proportional retention selection.
+9. Different RSSI samples with same facts: exact summary count, min/max/sum; missing measurements excluded from measurement count. No invented value for missing RSSI.
+10. B finds altered source count, unknown dictionary child or swapped child ordinal: no verification proof and no reclamation.
+11. A or correlation aborts after staging: no partial rows, coverage or increment; successful retry applies once.
+12. Old source original outside committed floor: independently proven expired disposition; no resurrection or normal acceptance.
+
+Implementation must turn these into executable Go and PostgreSQL tests with independently authored expected values. No gate is marked passed merely because the design exists.
