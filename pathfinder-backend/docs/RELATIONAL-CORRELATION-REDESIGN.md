@@ -1,6 +1,6 @@
 # Receiver / A / B / C: relational storage redesign
 
-Development proposal, December 8, 2026. Baseline is the deployed wireless-enabled backend commit a49214d8126b550e70c6858ea48e30b3f56e135d. No live migration or deletion authorized. Sensor adapter work remains on its independent branch.
+Development design direction confirmed by operator, December 8, 2026. A is temporary staging; C owns the retained evidence representation. Baseline is the deployed wireless-enabled backend commit a49214d8126b550e70c6858ea48e30b3f56e135d. No live migration or deletion authorized. Sensor adapter work remains on its independent branch.
 
 ## Observed problem
 
@@ -11,10 +11,10 @@ Operator read-only survey: 48 GiB database, approximately 44 GiB observation fam
 | Authority | Sole responsibility | Completion |
 | --- | --- | --- |
 | Receiver | Authenticate, validate wire and preserve original custody; return durable receipt | Exact source identity, digest, byte/count and READY commitment |
-| A | Lossless typed relational normalization; bounded dictionary resolution and compact occurrence/provenance references | One atomic original-batch relational commit |
+| A | Temporary lossless typed relational staging; bounded dictionary resolution and compact occurrence/provenance references | One atomic original-batch relational commit |
 | B | Independently verify original against A's exact typed fields, ordered children, occurrence times and ordinals | Durable matching proof, no evidence writes |
-| C | Consume B-proven batches, extract explicit relationships, consolidate repeatable facts into bounded time summaries and publish coverage | Atomic versioned coverage and exact grouped deltas |
-| Retention | Own physical placement, proof-gated reclamation and expiration | Durable state transition, coordinated floor and cohort locks |
+| C | Own final retained evidence: consume B-proven batches, consolidate repeatable exact facts, preserve individual evidence and publish complete disposition coverage | Atomic versioned complete disposition coverage, retained facts/events and grouped deltas |
+| Retention | Own A staging reclamation after C commit, C physical placement and expiration | Durable state transition, coordinated floor and cohort locks |
 
 ```mermaid
 flowchart TD
@@ -22,30 +22,50 @@ flowchart TD
  A --> B["B: independent verification"]
  R --> B
  B --> C["C: verified correlation"]
- C --> T["Retention: FAST / WARM / COLD"]
- B --> P["Exact proof to receiver"]
+ C --> T["C evidence: FAST / WARM / COLD"]
+ C --> G["Reclaim completed A staging"]
+ B --> P["Exact B proof"]
+ P --> Q["Receiver reclamation gate"]
+ C --> Q
 ```
 
-Stages have independent bounded workers/checkpoints. Order is per batch, not a global barrier. Receiver does not run SQL, A does not issue B proof, B does not merge C summaries, C does not parse or validate an original again when exact B proof and immutable A evidence suffice. Reuse existing database, scheduler, adaptive pools, authenticated sender and wire versions. B must not depend on A's normalization implementation for verification. Receiver may retire after B only if A retains complete reconstructible relational evidence; C cannot invalidate that custody guarantee.
+Stages have independent bounded workers/checkpoints. Order is per batch, not a global barrier. Receiver does not run SQL, A does not issue B proof, B does not merge C summaries, C does not parse or validate an original again when exact B proof and immutable A evidence suffice. Reuse existing database, scheduler, adaptive pools, authenticated sender and wire versions. B must not depend on A's normalization implementation for verification. Proposed conservative handoff: receiver original stays durable until both B proof and C complete commit exist; C consumes B proof without waiting for receiver retirement, avoiding a circular dependency. Receiver retirement remains separate from A reclamation. C does not reparse source bytes. Preserve durable replay identity after either cleanup; no successful retry may recreate retired A staging or increment C again.
 
-## A: lossless normalization first
+## A: temporary lossless relational staging
 
-Inventory every wire field and existing SQL field across V6/V7 parent and all ordered child families. Distinguish invariant typed facts, scope, exact occurrence timestamp/ordinal and provenance. Candidate dictionary keys preserve every typed distinguishing value, including source unknown/no-record masks, null/empty and ordered array/child multiplicity. SHA-256 may narrow lookup but never substitute for exact equality. Store compact references to normalized facts with exact nanoseconds, batch ordinal, segment ordinal and all provenance necessary for independent reconstruction. Do not add permanent duplicate wide source rows. Bound staging, copy windows, child amplification, distinct-key memory and SQL work. Compare fully typed dictionaries to alternatives using actual C220 cardinality. No automatic aggregation of authentication, lifecycle, or other individual events.
+Inventory every wire field and existing SQL field across V6/V7 parent and all ordered child families. Distinguish invariant typed facts, scope, exact occurrence timestamp/ordinal and provenance. Candidate dictionary keys preserve every typed distinguishing value, including source unknown/no-record masks, null/empty and ordered array/child multiplicity. SHA-256 may narrow lookup but never substitute for exact equality. Store compact references to normalized facts with exact nanoseconds, batch ordinal, segment ordinal and all provenance necessary for independent reconstruction. Do not add permanent duplicate wide source rows. Bound staging, copy windows, child amplification, distinct-key memory and SQL work. Compare fully typed dictionaries to alternatives using actual C220 cardinality. No automatic aggregation of authentication, lifecycle, or other individual events. A holds only in-flight/unverified/uncommitted evidence; it is not tiered historical storage. Keep staging on FAST with independent configured byte limits, backlog age telemetry and backpressure. No time-based discard of incomplete A data. Prefer bounded bulk reuse or sealed ingest-cohort reclamation over a per-original table or partition.
 
 ## B: independent exact verification
 
 Reconstruct the typed occurrence and all child values from normalized SQL using independent readers. Compare against original source at every retained ordinal in one bounded read-only snapshot. Verify missing/extra occurrences, scope, null/empty, timestamps, child order and multiplicity, conflicting fact hashes, batch identity and source count. Replay must not multiply either A facts or occurrences. No proof on mismatch, partial admission or unexpected rows; existing mixed/expired disposition retains its distinct semantics.
 
-## C: correlation is not proof of equivalence
+## C: authoritative retained representation and complete disposition
 
-Extract only explicitly supported facts. Start with existing SNI/DNS and extend through a per-protocol reviewed mapping (Ethernet, IP, TCP/UDP, ARP, STP, CDP, LLDP and others). Preserve individual events. Summary identity includes exact approved fact tuple, registered sensor, capture/interface scope, VLAN and timestamp authority, projection version and UTC bucket. Count, exact first/last timestamps and only defined measurements are retained; never infer presence between sightings or match device identity from similar observations. Report partial bucket query limitations. Correlation coverage, represented occurrences and relationship sightings are different quantities. No per-packet permanent contribution ledger. Publish deltas and idempotency coverage atomically using bounded set-based SQL; missing B proof is deferral.
+Extract only explicitly supported facts. Start with existing SNI/DNS and extend through a per-protocol reviewed mapping (Ethernet, IP, TCP/UDP, ARP, STP, CDP, LLDP and others). Preserve individual events. Summary identity includes exact approved fact tuple, registered sensor, capture/interface scope, VLAN and timestamp authority, projection version and UTC bucket. Count, exact first/last timestamps and only defined measurements are retained; never infer presence between sightings or match device identity from similar observations. Report partial bucket query limitations. Correlation coverage, represented occurrences and relationship sightings are different quantities. No per-packet permanent contribution ledger. Publish deltas, individual events and complete disposition coverage atomically using bounded set-based SQL; missing B proof is deferral. Every retained source occurrence must be accounted for exactly once in one primary representation: a repeatable exact fact occurrence summary (including count-one singleton with exact timestamp), or an individual typed event with original timestamp and distinguishing fields. A singleton may merge later only if the exact approved tuple and scope match the same bucket and the family is repeatable. One-off or nonmergeable evidence is never discarded. Additional derived relationship claims may be zero or many per occurrence; their counts do not substitute for primary disposition. Check primary count conservation against B-proven retained ordinals, not relationship sightings. Unknown/unmapped fields must remain individually represented or block completion; no silent default drop.
 
-## Controlled reclamation
+## Controlled reclamation: C commit transfers retained authority
 
-Dictionary normalization is lossless; time summaries generally are not lossless for exact occurrence timing. C must not authorize deleting occurrence history merely because a batch was processed. Any proposal to retain summaries instead of all occurrences must specify, for each field/event family, what detail is lost, what remains reconstructible, the authorized granularity and retention horizon, query behavior, and recovery path. Require explicit operator approval and separate native acceptance of that retention contract before any early occurrence reclamation. Until then retain exact occurrence references with existing 2/7/90-day policy. Existing source rows and current correlation remain untouched during development.
+The operator explicitly requires A staging to be removed after C completes, with only correlated and individual/one-off evidence in FAST/WARM/COLD. A is not a second 90-day database. The time-window summary policy is intentional; exact per-occurrence timestamps for repeated facts are not reconstructible from extrema and counts. The approved goal does not yet specify the bucket width or all per-field aggregation rules; these must be explicit, versioned and accepted before enabling cleanup. Use 300 seconds only as a candidate benchmark, not an approved deployed setting. No inference of continuous presence or event order.
+
+Per-original lifecycle:
+
+| State | Durable condition | Authority for next transition |
+| --- | --- | --- |
+| READY | Receiver durable original identity | A |
+| A_COMMITTED | Exact staging rows and original completion committed | B |
+| B_VERIFIED | Independent matching proof of exact staged original | C |
+| C_COMMITTED | Complete primary disposition and derived deltas atomically committed, bound to exact original/B proof/projection contract | A reclaimer and receiver retirement |
+| A_RECLAIMED | All eligible staging parent/child occurrence rows removed; unreferenced staging facts eligible for bounded GC | Retention/replay metadata |
+| RECEIVER_RETIRED | Original retired with matching proof and C completion | Receiver replay metadata |
+
+A and receiver cleanup can occur in either order after C_COMMITTED. A cleanup and its own completion marker commit together; receiver filesystem retirement is independently crash-recoverable. Never require receiver retirement for initial C eligibility. Preserve B proof and C coverage/replay keys after A deletion; B must recognize previously verified immutable identities without rereading reclaimed staging. Bind the exact sensor, stream, original ID, source schema, digest, original count, retained ordinal disposition, and version to completion. Only C_COMMITTED permits A cleanup; a partial C write, mere SNI/DNS coverage row, B proof alone, or elapsed time does not. Existing legacy C coverage is not this authorization.
+
+C publication uses atomic coverage reservation and data changes, replay idempotency and consistent floor/identity locks. A reclaimer rechecks C completion under the same identity authority and validates complete coverage; delete children before parents (or drop only sealed staging cohorts with all members C-committed). Bound cleanup transactions and dictionary GC; never remove shared facts with outstanding references. A replay and cleanup must not race to restore staging. Preserve enough stable metadata to detect conflicting replay, missing originals and incorrect counts; no permanent per-occurrence contribution ledger for summarized evidence. A is governed by backlog limits, not evidence age. Monitor logical and physical reclaim separately: PostgreSQL DELETE may make pages reusable rather than shrink files; choose bounded reusable staging or sealed cohort drop and measure real allocation.
+
+C alone owns the configured 2/7/90-day evidence lifecycle: correlated fact/relationship summaries and exact individual records move as coordinated closed UTC cohorts, with safe expiry and replay fences. C singleton and event timestamps must survive. No duplicate retained A corpus. Individual source snapshots and other stream families require explicit retention mappings before migration; never discard unsupported evidence. Keep the running legacy data intact while engineering. Historical originals already retired under the old contract cannot be independently reverified against source bytes if originals no longer exist; historical conversion must establish a separate provenance-aware acceptance path without fabricating proof. No live migration/deletion until native acceptance.
 
 ## Survey and implementation gates
 
 Run the read-only bounded parent-fact survey in sor/sql/relational-storage-survey.sql. It deliberately omits child identity only for exploratory cardinality, not for a production equivalence key. It samples up to eight recent completed covered originals, at most 4,096 rows per batch. Report parent candidate distinct keys, scoped five-minute keys, and repeated parent occurrences by sensor/version. Results are workload-specific optimistic bounds, not promised savings. Follow with full typed child cardinality, physical heap/index/TOAST/WAL measurements on an isolated fixture.
 
-Sequence: (1) receiver contract and regression, (2) A field map and normalized schema/COPY, (3) independent B reconstruction and tamper/replay tests, (4) C typed correlation and idempotency/fair scheduling, (5) retention/recovery and proof gates, (6) isolated representative replay and >=50k source records/s native C220 acceptance with headroom. Report bytes per accepted source, actual physical reduction, p95 latency, B lag, C lag, WAL, memory, storage growth and query equivalence. No deployment, main merge, reset or early deletion until approved and tested.
+Sequence: (1) receiver contract and regression, (2) A field map and normalized schema/COPY, (3) independent B reconstruction and tamper/replay tests, (4) C typed correlation and idempotency/fair scheduling, (5) retention/recovery and proof gates, (6) isolated representative replay and >=50k source records/s native C220 acceptance with headroom. Report bytes per accepted source, actual physical reduction, p95 latency, B lag, C lag, WAL, memory, storage growth and query equivalence. No deployment, main merge, reset or live reclamation until tested and authorized. Test crash/restart before and after C commit, replay after A reclamation, failed C coverage, count-one retention, unmatched individual evidence, concurrent A/B/C and cleanup, receiver cleanup ordering, storage reuse and retention movement. A staging volume must stabilize under sustained normal load rather than growing with C history.
