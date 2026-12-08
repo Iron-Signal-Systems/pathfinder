@@ -61,6 +61,8 @@ jobs:
           GOWORK=off go test -race ./internal/sender -run '^(TestWirelessLocalCustody|TestWirelessContainerAdmission)$'
           GOWORK=off go test -race ./internal/radio/bluez
           GOWORK=off go vet ./internal/radio/bluez
+          GOWORK=off go test -race ./internal/wirelesscapture
+          GOWORK=off go vet ./internal/wirelesscapture
           GOWORK=off go test -race ./internal/radio/radioproducer
           GOWORK=off go vet ./internal/radio/radioproducer
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer

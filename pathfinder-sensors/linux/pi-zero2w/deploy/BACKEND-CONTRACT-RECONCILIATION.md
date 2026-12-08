@@ -30,3 +30,14 @@ kind; coordinate a typed extension rather than fabricating an event.
 The source adapter, aggregation and three-lane producer/sender roster
 must share the backend's contract, with a same-revision end-to-end test
 before deployment. Old staged custody is not to be activated or deleted.
+
+## Bluetooth integration checkpoint
+Canonical record, validator and aggregation files match backend branch
+3763742d1870fa0d0c9837c2833f7252900e1704 byte-for-byte. Imported its HCI decoder and added monitor-ready
+coordination with the existing BlueZ session scheduler, independent
+Classic and LE summary buffers, exact window/capacity/idle flush, and
+explicit pending/rejected report counts. HCI report kind comes from the
+actual controller event. No MGMT report is guessed to be an advertisement
+or scan response. The callbacks are a typed producer seam; the managed
+three-lane custody roster and transport remain unconnected. Pending
+in-memory summaries are not crash-durable. Cutover remains blocked.
