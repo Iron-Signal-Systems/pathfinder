@@ -17,6 +17,7 @@ AS $merge$
 DECLARE
  family text; parent_name text; expected bigint; lo date; hi date;
  actual bigint; distinct_ord bigint; min_ord bigint; max_ord bigint; reports bigint;
+ exact_first bigint; exact_last bigint; floor_at timestamptz;
  offset_ord bigint; end_ord bigint; nkeys bigint; sightings bigint;
 BEGIN
  IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
@@ -25,8 +26,12 @@ BEGIN
  OR current_setting('transaction_isolation')<>'read committed' THEN
   RAISE EXCEPTION 'invalid isolated wireless merge authority or limits';
  END IF;
- -- Same batch reservation serializes replay. No claim that this replaces
- -- the live shared retention-floor lock, which remains unimplemented.
+ -- Take the existing shared stream floor before locking the original.
+ -- Expiration must acquire the same row exclusively before any drop.
+ SELECT b.stream INTO STRICT family FROM pathfinder.sensor_batch b WHERE b.batch_id=wanted;
+ IF family NOT IN ('wifi','bluetooth_classic','bluetooth_le') THEN RAISE EXCEPTION 'invalid wireless source family'; END IF;
+ SELECT f.admitted_from INTO STRICT floor_at FROM pathfinder.sensor_retention_floor f WHERE f.stream=family FOR SHARE;
+ -- Same batch reservation serializes replay.
  SELECT b.stream,b.record_count,b.first_observed_at::date,b.last_observed_at::date
  INTO STRICT family,expected,lo,hi
  FROM pathfinder.sensor_batch b JOIN pathfinder.sensor_batch_index_completion c
@@ -47,11 +52,12 @@ BEGIN
  END IF;
  -- Batch indexes restrict both membership checks. Exact ordinals must
  -- cover 1..expected; extra rows outside the declared date range reject.
- EXECUTE format('SELECT count(*),count(DISTINCT source_ordinal),min(source_ordinal),max(source_ordinal),sum(report_count)::bigint FROM pathfinder.%I WHERE batch_id=$1 AND cohort_day BETWEEN $2 AND $3',parent_name)
- INTO actual,distinct_ord,min_ord,max_ord,reports USING wanted,lo,hi;
+ EXECUTE format('SELECT count(*),count(DISTINCT source_ordinal),min(source_ordinal),max(source_ordinal),sum(report_count)::bigint,min(first_ns),max(last_ns) FROM pathfinder.%I WHERE batch_id=$1 AND cohort_day BETWEEN $2 AND $3',parent_name)
+ INTO actual,distinct_ord,min_ord,max_ord,reports,exact_first,exact_last USING wanted,lo,hi;
  IF actual<>expected OR distinct_ord<>expected OR min_ord<>1 OR max_ord<>expected OR reports IS NULL THEN RAISE EXCEPTION 'wireless source coverage mismatch'; END IF;
  EXECUTE format('SELECT count(*) FROM pathfinder.%I WHERE batch_id=$1',parent_name) INTO actual USING wanted;
  IF actual<>expected THEN RAISE EXCEPTION 'unexpected wireless source rows'; END IF;
+ PERFORM pathfinder.lock_wireless_retention_range(family,exact_first,exact_last);
  -- One batch-local delta table, never a permanent contribution history.
  -- Key ceiling is fail-closed; SQL may spill to temporary disk.
  CREATE TEMP TABLE wireless_merge_delta (LIKE pathfinder_correlation.wireless_hourly_relationship INCLUDING CONSTRAINTS INCLUDING INDEXES) ON COMMIT DROP;

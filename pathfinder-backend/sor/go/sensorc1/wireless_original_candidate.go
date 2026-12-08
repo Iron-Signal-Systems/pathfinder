@@ -19,7 +19,7 @@ import(
 // A uses the existing natural identity locks, segment registration,
 // metadata inspection and completion transaction. B independently opens
 // READY and reconstructs exact typed SQL evidence in a read-only snapshot.
-// No retention floor is enabled by this candidate; never use a live DB.
+// Uses the shared stream floor; never use a live DB.
 func wirelessOriginalPlan[T w.Facts](directory,key string,sensor LiveSensor)(sensoringest.ReadyReceipt,sensorsor.BatchSQL,error){
  m,e:=sensoringest.ReadReadyReceipt(directory,key);if e!=nil{return m,sensorsor.BatchSQL{},e}
  if !safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID)||
@@ -68,6 +68,9 @@ func commitWirelessOriginalCandidate[T w.Facts](ctx context.Context,conn *pgx.Co
  meta,plan,err:=wirelessOriginalPlan[T](directory,key,sensor);if err!=nil{return false,err}
  tx,err:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if err!=nil{return false,err};defer tx.Rollback(context.Background())
  if err=wirelessCandidateDB(ctx,tx,true);err!=nil{return false,err}
+ // Take the stream floor before the original identity lock. Exact
+ // receipt bounds are independently checked before commit.
+ if _,err=tx.Exec(ctx,"SELECT pathfinder.lock_wireless_retention_range($1,$2,$3)",plan.Stream,meta.FirstObservedAt.UnixNano(),meta.LastObservedAt.UnixNano());err!=nil{return false,err}
  plans:=[]sensorsor.BatchSQL{plan}
  if err=lockBulkOriginals(ctx,tx,plans);err!=nil{return false,err}
  states,segment,err:=inspectBulkOriginals(ctx,tx,plans);if err!=nil{return false,err}
