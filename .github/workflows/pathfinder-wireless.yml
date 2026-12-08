@@ -61,6 +61,15 @@ jobs:
           cd "$RUNNER_TEMP/pathfinder-wireless-probe"
           sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Include bounded Pi coexistence test
+        run: |
+          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
+          script="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-wireless-coexistence.sh"
+          sh -n "$script"
+          cp "$script" "$stage/"
+          cd "$stage"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe test-wireless-coexistence.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: pathfinder-wireless-probe-${{ github.sha }}
