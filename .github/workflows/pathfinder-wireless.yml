@@ -34,7 +34,8 @@ jobs:
         run: |
           GOWORK=off go test -race ./internal/capture -run 'TestExactUploadTuple|TestUploadTupleIPv6AndValidation'
           GOWORK=off go test -race ./internal/interfaces -run '^(TestCapturePlan|TestCaptureInventoryTypes|TestCaptureInventoryNative|TestCaptureReconcile)$'
-          GOWORK=off go vet ./cmd/pathfinder-interface-probe
+          GOWORK=off go test -race -count=5 ./internal/interfaces -run '^TestCaptureSupervisor'
+          GOWORK=off go vet ./internal/interfaces ./cmd/pathfinder-interface-probe
       - name: Build standalone diagnostic for Pi
         run: |
           set -eu
