@@ -15,6 +15,7 @@ import (
  "sort"
  "strings"
  "syscall"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 
 var ErrSpoolCapacity=errors.New("sender: producer release spool capacity exhausted")
@@ -56,6 +57,7 @@ func releaseFacts(sensor,stream,version,id string,raw []byte)(Release,error){
  start:=0
  for i,b:=range raw{
   if b=='\n'{
+   if bulk.IsWirelessStream(stream){if e:=validateWirelessReleaseLine(stream,sensor,raw[start:i]);e!=nil{return Release{},e}}
    line:=bytes.TrimSpace(raw[start:i]);start=i+1
    if len(line)==0||line[0]!='{'||!json.Valid(line){return Release{},errors.New("sender: malformed release record")}
   }
@@ -64,6 +66,10 @@ func releaseFacts(sensor,stream,version,id string,raw []byte)(Release,error){
 }
 func OpenReleaseSpool(root,sensor,stream,version string,limit int64)(*ReleaseSpool,error){return OpenReleaseSpoolWithBudget(root,sensor,stream,version,limit,nil)}
 func OpenReleaseSpoolWithBudget(root,sensor,stream,version string,limit int64,budget *VolumeBudget)(*ReleaseSpool,error){
+ if bulk.IsWirelessStream(stream){return nil,errors.New("sender: wireless live lane disabled")}
+ return openReleaseSpool(root,sensor,stream,version,limit,budget)
+}
+func openReleaseSpool(root,sensor,stream,version string,limit int64,budget *VolumeBudget)(*ReleaseSpool,error){
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||!identity.MatchString(sensor)||!supported(stream,version)||limit<=poolMetaLimit{
   return nil,errors.New("sender: invalid release spool configuration")
  }
@@ -209,6 +215,7 @@ func(p *Pool) existingRelease(r Release)(bool,error){
 // the source remains; other lanes may run independently.
 func(s *ReleaseSpool) Handoff(p *Pool,max int)(int,error){return s.handoffContext(context.Background(),p,max)}
 func(s *ReleaseSpool) handoffContext(ctx context.Context,p *Pool,max int)(int,error){
+ if bulk.IsWirelessStream(s.stream){return 0,errors.New("sender: wireless live handoff disabled")}
  if p==nil||max<1{return 0,errors.New("sender: invalid handoff")}
  if s.root==p.root{return 0,errors.New("sender: release and delivery roots must differ")}
  if (s.budget==nil)!=(p.budget==nil)||s.budget!=nil&&s.budget.dev==p.budget.dev&&!sameBudget(s.budget,p.budget){return 0,errors.New("sender: inconsistent handoff volume authority")}

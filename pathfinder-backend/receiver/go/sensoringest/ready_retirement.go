@@ -15,6 +15,7 @@ import(
  "os"
  "path/filepath"
  "strings"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 const RetiredDirectory="retired"
 const VerifiedSuffix=".verified"
@@ -83,6 +84,7 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
  retired:=e==nil
  if errors.Is(e,os.ErrNotExist){r,e=ReadReadyReceipt(s.directory,key)}
  if e!=nil{return false,e}
+ if bulk.IsWirelessStream(string(r.Stream)){return false,ErrUnsupported}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if kind==ExpiredSuffix||kind==MixedSuffix{
   if s.tiered!=nil{return false,ErrInvalidBatch}
@@ -193,6 +195,7 @@ func CheckVerificationRoot(root string)error{
  return nil
 }
 func PublishVerificationProof(root,key string,r ReadyReceipt)error{
+ if bulk.IsWirelessStream(string(r.Stream)){return ErrUnsupported}
  if !validRetirementKey(key){return ErrInvalidBatch}
  expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return ErrInvalidBatch}
  proof,e:=VerificationProof(r);if e!=nil{return e}

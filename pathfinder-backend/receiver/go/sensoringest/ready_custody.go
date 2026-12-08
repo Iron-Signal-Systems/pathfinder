@@ -82,7 +82,7 @@ func OpenReadyCustodyV7(directory string)(*ReadyCustody,error){
 
 func ReadyKey(sensor string,stream Stream,batch string)(string,error){
     if !safeIdentity.MatchString(sensor)||!safeIdentity.MatchString(batch){return "",ErrInvalidBatch}
-    switch stream{case Observations,Conntrack,Identity,Health:default:return "",ErrUnsupported}
+    switch stream{case Observations,Conntrack,Identity,Health:default:if !bulk.IsWirelessStream(string(stream)){return "",ErrUnsupported}}
     h:=sha256.Sum256([]byte(ReadyFormat+"\x00"+sensor+"\x00"+string(stream)+"\x00"+batch))
     return hex.EncodeToString(h[:]),nil
 }
@@ -240,6 +240,7 @@ func readReceiptAt(path,key string)(ReadyReceipt,error){
     var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
     expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
     if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes||!r.validObservedRange(){return r,ErrCustodyCorrupt}
+    if bulk.IsWirelessStream(string(r.Stream))&& (r.SchemaVersion!="1"||!r.HasObservedRange()){return r,ErrCustodyCorrupt}
     return r,nil
 }
 
