@@ -164,6 +164,7 @@ var captureWG sync.WaitGroup
                 native,candidate,options.Promiscuous,exclusions,
 				observations,
 				errorsCh,
+                workerRuntime{registry:options.UploadRegistry},
 			)
 		}()
 	}
@@ -294,6 +295,11 @@ var captureWG sync.WaitGroup
 	}
 }
 
+type workerRuntime struct{
+ hotplug bool
+ registry *UploadRegistry
+}
+
 func captureInterface(
 	ctx context.Context,
 	networkInterface interfaces.Interface,
@@ -305,11 +311,14 @@ func captureInterface(
     exclusions []SelfExclusion,
 	observations chan<- capturedObservation,
 	errorsCh chan<- error,
- dynamic ...bool,
+  runtimeOptions ...workerRuntime,
 ) {
-	hotplug:=len(dynamic)>0&&dynamic[0]
- protocol := int(hostToNetworkShort(syscall.ETH_P_ALL))
-	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW, protocol)
+	var runtime workerRuntime
+ if len(runtimeOptions)>0{runtime=runtimeOptions[0]}
+ hotplug:=runtime.hotplug
+ // No packet delivery before the interface-specific bind.
+ protocol := 0
+	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, protocol)
 	if err != nil {
 		sendError(ctx, errorsCh, fmt.Errorf("open raw socket on %s: %w", networkInterface.Name, err))
 		return
@@ -499,6 +508,16 @@ func captureInterface(
             } else {
                 o := &captured.Observation.Observed
                 excluded=excludedTCP(exclusions,networkInterface.Name,o.Ethernet,&o.Network,o.Transport.SourcePort,o.Transport.DestinationPort)
+            }
+        }
+        if !excluded && runtime.registry!=nil && receiveFlags&syscall.MSG_TRUNC==0 {
+            matcher:=runtime.registry.Snapshot()
+            if native||candidate {
+                r:=&captured.Native
+                if r.TCP!=nil{excluded=matcher.Matches(networkInterface.Name,networkInterface.Index,r.Ethernet,r.Network,r.TCP.Source,r.TCP.Destination)}
+            }else{
+                o:=&captured.Observation.Observed
+                excluded=matcher.Matches(networkInterface.Name,networkInterface.Index,o.Ethernet,&o.Network,o.Transport.SourcePort,o.Transport.DestinationPort)
             }
         }
         if excluded {

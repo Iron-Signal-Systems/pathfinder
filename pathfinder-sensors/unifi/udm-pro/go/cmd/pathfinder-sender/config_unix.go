@@ -37,6 +37,7 @@ type Config struct{
  MaxReleases int `json:"max_releases_per_iteration"`
  MaxReceipts int `json:"max_receipts_per_iteration"`
  Endpoint string `json:"endpoint"`
+ UploadRegistrationSocket string `json:"upload_registration_socket,omitempty"`
  EgressInterface string `json:"egress_interface,omitempty"`
  EgressDNSServer string `json:"egress_dns_server,omitempty"`
  ServerName string `json:"server_name"`
@@ -57,11 +58,12 @@ var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!="/"}
 func validInterval(n int64)bool{return n>=1&&n<=86400}
 func secs(n int64)time.Duration{return time.Duration(n)*time.Second}
-func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer}}
+func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer,RegistrationSocket:c.UploadRegistrationSocket}}
 func(c Config) observationVersion()string{if c.ObservationSchema==""{return sender.ManagedObservationVersion};return c.ObservationSchema}
 func(c Config) validate()error{
  if c.observationVersion()!=sender.ManagedObservationVersion&&c.observationVersion()!=sender.CandidateObservationVersion{return errors.New("invalid managed sender observation schema")}
  if c.observationVersion()==sender.CandidateObservationVersion&&c.BulkBytes==0{return errors.New("V7 sender requires durable bulk mode")}
+ if c.UploadRegistrationSocket!=""&&(!validPath(c.UploadRegistrationSocket)||filepath.Dir(c.UploadRegistrationSocket)=="/"||c.EgressInterface==""||c.observationVersion()!=sender.CandidateObservationVersion){return errors.New("invalid upload registration policy")}
  if err:=c.egress().Validate();err!=nil{return err}
  if !sensorIDPattern.MatchString(c.SensorID)||c.SensorID=="no_record"||c.SensorID=="not_known"||!validPath(c.Root)||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||

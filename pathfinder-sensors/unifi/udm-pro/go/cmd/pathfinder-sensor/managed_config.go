@@ -26,12 +26,19 @@ type managedLaneConfig struct{
  LinkReleases bool `json:"link_releases,omitempty"`
  PipelineReleases bool `json:"pipeline_releases,omitempty"`
 }
+type managedDynamicCapture struct{
+ PollSeconds int64 `json:"poll_seconds"`
+ StopSeconds int64 `json:"stop_seconds"`
+ MaxWorkers int `json:"max_workers"`
+}
 type managedConfig struct{
  SensorID string `json:"sensor_id"`
  ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
  MinFreeBytes uint64 `json:"min_free_bytes"`
  SettlementReserveBytes uint64 `json:"settlement_reserve_bytes"`
+ DynamicCapture *managedDynamicCapture `json:"dynamic_capture,omitempty"`
+ UploadRegistrationSocket string `json:"upload_registration_socket,omitempty"`
  Interfaces []string `json:"interfaces"`
  SelfExclusions []capture.SelfExclusion `json:"self_exclusions,omitempty"`
  Promiscuous bool `json:"promiscuous,omitempty"`
@@ -58,9 +65,17 @@ func(c managedConfig) validate()error{
  }
  if !managedSensorID.MatchString(c.SensorID)||c.SensorID=="not_known"||c.SensorID=="no_record"||!filepath.IsAbs(c.Root)||filepath.Clean(c.Root)!=c.Root||c.Root=="/"||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
- len(c.Interfaces)==0||c.ObservationQueue<1||c.ObservationQueue>262144||c.PacketSocketBytes<1||c.PacketSocketBytes>128<<20||
+ (len(c.Interfaces)==0&&c.DynamicCapture==nil)||c.ObservationQueue<1||c.ObservationQueue>262144||c.PacketSocketBytes<1||c.PacketSocketBytes>128<<20||
  !managedDuration(c.HealthIntervalSeconds){
   return errors.New("invalid managed sensor configuration")
+ }
+ if c.DynamicCapture!=nil{
+  d:=c.DynamicCapture
+  if len(c.Interfaces)!=0||len(c.SelfExclusions)!=0||c.UploadRegistrationSocket==""||d.PollSeconds<1||d.PollSeconds>3600||d.StopSeconds<1||d.StopSeconds>60||d.MaxWorkers<1||d.MaxWorkers>4096{return errors.New("invalid dynamic capture policy")}
+ }
+ if c.UploadRegistrationSocket!=""{
+  p:=c.UploadRegistrationSocket
+  if !filepath.IsAbs(p)||filepath.Clean(p)!=p||p=="/"||filepath.Dir(p)=="/"||len(c.SelfExclusions)!=0||c.observationVersion()!="7"{return errors.New("invalid upload registration policy")}
  }
  if _,err:=capture.CompileSelfExclusions(c.SelfExclusions,c.Interfaces);err!=nil{return err}
  if err:=managedprofile.Validate(c.Lanes);err!=nil{return err}

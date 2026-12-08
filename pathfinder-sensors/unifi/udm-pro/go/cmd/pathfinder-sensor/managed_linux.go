@@ -4,6 +4,8 @@ package main
 
 import(
  "context"
+ "encoding/json"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/interfaces"
  "errors"
  "flag"
  "fmt"
@@ -148,7 +150,16 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }()
  }
  launch("observations",func(cctx context.Context)error{
-  return capture.Observe(cctx,capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,SelfExclusions:c.SelfExclusions,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes})
+  opts:=capture.Options{ObservationSchema:c.observationVersion(),Promiscuous:c.Promiscuous,Interfaces:c.Interfaces,SelfExclusions:c.SelfExclusions,Metrics:metrics,ObservationQueue:c.ObservationQueue,ObservationWriteBytes:c.ObservationWriteBytes,Output:lanes["observations"].store,SocketBufferBytes:c.PacketSocketBytes}
+  if c.DynamicCapture!=nil{
+   d:=c.DynamicCapture
+   opts.Dynamic=&interfaces.SupervisorConfig{PollInterval:seconds(d.PollSeconds),StopTimeout:seconds(d.StopSeconds),MaxWorkers:d.MaxWorkers}
+   opts.WorkerEvent=func(e interfaces.WorkerEvent){raw,_:=json.Marshal(e);fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_WORKER %s\n",raw)}
+  }
+  if c.UploadRegistrationSocket!=""{
+   return runRegisteredCapture(cctx,c.UploadRegistrationSocket,opts,diagnostics)
+  }
+  return capture.Observe(cctx,opts)
  })
  if conn!=nil{launch("conntrack",conn.Run)}
  if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}

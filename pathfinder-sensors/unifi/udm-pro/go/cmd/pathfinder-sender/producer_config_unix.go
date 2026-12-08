@@ -18,6 +18,7 @@ func verifyProducerConfig(c Config,path string)error{
  info,err:=f.Stat();if err!=nil{return err}
  if !info.Mode().IsRegular()||info.Size()<1||info.Size()>256<<10{return errors.New("invalid producer configuration file")}
  var producer struct{
+  UploadRegistrationSocket string `json:"upload_registration_socket,omitempty"`
   SensorID string `json:"sensor_id"`
   ObservationSchema string `json:"observation_schema,omitempty"`
   Root string `json:"root"`
@@ -30,6 +31,7 @@ func verifyProducerConfig(c Config,path string)error{
  var extra any
  if err=dec.Decode(&extra);err!=io.EOF{return errors.New("trailing producer configuration")}
  version:=producer.ObservationSchema;if version==""{version="6"}
+ if producer.UploadRegistrationSocket!=c.UploadRegistrationSocket{return errors.New("producer/sender registration sockets differ")}
  if version!=c.observationVersion(){return errors.New("producer/sender observation schemas differ")}
  if producer.SensorID!=c.SensorID||producer.Root!=c.Root||producer.MinFreeBytes!=c.MinFreeBytes||producer.SettlementReserveBytes!=c.SettlementReserveBytes||len(producer.Lanes)!=len(c.ReleaseBytes){
   return errors.New("producer/sender shared identity, root or volume policy differs")

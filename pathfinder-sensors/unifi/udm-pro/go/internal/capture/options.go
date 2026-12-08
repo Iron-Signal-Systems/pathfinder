@@ -11,6 +11,7 @@ type Options struct {
  // deployment remains fixed until sender-owned exclusion is integrated.
  Dynamic *interfaces.SupervisorConfig
  WorkerEvent func(interfaces.WorkerEvent)
+ UploadRegistry *UploadRegistry
  SelfExclusions []SelfExclusion
 	// ObservationSchema is empty/5, 6, or 7 (candidate diagnostic output).
  // Promiscuous requests socket-scoped AF_PACKET membership, not global interface mutation.

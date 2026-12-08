@@ -49,7 +49,7 @@ func observeDynamic(ctx context.Context,o Options,sensorID string,native,candida
   if !match{return fmt.Errorf("capture interface %s changed before bind",spec.Name)}
   if child.Err()!=nil{return child.Err()}
   localErrors:=make(chan error,1)
-  captureInterface(child,i,snapshot.byName,sensorID,o.Metrics,o.SocketBufferBytes,native,candidate,o.Promiscuous,nil,out,localErrors,true)
+  captureInterface(child,i,snapshot.byName,sensorID,o.Metrics,o.SocketBufferBytes,native,candidate,o.Promiscuous,nil,out,localErrors,workerRuntime{hotplug:true,registry:o.UploadRegistry})
   select{case err:=<-localErrors:return err;default:return child.Err()}
  },o.WorkerEvent)
 }

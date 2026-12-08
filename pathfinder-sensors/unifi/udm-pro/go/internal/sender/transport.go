@@ -189,7 +189,9 @@ func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.C
 func NewClientWithRevocationAndEgress(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig)(*Client,error){
     if policy==nil{return nil,ErrRevocation}
     dialer,err:=NewEgressDialer(egress);if err!=nil{return nil,err}
-    return newClientWithDialer(endpoint,serverName,roots,certificate,timeout,policy,dialer)
+    dial:=dialer.DialContext
+    if egress.RegistrationSocket!=""{dial,err=registeredReceiverDialer(egress,dialer);if err!=nil{return nil,err}}
+    return newClientWithDialFunc(endpoint,serverName,roots,certificate,timeout,policy,dial)
 }
 // NewVersionedBulkClient requires revocation validation and a selected managed
 // observation version. V7 is never enabled on the legacy single-batch path.
@@ -201,13 +203,16 @@ func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,cert
     return c,nil
 }
 func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dialer *net.Dialer)(*Client,error){
+    return newClientWithDialFunc(endpoint,serverName,roots,certificate,timeout,policy,dialer.DialContext)
+}
+func newClientWithDialFunc(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dial func(context.Context,string,string)(net.Conn,error))(*Client,error){
     u,e:=url.Parse(endpoint)
     if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=BatchPath||u.RawPath!=""||
         u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil||serverName==""||
         roots==nil||len(certificate.Certificate)==0||certificate.PrivateKey==nil||timeout<=0{
         return nil,errors.New("sender: explicit HTTPS endpoint, trust, identity and timeout required")
     }
-    tr:=&http.Transport{DialContext:dialer.DialContext,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
+    tr:=&http.Transport{DialContext:dial,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
         ServerName:serverName,RootCAs:roots.Clone(),Certificates:[]tls.Certificate{certificate}},
         MaxIdleConns:8,MaxIdleConnsPerHost:8,IdleConnTimeout:60*time.Second}
     var expires time.Time
@@ -215,7 +220,7 @@ func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certifi
         leaf,e:=x509.ParseCertificate(certificate.Certificate[0]);if e!=nil{return nil,e}
         expires=policy.ExpiresAt();if leaf.NotAfter.Before(expires){expires=leaf.NotAfter}
         if !time.Now().Before(expires){return nil,ErrRevocation}
-        tr.DialTLSContext=verifiedTLSDialWith(tr.TLSClientConfig,policy,expires,timeout,dialer.DialContext)
+        tr.DialTLSContext=verifiedTLSDialWith(tr.TLSClientConfig,policy,expires,timeout,dial)
         // The custom dialer negotiates HTTP/1.1 only. Reuse remains within
         // the lifetime of a verified certificate/CRL generation.
         tr.MaxIdleConns=16;tr.MaxIdleConnsPerHost=16
