@@ -47,6 +47,7 @@ type ContainerPool struct {
  publishMu sync.Mutex
  root,sensor string
  observationVersion string
+ wirelessCandidate bool
  limit,wireLimit int64
  budget *VolumeBudget
  lock *os.File
@@ -73,6 +74,9 @@ func OpenVersionedContainerPool(root string,limit,wireLimit int64,budget *Volume
  return openVersionedContainerPool(root,limit,wireLimit,budget,sensor,version,false)
 }
 func openVersionedContainerPool(root string,limit,wireLimit int64,budget *VolumeBudget,sensor,version string,migrating bool)(*ContainerPool,error){
+ return openContainerPoolProfile(root,limit,wireLimit,budget,sensor,version,migrating,false)
+}
+func openContainerPoolProfile(root string,limit,wireLimit int64,budget *VolumeBudget,sensor,version string,migrating,wirelessCandidate bool)(*ContainerPool,error){
  if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,ErrConflict}
  if !filepath.IsAbs(root)||filepath.Clean(root)!=root||limit<=containerACKLimit||wireLimit<1||wireLimit>bulk.MaxWireBytes||!identity.MatchString(sensor){return nil,ErrConflict}
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}
@@ -81,7 +85,7 @@ func openVersionedContainerPool(root string,limit,wireLimit int64,budget *Volume
  if err=budget.checkRoot(root);err!=nil{return nil,err}
  lock,err:=os.OpenFile(filepath.Join(root,".lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if err!=nil{return nil,err}
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{lock.Close();return nil,err}
- p:=&ContainerPool{root:root,sensor:sensor,observationVersion:version,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
+ p:=&ContainerPool{root:root,sensor:sensor,observationVersion:version,wirelessCandidate:wirelessCandidate,limit:limit,wireLimit:wireLimit,budget:budget,lock:lock,pending:map[string]DurableContainer{},members:map[string]containerMember{},acks:map[string]containerACK{},acknowledged:map[string]Descriptor{}}
  if err=p.recover(migrating);err!=nil{lock.Close();return nil,err}
  return p,nil
 }
@@ -98,7 +102,7 @@ func(p *ContainerPool) valid()error{
  return p.fault
 }
 func(p *ContainerPool) managed(d Descriptor)bool{
- return d.validate()==nil&&d.SensorID==p.sensor&&(d.Stream!="observations"||d.SchemaVersion==p.observationVersion)
+ return d.validate()==nil&&d.SensorID==p.sensor&&(!bulk.IsWirelessStream(d.Stream)||p.wirelessCandidate)&&(d.Stream!="observations"||d.SchemaVersion==p.observationVersion)
 }
 func(p *ContainerPool) ackPath(id string)string{return filepath.Join(p.root,id+".bulk-ack")}
 func(p *ContainerPool) syncDir()error{return (&Pool{root:p.root}).syncDir()}
@@ -129,6 +133,8 @@ func(p *ContainerPool) parseACK(id string)(containerACK,bulk.Plan,int64,error){
  if err=strictJSON(raw,&a);err!=nil{return a,bulk.Plan{},0,err}
  plan,err:=bulk.BuildPlan(a.Manifest,bulk.MaxWireBytes)
  if err!=nil||plan.ID!=id||bulk.ValidateResponse(plan,a.Response)!=nil{return a,bulk.Plan{},0,ErrReceipt}
+ // Candidate wireless containers cannot have authorized ACKs yet.
+ for _,d:=range plan.Manifest.Members{if bulk.IsWirelessStream(d.Stream){return a,bulk.Plan{},0,ErrReceipt}}
  for _,d:=range plan.Manifest.Members{if !p.managed(Descriptor(d)){return a,bulk.Plan{},0,ErrConflict}}
  return a,plan,int64(len(raw)),nil
 }
@@ -265,6 +271,7 @@ func(p *ContainerPool) Settle(c DurableContainer,r bulk.Response)(err error){
  if err=p.valid();err!=nil{return err}
  old,ok:=p.pending[c.Plan.ID];if !ok{return ErrConflict}
  if old.Path!=c.Path||old.Plan.WireBytes!=c.Plan.WireBytes||bulk.ValidateResponse(old.Plan,r)!=nil{return ErrReceipt}
+ for _,d:=range old.Plan.Manifest.Members{if bulk.IsWirelessStream(d.Stream){return ErrReceipt}}
  a:=containerACK{Manifest:old.Plan.Manifest,Response:r}
  raw,err:=json.Marshal(a);if err!=nil{return err}
  if len(raw)>containerACKLimit{return ErrReceipt}
