@@ -46,6 +46,15 @@ func(s *ReadyCustody)EnableSoRRetirement(bRoot string)error{
  return s.enableRetirement()
 }
 
+// EnableWirelessRetirement admits only ordinary exact B proofs, after the
+// existing SoR policy is established. It does not authorize age expiry.
+func(s *ReadyCustody)EnableWirelessRetirement()error{
+ if s==nil||!s.allowWireless||!s.retirement||s.tiered!=nil{return ErrInvalidBatch}
+ if _,e:=os.Stat(filepath.Join(s.directory,SoRPolicyFile));e!=nil{return e}
+ s.wirelessRetirement=true
+ return nil
+}
+
 func(s *ReadyCustody)checkTieredTransition()error{
  // A one-time offline scan. Normal restart with the SoR marker never
  // rescans historical authorization files.

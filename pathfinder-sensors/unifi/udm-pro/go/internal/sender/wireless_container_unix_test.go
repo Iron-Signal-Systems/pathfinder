@@ -13,7 +13,8 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 func TestWirelessContainerAdmission(t *testing.T){
- root,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
+ base,err:=filepath.EvalSymlinks(t.TempDir());if err!=nil{t.Fatal(err)}
+ root:=filepath.Join(base,"pool")
  raw:=[]byte("{}\n");h:=sha256.Sum256(raw);sum:=hex.EncodeToString(h[:])
  d:=bulk.Descriptor{SensorID:"pi-zero2",Stream:"wifi",SchemaVersion:"1",BatchID:"radio-1",PayloadSHA256:sum,PayloadBytes:len(raw),RecordCount:1,Encoding:"identity",EncodedSHA256:sum,EncodedBytes:len(raw)}
  m:=bulk.Manifest{Members:[]bulk.Descriptor{d}}
@@ -28,4 +29,8 @@ func TestWirelessContainerAdmission(t *testing.T){
  p,err=OpenVersionedContainerPool(root,32<<20,8<<20,nil,"pi-zero2",CandidateObservationVersion,true);if err!=nil{t.Fatal(err)}
  defer p.Close()
  pending,err:=p.PendingContainers();if err!=nil||len(pending)!=1{t.Fatal(pending,err)}
+ bad:=containerTestResponse(pending[0]);bad.Receipts[0].RecordCount++
+ if err=p.Settle(pending[0],bad);err==nil{t.Fatal("invalid receiver receipt accepted")}
+ if err=p.Settle(pending[0],containerTestResponse(pending[0]));err!=nil{t.Fatal(err)}
+ if pending,err=p.PendingContainers();err!=nil||len(pending)!=0{t.Fatal(pending,err)}
 }

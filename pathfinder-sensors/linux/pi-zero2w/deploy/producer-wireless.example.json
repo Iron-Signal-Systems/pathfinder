@@ -1,0 +1,79 @@
+{
+  "sensor_id": "REPLACE-WITH-HOSTNAME",
+  "root": "/var/lib/pathfinder-pi-wireless/custody",
+  "observation_schema": "7",
+  "min_free_bytes": 10737418240,
+  "settlement_reserve_bytes": 33554432,
+  "interfaces": [],
+  "promiscuous": true,
+  "observation_queue": 4096,
+  "observation_write_bytes": 65536,
+  "packet_socket_bytes": 4194304,
+  "health_interval_seconds": 60,
+  "lanes": {
+    "observations": {
+      "batch_records": 250000,
+      "batch_safety_bytes": 134217728,
+      "release_bytes": 1073741824,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    },
+    "health": {
+      "batch_records": 2500,
+      "batch_safety_bytes": 4194304,
+      "release_bytes": 67108864,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    },
+    "wifi": {
+      "batch_records": 10000,
+      "batch_safety_bytes": 8388608,
+      "release_bytes": 134217728,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    },
+    "bluetooth": {
+      "batch_records": 10000,
+      "batch_safety_bytes": 8388608,
+      "release_bytes": 134217728,
+      "rollover_seconds": 300,
+      "sync_seconds": 15,
+      "link_releases": true,
+      "pipeline_releases": false,
+      "admission_wait_ms": 1000,
+      "admission_retry_ms": 25
+    }
+  },
+  "dynamic_capture": {
+    "poll_seconds": 5,
+    "stop_seconds": 10,
+    "max_workers": 8
+  },
+  "upload_registration_socket": "/run/pathfinder-pi-wireless/upload.sock",
+  "wifi": {
+    "interface": "wlan0",
+    "interval_seconds": 60,
+    "operation_timeout_seconds": 25,
+    "passive_scan": true
+  },
+  "bluetooth": {
+    "controller": 0,
+    "le_seconds": 90,
+    "classic_seconds": 30,
+    "idle_seconds": 0,
+    "operation_timeout_seconds": 10,
+    "bus_socket": "/run/dbus/system_bus_socket"
+  }
+}

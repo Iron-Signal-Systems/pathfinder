@@ -44,7 +44,8 @@ func run() error {
 	custodyDir := flag.String("custody-dir", "", "legacy private batch envelope directory")
 	readyDir := flag.String("ready-dir", "", "receiver-owned raw NDJSON and durable READY directory")
 	allowV6 := flag.Bool("development-v6", false, "allow V6 in an isolated development READY directory only; not live acceptance")
- allowWireless:=flag.Bool("development-wireless",false,"explicit isolated wireless/1 bulk admission; preserve originals")
+ allowWireless:=flag.Bool("development-wireless",false,"explicit isolated wireless/1 bulk admission")
+ wirelessRetirement:=flag.Bool("wireless-verified-retirement",false,"retire wireless receiver originals only after exact B proof")
  allowV7:=flag.Bool("development-v7",false,"explicit isolated V7 streaming bulk admission; requires V6 gate and SoR retirement")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
  sorRetirement:=flag.Bool("sor-retirement",false,"explicit isolated transition to SoR B-only retirement; reconcile old archive retirement first")
@@ -64,6 +65,7 @@ func run() error {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
+ if *wirelessRetirement&&(!*allowWireless||!*sorRetirement||*verificationRoot==""){return fmt.Errorf("wireless verified retirement requires wireless admission and B-only SoR proof root")}
  if *allowWireless&&!*allowV7{return fmt.Errorf("development-wireless requires V7 admission")}
  if *allowV7&&(!*allowV6||*bulkBytes==0||!*sorRetirement){return fmt.Errorf("development-v7 requires bulk, V6 and SoR retirement gates")}
  if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
@@ -104,6 +106,7 @@ func run() error {
    err=retirement.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*verificationRoot,CompletionRoot:*archiveCompletion,ArchiveProofRoot:*archiveProof,CatalogAckRoot:*catalogAck})
   }else if *sorRetirement{err=retirement.EnableSoRRetirement(*verificationRoot)}else{err=retirement.EnableRetirement()}
   if err!=nil{return err}
+  if *wirelessRetirement{if err=retirement.EnableWirelessRetirement();err!=nil{return err}}
  }
 	handler, err := sensorreceiver.NewAdaptiveHandler(custody,identities,*minWorkers,*maxWorkers,revocation.Verify)
 	if err != nil { return err }

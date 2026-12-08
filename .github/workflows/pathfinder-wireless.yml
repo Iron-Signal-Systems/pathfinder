@@ -64,6 +64,17 @@ jobs:
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
           GOWORK=off go vet ./internal/sender ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
+      - name: Build and validate source-pinned managed Pi wireless package
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          sh -n pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh
+          sh pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/pathfinder-pi-wireless"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-pi-wireless-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-pi-wireless/
+          if-no-files-found: error
       - name: Build standalone diagnostic for Pi
         run: |
           set -eu

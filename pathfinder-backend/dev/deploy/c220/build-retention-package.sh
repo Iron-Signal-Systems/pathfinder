@@ -29,14 +29,18 @@ if [ -f pathfinder-backend/sor/sql/retention-v7-admission.sql ]; then
   cp "$1" "$out/sql/"
  done
 fi
+if [ -f pathfinder-backend/sor/sql/wireless-candidate-admission.sql ]; then
+ cp pathfinder-backend/sor/sql/wireless-candidate-admission.sql "$out/sql/"
+ cp pathfinder-backend/sor/docs/WIRELESS-DATA-DICTIONARY.md "$out/"
+fi
 cp pathfinder-backend/dev/deploy/c220/RETENTION-UPGRADE.md "$out/"
 cp pathfinder-backend/sor/deploy/rc.d/pathfinder_retention "$out/"
 cp pathfinder-backend/dev/deploy/c220/retention-config.example.json "$out/"
 printf 'SOURCE_COMMIT=%s\nTARGET=freebsd/amd64\nSTATUS=isolated-development-only\n' "$want" > "$out/BUILD-INFO"
 (cd "$out"; if command -v sha256sum >/dev/null 2>&1; then
- LC_ALL=C sha256sum BUILD-INFO RETENTION-UPGRADE.md pathfinder_retention retention-config.example.json bin/* sql/* > SHA256SUMS
+ LC_ALL=C sha256sum BUILD-INFO *.md pathfinder_retention retention-config.example.json bin/* sql/* > SHA256SUMS
  sha256sum -c SHA256SUMS
  else
- for f in BUILD-INFO RETENTION-UPGRADE.md pathfinder_retention retention-config.example.json bin/* sql/*; do printf '%s  %s\n' "$(sha256 -q "$f")" "$f"; done > SHA256SUMS
+ for f in BUILD-INFO *.md pathfinder_retention retention-config.example.json bin/* sql/*; do printf '%s  %s\n' "$(sha256 -q "$f")" "$f"; done > SHA256SUMS
  fi)
 echo "PATHFINDER_RETENTION_STAGE_PASS source=$want activation=false"

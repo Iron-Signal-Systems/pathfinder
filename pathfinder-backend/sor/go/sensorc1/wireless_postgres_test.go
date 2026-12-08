@@ -77,6 +77,10 @@ func TestWirelessLivePostgres(t *testing.T){
  writer:=&LocalPGWriter{conn:a,relational:true}
  verifier:=&LocalPGVerifier{conn:b,relational:true,role:"pf_v7_fixture_b"}
  dir:=t.TempDir();if e=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ proof:=filepath.Join(t.TempDir(),"proof");if e=os.Mkdir(proof,0750);e!=nil{t.Fatal(e)};if e=os.Chmod(proof,0750);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyWireless(dir);if e!=nil{t.Fatal(e)}
+ if e=store.EnableSoRRetirement(proof);e!=nil{t.Fatal(e)}
+ if e=store.EnableWirelessRetirement();e!=nil{t.Fatal(e)}
  for _,stream:=range []string{"wifi","bluetooth"}{
   key,meta:=preserveWirelessFixture(t,ctx,dir,sensor,stream)
   if e=verifier.verifyLiveRelational(ctx,dir,key,sensor,2,4096);e!=errLiveOriginalNotCommitted{t.Fatal("B before A",e)}
@@ -92,5 +96,9 @@ func TestWirelessLivePostgres(t *testing.T){
   if _,e=admin.Exec(ctx,"UPDATE "+table+" SET boot_id='boot-1' WHERE batch_id=$1::uuid AND record_ordinal=2",plan.BatchUUID);e!=nil{t.Fatal(e)}
   if e=verifier.verifyLiveRelational(ctx,dir,key,sensor,2,4096);e!=nil{t.Fatal(e)}
   if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));e!=nil{t.Fatal("original not retained",e)}
+  if e=sensoringest.PublishVerificationProof(proof,key,meta);e!=nil{t.Fatal(e)}
+  if n,e:=store.ReapVerified(proof);e!=nil||n!=1{t.Fatal("verified wireless reclamation",n,e)}
+  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal("retired proof",ok,e)}
+  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("verified payload remains",e)}
  }
 }

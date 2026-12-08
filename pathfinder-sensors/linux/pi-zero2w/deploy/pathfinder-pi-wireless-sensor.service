@@ -1,0 +1,28 @@
+[Unit]
+Description=Pathfinder Pi isolated wireless candidate collector
+After=local-fs.target
+RequiresMountsFor=/var/lib/pathfinder-pi-wireless
+Conflicts=pathfinder-pi-v6-sensor.service pathfinder-pi-v7-sensor.service
+After=dbus.service bluetooth.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+RuntimeDirectory=pathfinder-pi-wireless
+RuntimeDirectoryMode=0700
+Environment=GOMEMLIMIT=96MiB
+Environment=GOMAXPROCS=2
+ExecStartPre=/var/lib/pathfinder-pi-wireless/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-wireless/config/producer.json --expected-root /var/lib/pathfinder-pi-wireless/custody --check-config --candidate-local-only --enable-wireless-bulk
+ExecStart=/var/lib/pathfinder-pi-wireless/bin/pathfinder-sensor observe-managed --config /var/lib/pathfinder-pi-wireless/config/producer.json --expected-root /var/lib/pathfinder-pi-wireless/custody --candidate-local-only --enable-wireless-bulk
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_PACKET AF_INET AF_INET6 AF_BLUETOOTH
+StandardOutput=journal
+StandardError=journal
+# Candidate static unit: intentionally no Install section.

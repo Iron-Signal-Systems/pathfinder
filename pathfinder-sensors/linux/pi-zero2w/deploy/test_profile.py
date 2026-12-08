@@ -39,3 +39,24 @@ unit7=(p/"pathfinder-pi-v7-sender.service").read_text()
 assert "--enable-v7-bulk" in unit7 and "--producer-config" in unit7
 assert "Conflicts=pathfinder-pi-v6-sensor.service" in unit7
 print("PI PROFILE STATIC PASS")
+
+w=json.loads((p/"producer-wireless.example.json").read_text())
+ws=json.loads((p/"sender-wireless.example.json").read_text())
+assert w["root"] not in (v6["root"],v7["root"])
+for k in ("sensor_id","root","min_free_bytes","settlement_reserve_bytes","observation_schema","upload_registration_socket"):
+    assert w[k]==ws[k],k
+assert ws["wireless_admission"] is True and w["interfaces"]==[] and w["dynamic_capture"]["max_workers"]==8
+assert set(w["lanes"])==set(ws["release_bytes"])=={"observations","health","wifi","bluetooth"}
+for n,l in w["lanes"].items():
+    assert l["release_bytes"]==ws["release_bytes"][n]
+    assert l["release_bytes"]>=l["batch_safety_bytes"]+16388
+    assert ws["bulk_bytes"]>=l["batch_safety_bytes"]+(4<<20)+12
+    assert l["link_releases"] and not l["pipeline_releases"]
+sensor=(p/"pathfinder-pi-wireless-sensor.service").read_text()
+sender=(p/"pathfinder-pi-wireless-sender.service").read_text()
+assert "AF_BLUETOOTH" in sensor and "RuntimeDirectoryMode=0700" in sensor
+assert "--enable-wireless-bulk" in sensor and "--enable-wireless-bulk" in sender
+assert "Conflicts=pathfinder-pi-v6-sensor.service pathfinder-pi-v7-sensor.service" in sensor
+assert "Conflicts=pathfinder-pi-v6-sender.service pathfinder-pi-v7-sender.service" in sender
+assert ws["crl_checkpoint"]!=s7["crl_checkpoint"]
+print("PI WIRELESS PROFILE STATIC PASS")

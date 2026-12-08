@@ -39,4 +39,14 @@ func TestReadyWirelessBulkGate(t *testing.T){
  if err=PublishVerificationProof(proof,key,meta);err!=nil{t.Fatal(err)}
  if n,e:=s.ReapVerified(proof);e!=nil||n!=0{t.Fatal("premature wireless retirement",n,e)}
  if _,e:=os.Stat(filepath.Join(dir,key+".ndjson"));e!=nil{t.Fatal("wireless original lost",e)}
+ if err=s.EnableWirelessRetirement();err!=nil{t.Fatal(err)}
+ exact,err:=VerificationProof(meta);if err!=nil{t.Fatal(err)}
+ wrong:=bytes.Clone(exact);wrong[0]^=1
+ if ok,e:=s.RetireVerified(key,wrong);ok||e==nil{t.Fatal("bad B proof accepted",ok,e)}
+ if n,e:=s.ReapVerified(proof);e!=nil||n!=1{t.Fatal("verified wireless reclamation",n,e)}
+ if _,e:=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("verified original not reclaimed",e)}
+ if ok,e:=RetiredComplete(dir,key);e!=nil||!ok{t.Fatal("missing durable retired identity",ok,e)}
+ receipts,e:=s.PreserveBulk(ctx,bytes.NewReader(body),plan("sensor","radio-1",body))
+ if e!=nil||len(receipts)!=1||!receipts[0].AlreadyPreserved{t.Fatal("retired replay",receipts,e)}
+ if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("replay recreated retired payload",e)}
 }

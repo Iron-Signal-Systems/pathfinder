@@ -4,6 +4,8 @@
 
 **Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0018 explicitly guarded V7 control schema, cohort membership and demand steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.
 
+Wireless schema 1 candidate overlay: [wireless data dictionary](WIRELESS-DATA-DICTIONARY.md). Not part of the deployed embedded migrations.
+
 ## Data model boundaries
 
 The threat-intelligence foundation (0001–0007) is separate from sensor evidence. The active sensor path stores only source-provided typed evidence and batch provenance; source bytes remain in READY until independent B verification and exact retirement proof. Retired receipts retain replay identity. Observations (schemas 6/7), conntrack (schema 1), identity (schema 1) and health (schema 2) are bound to authenticated sensor identity. Unused connection/correlation tables are physically present but are not current evidence targets. Scheduled relationship correlation resides in a separate derived schema in the same SoR; general reporting requires governed access.

@@ -39,9 +39,22 @@ radio bytes (bytea and ordered arrays, no raw JSON/JSONB fallback).
 7. Verify authenticated READY, exact A counts and independent B row proof,
    duplicate replay, malformed/mismatched sensor rejection and outage recovery.
 
-Wireless receiver originals intentionally cannot be automatically retired
-yet. No B retirement proof is published for these streams until retention,
-partitioning, database maintenance and end-to-end acceptance are completed.
+After receiver/A/B acceptance, explicitly add --wireless-verified-retirement
+to B and the receiver to enable normal verified transport-copy reclamation.
+Age-based database expiry and physical tier migration are not enabled.
+Wireless admission floors stay at negative infinity.
 Do not use this schema activation on production or overwrite deployed V7
 custody. Bluetooth and Wi-Fi acquisition hardware has been tested; the
 new integrated runtime and SQL path have not yet been tested on the Pi/C220.
+
+## Staged package
+Build from a clean exact commit on the Mac with
+`sh build-wireless-package.sh EXACT_SHA ABSOLUTE_NEW_DIRECTORY`.
+The package uses a distinct root and private runtime socket, both radio
+lanes, dynamic eligible Ethernet capture, static systemd units, and
+SHA256SUMS. It does not install, stop or start services. The configured
+Wi-Fi interval, Bluetooth windows, 8-worker ceiling and per-radio release
+capacity of 128 MiB are candidate starting values, not measured maxima.
+Replace hostname and endpoint/URI/credential paths with site settings.
+Create the private candidate PKI checkpoint parent before sender startup.
+Do not run alongside the existing collector on the same radio.

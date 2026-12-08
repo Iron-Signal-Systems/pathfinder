@@ -50,6 +50,7 @@ type ReadyCustody struct {
     allowV6 bool
     allowV7 bool
     allowWireless bool
+    wirelessRetirement bool
     hintMu sync.Mutex
     hintFailed bool
     retireMu sync.RWMutex

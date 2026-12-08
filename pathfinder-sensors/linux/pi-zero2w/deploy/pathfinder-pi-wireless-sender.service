@@ -1,0 +1,25 @@
+[Unit]
+Description=Pathfinder Pi isolated wireless candidate sender
+After=local-fs.target network.target pathfinder-pi-wireless-sensor.service
+RequiresMountsFor=/var/lib/pathfinder-pi-wireless /var/lib/pathfinder-pi-pki
+Requires=pathfinder-pi-wireless-sensor.service
+Conflicts=pathfinder-pi-v6-sender.service pathfinder-pi-v7-sender.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+Environment=GOMEMLIMIT=48MiB
+Environment=GOMAXPROCS=1
+ExecStart=/var/lib/pathfinder-pi-wireless/bin/pathfinder-sender --config /var/lib/pathfinder-pi-wireless/config/sender.json --producer-config /var/lib/pathfinder-pi-wireless/config/producer.json --expected-root /var/lib/pathfinder-pi-wireless/custody --enable-v7-bulk --enable-wireless-bulk
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=180s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_RAW
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+# Candidate static unit: intentionally no Install section.
