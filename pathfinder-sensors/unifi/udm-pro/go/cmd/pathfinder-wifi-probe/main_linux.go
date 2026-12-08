@@ -16,11 +16,20 @@ import (
 
 func run()error{
  name:=flag.String("interface","","wireless interface to inspect")
- seconds:=flag.Int("seconds",15,"cache dump timeout")
+ seconds:=flag.Int("seconds",15,"per-operation timeout")
+ passive:=flag.Bool("passive-scan",false,"explicitly request passive scan before cache dump")
  flag.Parse()
  if *name==""||*seconds<1||*seconds>60||flag.NArg()!=0{return fmt.Errorf("invalid diagnostic configuration")}
  iface,err:=net.InterfaceByName(*name)
  if err!=nil{return err}
+ if *passive{
+  scanCtx,scanCancel:=context.WithTimeout(context.Background(),time.Duration(*seconds)*time.Second)
+  scan,err:=wifi.PassiveScan(scanCtx,uint32(iface.Index))
+  scanCancel()
+  result,_:=json.Marshal(scan)
+  fmt.Printf("PATHFINDER_WIFI_SCAN_PROBE_STATS %s\n",result)
+  if err!=nil{return err}
+ }
  ctx,cancel:=context.WithTimeout(context.Background(),time.Duration(*seconds)*time.Second)
  defer cancel()
  var signal,age,boot,ies,malformed uint64
@@ -32,7 +41,7 @@ func run()error{
   if b.InformationElements!=nil&&b.InformationElements.State!="complete"||b.BeaconElements!=nil&&b.BeaconElements.State!="complete"{malformed++}
   return nil
  })
- result,_:=json.Marshal(map[string]interface{}{"dump":s,"signal_entries":signal,"age_entries":age,"boot_time_entries":boot,"ie_entries":ies,"malformed_ie_entries":malformed,"fresh_scan":false})
+ result,_:=json.Marshal(map[string]interface{}{"dump":s,"signal_entries":signal,"age_entries":age,"boot_time_entries":boot,"ie_entries":ies,"malformed_ie_entries":malformed,"scan_requested":*passive,"cache_entries_are_independent_sightings":false})
  fmt.Printf("PATHFINDER_WIFI_CACHE_PROBE_STATS %s\n",result)
  return err
 }
