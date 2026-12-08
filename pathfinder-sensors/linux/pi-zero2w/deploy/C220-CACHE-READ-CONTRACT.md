@@ -16,3 +16,13 @@ cache_read; existing exact SoR rows preserve the source/time distinction.
 The deployed backend must be upgraded using the matching validator and
 additive SQL constraints before sender admission. The current Pi
 candidate remains blocked until that matched migration is accepted.
+
+The matching additive candidate SQL and independent readback fixture are
+`c220-cache-read-admission.sql` and `c220_cache_read_postgres_test.go.txt`.
+They are tested on an isolated worktree of the pinned authoritative C220
+revision, not against the alternate diagnostic schema on this branch.
+The migration changes only the canonical Wi-Fi kind/time checks and fences
+cache reads out of the staged RF extractor; it does not enable correlation,
+modify retention policy or alter existing custody. Upgrade the matching
+receiver/SoR validator together with the SQL, before permitting this Pi
+profile. No deployment or live service action is performed by CI.

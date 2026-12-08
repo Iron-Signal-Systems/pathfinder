@@ -146,3 +146,40 @@ jobs:
           name: pathfinder-wireless-probe-${{ github.sha }}
           path: ${{ runner.temp }}/pathfinder-wireless-probe/
           if-no-files-found: error
+
+  cache-read-postgres:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify explicit cache-read admission and independent readback on authoritative backend
+        run: |
+          set -eu
+          git fetch origin 3763742d1870fa0d0c9837c2833f7252900e1704
+          git worktree add --detach "$RUNNER_TEMP/c220-cache-authority" 3763742d1870fa0d0c9837c2833f7252900e1704
+          here="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/"
+          cd "$RUNNER_TEMP/c220-cache-authority"
+          cp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" pathfinder-framework/go/wire/wirelessv1/validate.go
+          docker run -d -p 127.0.0.1:55432:5432 --name wireless-cache-pg18 -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
+          trap 'docker rm -f wireless-cache-pg18 >/dev/null' EXIT
+          pg() { docker exec -i wireless-cache-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          for i in $(seq 1 60); do
+            if pg -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then break; fi
+            sleep 1
+          done
+          pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder; CREATE SCHEMA pathfinder_correlation;'
+          for version in 0008 0009 0010; do
+            set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+            test "$#" -eq 1 && test -f "$1"
+            pg -1 -f - < "$1"
+          done
+          for sql in retention-admission-fence retention-mixed-admission wireless-v1-retention-fence wireless-v1-stage wireless-v1-extract wireless-v1-merge; do
+            pg -1 -f - < "pathfinder-backend/sor/sql/$sql.sql"
+          done
+          pg -1 -f - < "$here/c220-cache-read-admission.sql"
+          cp "$here/c220_cache_read_postgres_test.go.txt" pathfinder-backend/sor/go/wirelesssor/cache_read_candidate_test.go
+          cd pathfinder-backend/sor/go
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable GOWORK=off go test -count=1 -v ./wirelesssor -run '^TestPostgresCacheReadIndependentReadback$'
