@@ -49,7 +49,7 @@ func run()error{
  }
  fmt.Println("PATHFINDER_BLUETOOTH_SESSION_PROBE_READY")
  scheduleDone:=make(chan error,1)
- go func(){scheduleDone<-schedule.Run(ctx,sessionProvider(connectBlueZ(*socket,uint16(*controller))))}()
+ go func(){scheduleDone<-schedule.Run(ctx,openBlueZ(*socket,uint16(*controller)))}()
  var r result
  var sessionErr error
  select{

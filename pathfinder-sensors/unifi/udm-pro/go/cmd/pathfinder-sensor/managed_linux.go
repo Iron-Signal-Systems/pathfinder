@@ -41,7 +41,7 @@ func openManagedLanes(c managedConfig)(map[string]managedLane,error){
   switch e.Name(){case "volume","active","release","pool":if !e.IsDir(){return nil,errors.New("unsafe managed root entry")}
   default:return nil,fmt.Errorf("unexpected managed root entry %q; use a dedicated root",e.Name())}
  }
- if err:=managedprofile.CheckCustody(c.Root,c.Lanes);err!=nil{return nil,err}
+ if err:=managedprofile.CheckCandidateCustody(c.Root,c.Lanes);err!=nil{return nil,err}
  budget,err:=sender.OpenVolumeBudget(filepath.Join(c.Root,"volume"),c.MinFreeBytes,c.SettlementReserveBytes);if err!=nil{return nil,err}
  lanes:=map[string]managedLane{}
  fail:=func(err error)(map[string]managedLane,error){
@@ -64,11 +64,14 @@ func managedObserve(args []string)error{
  path:=flags.String("config","","managed producer JSON configuration")
  expectedRoot:=flags.String("expected-root","","require exact managed custody root")
  candidateOnly:=flags.Bool("candidate-local-only",false,"explicit isolated V7 local custody; no network sender")
+ wirelessOnly:=flags.Bool("wireless-local-only",false,"explicit isolated wireless candidate custody; no sender admission")
  check:=flags.Bool("check-config",false,"validate configuration and hostname without opening custody or capture sockets")
  if err:=flags.Parse(args);err!=nil{return err}
  if *path==""||flags.NArg()!=0{return errors.New("observe-managed requires --config")}
  c,err:=loadManagedConfig(*path);if err!=nil{return err}
  if (c.observationVersion()=="7")!=*candidateOnly{return errors.New("V7 requires explicit --candidate-local-only; V6 must not use it")}
+ if (c.WiFi!=nil||c.Bluetooth!=nil)!=*wirelessOnly{return errors.New("wireless lanes require explicit --wireless-local-only")}
+ if *wirelessOnly&&*expectedRoot==""{return errors.New("wireless candidate requires explicit isolated --expected-root")}
  if *expectedRoot!=""&&c.Root!=*expectedRoot{return errors.New("managed custody root differs from installation policy")}
  host,err:=os.Hostname();if err!=nil||host!=c.SensorID{return errors.New("configured sensor ID must match current hostname")}
  if *check{fmt.Fprintln(os.Stderr,"PATHFINDER_PRODUCER_CONFIG_PASS capture=false custody=false");return nil}
@@ -161,6 +164,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }
   return capture.Observe(cctx,opts)
  })
+ launchRadioProducers(c,lanes,diagnostics,launch)
  if conn!=nil{launch("conntrack",conn.Run)}
  if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}
  // Health owns its own writer. It never substitutes rolling-store
@@ -176,6 +180,7 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_SELF_EXCLUSION frames=%d rules=%d\n",metrics.SelfExcluded(),len(c.SelfExclusions))
   active:=lanes["observations"].writer.Stats()
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_WRITES records=%d payload_write_calls=%d coalesce_bytes=%d\n",active.Written,active.PayloadWrites,c.ObservationWriteBytes)
+  reportRadioHealth(c,lanes,diagnostics)
   states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
   // Older readers ignore lifecycle metadata. Conservatively withhold
   // capture coverage and conntrack enabled status after a lane stops.

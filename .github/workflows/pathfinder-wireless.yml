@@ -2,7 +2,7 @@ name: Pathfinder wireless diagnostic
 on:
   push:
     branches: [dev/sensor-wireless-20261208]
-    paths: ['pathfinder-sensors/**', '.github/workflows/pathfinder-wireless.yml']
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', '.github/workflows/pathfinder-wireless.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,6 +51,8 @@ jobs:
           GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
           GOWORK=off go test ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
           GOWORK=off go test -race ./internal/sender -run '^TestWirelessLocalCustody$'
+          GOWORK=off go test -race ./internal/radio/bluez
+          GOWORK=off go vet ./internal/radio/bluez
           GOWORK=off go test -race ./internal/radio/radioproducer
           GOWORK=off go vet ./internal/radio/radioproducer
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
