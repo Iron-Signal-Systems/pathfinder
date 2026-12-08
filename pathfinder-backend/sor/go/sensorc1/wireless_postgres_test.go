@@ -20,7 +20,8 @@ import(
 func preserveWirelessFixture(t *testing.T,ctx context.Context,dir string,sensor LiveSensor,stream string)(string,sensoringest.ReadyReceipt){
  t.Helper()
  store,e:=sensoringest.OpenReadyCustodyWireless(dir);if e!=nil{t.Fatal(e)}
- at:=time.Date(2026,12,7,12,0,0,123,time.UTC)
+ past:=time.Now().UTC().AddDate(0,0,-4)
+ at:=time.Date(past.Year(),past.Month(),past.Day(),12,0,0,123,time.UTC)
  var raw []byte
  for i:=0;i<3;i++{
   when:=at.Add(time.Duration(i)*time.Second)
@@ -86,14 +87,12 @@ func TestWirelessLivePostgres(t *testing.T){
   key,meta:=preserveWirelessFixture(t,ctx,dir,sensor,stream)
   if e=verifier.verifyLiveRelational(ctx,dir,key,sensor,2,4096);e!=errLiveOriginalNotCommitted{t.Fatal("B before A",e)}
   if _,e=writer.commitLiveRelational(ctx,dir,key,sensor,2,4096);e!=errWirelessPartitionPending{t.Fatal("A missing partition",e)}
-  // The fixture uses the same named tablespaces as the existing retention tests.
-  var spaces []string
-  if e=admin.QueryRow(ctx,"SELECT array_agg(spcname::text ORDER BY spcname) FROM pg_tablespace WHERE spcname NOT IN('pg_default','pg_global')").Scan(&spaces);e!=nil||len(spaces)<2{t.Fatal("fixture tablespaces",spaces,e)}
-  tiers:=map[string]retention.Tier{"pg_default":retention.Fast}
-  for i,n:=range spaces{if i==0{tiers[n]=retention.Warm}else{tiers[n]=retention.Cold}}
-  // Provision all requested historical days via the existing maintenance connection.
-  day:=time.Date(2026,12,7,0,0,0,0,time.UTC)
-  if _,e=retention.ProvisionWirelessDay(ctx,admin,tiers,"pg_default",stream,day);e!=nil{t.Fatal("provision wireless",e)}
+  tiers:=map[string]retention.Tier{"pg_default":retention.Fast,"pf_retention_fixture_warm":retention.Warm,"pf_retention_fixture_cold":retention.Cold}
+  at:=meta.FirstObservedAt.UTC();day:=time.Date(at.Year(),at.Month(),at.Day(),0,0,0,0,time.UTC)
+  // No A-side DDL: the maintenance pass consumes the persisted request.
+  if n,e:=retention.ProvisionWireless(ctx,admin,tiers,"pg_default",0);e!=nil||n<1{t.Fatal("provision wireless",n,e)}
+  var waiting int
+  if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_wireless_demand WHERE stream=$1",stream).Scan(&waiting);e!=nil||waiting!=0{t.Fatal("wireless demand not settled",waiting,e)}
   for i:=0;i<2;i++{
    result,e:=writer.commitLiveRelational(ctx,dir,key,sensor,2,4096);if e!=nil{t.Fatal(stream,i,e)}
    if i==0&&result.NewRecords!=3||i==1&&result.ReplayedRecords!=3{t.Fatal(result)}
@@ -110,5 +109,16 @@ func TestWirelessLivePostgres(t *testing.T){
   if n,e:=store.ReapVerified(proof);e!=nil||n!=1{t.Fatal("verified wireless reclamation",n,e)}
   if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal("retired proof",ok,e)}
   if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("verified payload remains",e)}
+  leaf:=sensorsor.WirelessBase(stream)+"_"+day.Format("20060102")
+  for _,step:=range []struct{space string;policy retention.Policy}{
+   {"pf_retention_fixture_warm",retention.Policy{FastDays:2,WarmCutoffDays:7,ColdExpirationDays:90}},
+   {"pf_retention_fixture_cold",retention.Policy{FastDays:1,WarmCutoffDays:2,ColdExpirationDays:90}},
+  }{
+   if e=retention.Move(ctx,admin,dir,step.policy,tiers,retention.MoveRequest{Family:stream,Start:day,End:day.AddDate(0,0,1),TargetSpace:step.space},100);e!=nil{t.Fatal("wireless move",step.space,e)}
+   var actual string
+   if e=admin.QueryRow(ctx,"SELECT t.spcname::text FROM pg_class c JOIN pg_tablespace t ON t.oid=c.reltablespace WHERE c.relnamespace='pathfinder'::regnamespace AND c.relname=$1",leaf).Scan(&actual);e!=nil||actual!=step.space{t.Fatal("wireless placement",actual,e)}
+   var count int
+   if e=admin.QueryRow(ctx,"SELECT count(*) FROM "+table+" WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&count);e!=nil||count!=3{t.Fatal("move changed evidence",count,e)}
+  }
  }
 }
