@@ -10,6 +10,7 @@ on:
       - 'pathfinder-backend/sor/go/wirelesssor/**'
       - 'pathfinder-backend/sor/go/sensorc1/wireless_*'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
+      - 'pathfinder-backend/sor/go/retention/batches.go'
       - 'pathfinder-backend/receiver/go/**'
       - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
       - '.github/workflows/pathfinder-wireless.yml'
@@ -21,6 +22,7 @@ on:
       - 'pathfinder-backend/sor/go/wirelesssor/**'
       - 'pathfinder-backend/sor/go/sensorc1/wireless_*'
       - 'pathfinder-backend/sor/go/retention/wireless_*'
+      - 'pathfinder-backend/sor/go/retention/batches.go'
       - '.github/workflows/pathfinder-wireless.yml'
 permissions:
   contents: read
@@ -65,7 +67,11 @@ jobs:
             pg -1 -f - < "$1"
           done
           pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-mixed-admission.sql
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-retention-fence.sql
+          docker exec -u postgres wireless-pg18 mkdir -p /tmp/pf-wireless-warm /tmp/pf-wireless-cold
+          pg -c "CREATE TABLESPACE pf_wireless_ci_warm LOCATION '/tmp/pf-wireless-warm'"
+          pg -c "CREATE TABLESPACE pf_wireless_ci_cold LOCATION '/tmp/pf-wireless-cold'"
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-extract.sql
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-merge.sql
@@ -73,25 +79,7 @@ jobs:
           pg -Atc "SELECT count(*) FROM pathfinder.sensor_batch" | grep -qx 0
           cd pathfinder-backend/sor/go
           go vet ./wirelesssor
-          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestWirelessProvisionCandidatePostgres
-          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
-          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'
-
-  transport:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: pathfinder-framework/go/go.mod
-          cache: false
-      - name: Receiver regression and wireless candidate member proof
-        working-directory: pathfinder-backend/receiver/go
-        run: go test -count=1 ./...
-      - name: Shared sender regression
-        working-directory: pathfinder-sensors/unifi/udm-pro/go
-        run: go test -count=1 ./internal/sender
-
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestWireless(Provision|Move)CandidatePostgres$'
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'
 

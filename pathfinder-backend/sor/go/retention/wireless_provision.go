@@ -76,6 +76,7 @@ type wirelessLeaf struct{
  parent int
  start,end time.Time
  space string
+ name string
 }
 func wirelessProvisionInventory(ctx context.Context,tx pgx.Tx)([]wirelessLeaf,error){
  // Check the fixed roster, topology, heap/index/TOAST placement in one
@@ -95,7 +96,7 @@ func wirelessProvisionInventory(ctx context.Context,tx pgx.Tx)([]wirelessLeaf,er
  (NOT ix.indisvalid OR NOT ix.indisready OR coalesce(nullif(z.reltablespace,0),db.dattablespace)<>coalesce(nullif(c.reltablespace,0),db.dattablespace)))
  AND NOT EXISTS(SELECT 1 FROM pg_class z WHERE z.oid=c.reltoastrelid AND coalesce(nullif(z.reltablespace,0),db.dattablespace)<>coalesce(nullif(c.reltablespace,0),db.dattablespace))
  END,
- bounds.b[1]::date,bounds.b[2]::date,t.spcname::text
+ bounds.b[1]::date,bounds.b[2]::date,t.spcname::text,c.relname::text
  FROM roster r CROSS JOIN db
  LEFT JOIN pg_namespace n ON n.nspname=r.schema_name
  LEFT JOIN pg_class p ON p.relnamespace=n.oid AND p.relname=r.parent_name
@@ -108,13 +109,13 @@ func wirelessProvisionInventory(ctx context.Context,tx pgx.Tx)([]wirelessLeaf,er
  leaves:=make([]wirelessLeaf,0);seen:=map[int]bool{};count:=0
  for rows.Next(){
   count++;if count>8192{return nil,errors.New("wireless catalog bound exceeded")}
-  var ord int64;var parent,hasLeaf,safe bool;var start,end *time.Time;var space *string
-  if e=rows.Scan(&ord,&parent,&hasLeaf,&safe,&start,&end,&space);e!=nil{return nil,e}
+  var ord int64;var parent,hasLeaf,safe bool;var start,end *time.Time;var space,name *string
+  if e=rows.Scan(&ord,&parent,&hasLeaf,&safe,&start,&end,&space,&name);e!=nil{return nil,e}
   if ord<1||ord>int64(len(wirelessParents))||!parent||!safe{return nil,errors.New("unsupported wireless partition topology or placement")}
   seen[int(ord)]=true
   if !hasLeaf{continue}
-  if start==nil||end==nil||space==nil||!end.Equal(start.AddDate(0,0,1)){return nil,errors.New("wireless partition must cover exactly one UTC day")}
-  leaves=append(leaves,wirelessLeaf{int(ord),start.UTC(),end.UTC(),*space})
+  if start==nil||end==nil||space==nil||name==nil||!end.Equal(start.AddDate(0,0,1)){return nil,errors.New("wireless partition must cover exactly one UTC day")}
+  leaves=append(leaves,wirelessLeaf{int(ord),start.UTC(),end.UTC(),*space,*name})
  }
  if e=rows.Err();e!=nil{return nil,e}
  if len(seen)!=len(wirelessParents){return nil,errors.New("wireless parent roster incomplete")}

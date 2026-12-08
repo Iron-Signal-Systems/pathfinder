@@ -7,6 +7,7 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/jackc/pgx/v5"
 )
 
@@ -33,7 +34,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  }
  switch stream{
  case sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health:
- default:return out,errors.New("unsupported retention stream")
+ default:if !bulk.IsWirelessStream(string(stream)){return out,errors.New("unsupported retention stream")}
  }
  rows,e:=tx.Query(ctx,`SELECT s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,
  b.payload_sha256::text,b.payload_bytes,b.record_count,
