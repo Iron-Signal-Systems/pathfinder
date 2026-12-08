@@ -43,6 +43,7 @@ jobs:
       - name: Validate pre-connect sender registration primitive
         run: |
           GOWORK=off go test -race ./internal/sender -run '^(TestReserveUploadPort|TestRegisteredUploadCloseOnce|TestRegisteredUploadRejectsAmbiguousEndpoints)$'
+          GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
           GOWORK=off go vet ./internal/sender
           GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
       - name: Build standalone diagnostic for Pi
