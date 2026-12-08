@@ -9,6 +9,8 @@ want=$2
 case "$want" in *[!0-9a-f]*|'') exit 1;; esac
 [ "${#want}" = 40 ]
 root=/var/lib/pathfinder-pi-wireless
+exec 9>/run/pathfinder-pi-wireless-cutover.lock
+flock -n 9
 [ ! -e "$root" ] && [ ! -L "$root" ] || { echo 'Candidate already exists; no overwrite permitted' >&2; exit 1; }
 for n in sensor sender; do
  u=/etc/systemd/system/pathfinder-pi-wireless-$n.service
@@ -18,7 +20,7 @@ stage=$(mktemp -d /var/lib/.pathfinder-pi-wireless.XXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/bin" "$stage/config" "$stage/units" "$stage/pki-state" "$stage/custody"
 # Copy a fixed roster; do not run a checksum manifest with arbitrary paths.
-files='BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/pathfinder-sensor bin/pathfinder-sender config/producer-wireless.example.json config/sender-wireless.example.json units/pathfinder-pi-wireless-sensor.service units/pathfinder-pi-wireless-sender.service prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh'
+files='BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/pathfinder-sensor bin/pathfinder-sender config/producer-wireless.example.json config/sender-wireless.example.json units/pathfinder-pi-wireless-sensor.service units/pathfinder-pi-wireless-sender.service prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh archive-inactive-candidate.sh BACKEND-CONTRACT-RECONCILIATION.md C220-CACHE-READ-CONTRACT.md CONTRACT-INFO'
 for f in $files SHA256SUMS; do
  [ -f "$pkg/$f" ] && [ ! -L "$pkg/$f" ]
  install -m 0600 "$pkg/$f" "$stage/$f"

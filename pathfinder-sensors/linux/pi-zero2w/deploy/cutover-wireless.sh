@@ -3,11 +3,16 @@
 set -eu
 umask 077
 [ "$(id -u)" = 0 ] && [ "${1:-}" = I_VERIFIED_WIRELESS_BACKEND_READY ] && [ "$#" = 1 ] || exit 1
-# This branch's staged runtime still emits the incompatible diagnostic
-# wire format. Refuse activation until the shared contract is integrated.
-echo 'PATHFINDER_WIRELESS_CUTOVER_BLOCKED: backend wirelessv1 contract reconciliation required' >&2
-exit 1
 root=/var/lib/pathfinder-pi-wireless
+# The operator's root-owned acceptance record is an explicit attestation,
+# not remote automatic proof. It must match the shipped canonical contract.
+gate="$root/backend-acceptance"
+[ -f "$gate" ] && [ ! -L "$gate" ] && [ "$(stat -c '%u:%a' "$gate")" = 0:600 ] || {
+ echo 'PATHFINDER_WIRELESS_CUTOVER_BLOCKED: matching backend acceptance required' >&2; exit 1;
+}
+cmp "$root/CONTRACT-INFO" "$gate" || {
+ echo 'PATHFINDER_WIRELESS_CUTOVER_BLOCKED: backend contract mismatch' >&2; exit 1;
+}
 old=/var/lib/pathfinder-pi-v7
 os=pathfinder-pi-v7-sensor.service
 od=pathfinder-pi-v7-sender.service

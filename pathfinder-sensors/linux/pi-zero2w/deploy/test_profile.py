@@ -114,3 +114,11 @@ assert not drain.drained(snapshot,["wifi","bluetooth"],after)
 assert not drain.drained(snapshot,["observations","health"],after+dt.timedelta(seconds=2))
 assert drain.latest(["not json",json.dumps(snapshot)])==snapshot
 print("PI WIRELESS CUTOVER DRAIN PASS")
+
+archive=(p/"archive-inactive-candidate.sh").read_text()
+assert 'custody_deleted=false' in archive and 'ExecMainStartTimestampMonotonic' in archive
+assert 'find "$root/custody" -mindepth 1' in archive
+assert 'rm -rf' not in archive
+cutover=(p/"cutover-wireless.sh").read_text()
+assert cutover.index('cmp "$root/CONTRACT-INFO" "$gate"') < cutover.index('systemctl stop "$os"')
+print("PI WIRELESS REPLACEMENT AND BACKEND GATE STATIC PASS")

@@ -17,13 +17,16 @@ for n in pathfinder-sensor pathfinder-sender; do
 done
 cp "$here/producer-wireless.example.json" "$here/sender-wireless.example.json" "$out/config/"
 cp "$here/pathfinder-pi-wireless-sensor.service" "$here/pathfinder-pi-wireless-sender.service" "$out/units/"
-cp "$here/WIRELESS-CANDIDATE-ACCEPTANCE.md" "$here/prepare-wireless-config.py" "$here/stage-wireless.sh" "$here/wait-wireless-ready.sh" "$here/inspect-managed-wireless.sh" "$here/wireless-drain.py" "$here/cutover-wireless.sh" "$here/activate-wireless-boot.sh" "$here/rollback-wireless.sh" "$out/"
+cp "$here/WIRELESS-CANDIDATE-ACCEPTANCE.md" "$here/prepare-wireless-config.py" "$here/stage-wireless.sh" "$here/wait-wireless-ready.sh" "$here/inspect-managed-wireless.sh" "$here/wireless-drain.py" "$here/cutover-wireless.sh" "$here/activate-wireless-boot.sh" "$here/rollback-wireless.sh" "$here/archive-inactive-candidate.sh" "$here/BACKEND-CONTRACT-RECONCILIATION.md" "$here/C220-CACHE-READ-CONTRACT.md" "$out/"
 printf 'SOURCE_COMMIT=%s\nTARGET=linux/arm64\nPROFILE=pi-wireless-isolated\nACTIVATION=false\n' "$want" > "$out/BUILD-INFO"
+validator="$repo/pathfinder-framework/go/wire/wirelessv1/validate.go"
+if command -v sha256sum >/dev/null 2>&1; then contract=$(sha256sum "$validator" | cut -d ' ' -f 1); else contract=$(shasum -a 256 "$validator" | cut -d ' ' -f 1); fi
+printf 'BACKEND_BASE=3763742d1870fa0d0c9837c2833f7252900e1704\nWIRELESS_VALIDATOR_SHA256=%s\nWIRELESS_STREAMS=wifi,bluetooth_classic,bluetooth_le\n' "$contract" > "$out/CONTRACT-INFO"
 (cd "$out"; if command -v sha256sum >/dev/null 2>&1; then
- sha256sum BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/* config/* units/* prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh > SHA256SUMS
+ sha256sum BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/* config/* units/* prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh archive-inactive-candidate.sh BACKEND-CONTRACT-RECONCILIATION.md C220-CACHE-READ-CONTRACT.md CONTRACT-INFO > SHA256SUMS
  sha256sum -c SHA256SUMS
  else
- shasum -a 256 BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/* config/* units/* prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh > SHA256SUMS
+ shasum -a 256 BUILD-INFO WIRELESS-CANDIDATE-ACCEPTANCE.md bin/* config/* units/* prepare-wireless-config.py stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh wireless-drain.py cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh archive-inactive-candidate.sh BACKEND-CONTRACT-RECONCILIATION.md C220-CACHE-READ-CONTRACT.md CONTRACT-INFO > SHA256SUMS
  shasum -a 256 -c SHA256SUMS
  fi)
 echo "PATHFINDER_PI_WIRELESS_PACKAGE_PASS source=$want activation=false"
