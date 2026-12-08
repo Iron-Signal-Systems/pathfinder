@@ -60,3 +60,36 @@ assert "Conflicts=pathfinder-pi-v6-sensor.service pathfinder-pi-v7-sensor.servic
 assert "Conflicts=pathfinder-pi-v6-sender.service pathfinder-pi-v7-sender.service" in sender
 assert ws["crl_checkpoint"]!=s7["crl_checkpoint"]
 print("PI WIRELESS PROFILE STATIC PASS")
+
+# Derivation keeps site-specific PKI and operating limits, without touching V7.
+import importlib.util
+spec=importlib.util.spec_from_file_location("prepare_wireless",p/"prepare-wireless-config.py")
+mod=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+import copy
+oldp=copy.deepcopy(v7)
+olds=copy.deepcopy(s7)
+oldp["sensor_id"]=olds["sensor_id"]="pi-zero2"
+oldp["self_exclusions"]=[{"interface":"eth0"}]
+olds["endpoint"]="https://actual-receiver.example:9443/v1/sensor/batches"
+olds["crl_source_url"]="https://actual-pki.example/crl"
+oldp_before=copy.deepcopy(oldp)
+olds_before=copy.deepcopy(olds)
+derived,derived_sender=mod.derive(oldp,olds,w,"pi-zero2")
+assert oldp==oldp_before and olds==olds_before
+assert derived["root"]==derived_sender["root"]==w["root"]
+assert derived["interfaces"]==[] and "self_exclusions" not in derived
+assert derived["lanes"]["observations"]==oldp["lanes"]["observations"]
+assert derived["lanes"]["health"]==oldp["lanes"]["health"]
+assert derived_sender["endpoint"]==olds["endpoint"]
+assert derived_sender["crl_source_url"]==olds["crl_source_url"]
+assert derived_sender["pool_bytes"]==olds["pool_bytes"]
+assert derived_sender["crl_checkpoint"]!=olds["crl_checkpoint"]
+assert "wait-wireless-ready.sh" in sender and "--check-config" in sender
+for bad in ("sensor_id","root","min_free_bytes"):
+    wrong=copy.deepcopy(olds)
+    wrong[bad]="invalid"
+    try: mod.derive(oldp,wrong,w,"pi-zero2")
+    except ValueError: pass
+    else: raise AssertionError("site mismatch accepted")
+print("PI WIRELESS SITE DERIVATION PASS")

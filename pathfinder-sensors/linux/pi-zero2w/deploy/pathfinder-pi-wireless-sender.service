@@ -12,6 +12,8 @@ Group=root
 UMask=0077
 Environment=GOMEMLIMIT=48MiB
 Environment=GOMAXPROCS=1
+ExecStartPre=/var/lib/pathfinder-pi-wireless/wait-wireless-ready.sh
+ExecStartPre=/var/lib/pathfinder-pi-wireless/bin/pathfinder-sender --config /var/lib/pathfinder-pi-wireless/config/sender.json --producer-config /var/lib/pathfinder-pi-wireless/config/producer.json --expected-root /var/lib/pathfinder-pi-wireless/custody --enable-v7-bulk --enable-wireless-bulk --check-config
 ExecStart=/var/lib/pathfinder-pi-wireless/bin/pathfinder-sender --config /var/lib/pathfinder-pi-wireless/config/sender.json --producer-config /var/lib/pathfinder-pi-wireless/config/producer.json --expected-root /var/lib/pathfinder-pi-wireless/custody --enable-v7-bulk --enable-wireless-bulk
 Restart=on-failure
 RestartSec=10s

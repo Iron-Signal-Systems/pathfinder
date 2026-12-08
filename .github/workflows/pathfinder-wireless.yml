@@ -67,7 +67,8 @@ jobs:
       - name: Build and validate source-pinned managed Pi wireless package
         run: |
           cd "$GITHUB_WORKSPACE"
-          python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          PYTHONDONTWRITEBYTECODE=1 python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          for f in stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh; do sh -n pathfinder-sensors/linux/pi-zero2w/deploy/"$f"; done
           sh -n pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh
           sh pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/pathfinder-pi-wireless"
       - uses: actions/upload-artifact@v4

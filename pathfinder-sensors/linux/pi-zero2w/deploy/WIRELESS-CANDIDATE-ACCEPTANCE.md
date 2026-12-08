@@ -58,3 +58,37 @@ capacity of 128 MiB are candidate starting values, not measured maxima.
 Replace hostname and endpoint/URI/credential paths with site settings.
 Create the private candidate PKI checkpoint parent before sender startup.
 Do not run alongside the existing collector on the same radio.
+
+## Native installation and cutover gate
+The package's `stage-wireless.sh PACKAGE_DIRECTORY EXACT_SHA` is an explicit
+root-only staging operation on the Pi. It verifies the fixed checksum roster
+and source identity; provenance still depends on obtaining the trusted build.
+It derives settings from the live V7 configuration, preserving hostname,
+receiver endpoint, TLS identity, trusted CA, CRL policy, capture/storage limits
+and the accepted CRL checkpoint snapshot. Only the candidate paths, radio
+lanes, automatic interface policy and precise upload registration are changed.
+It validates both executables with check-config, places static candidate units,
+and does not start, enable, stop or remove services. If staging fails after the
+root is placed, leave it intact and review the error; do not blindly delete it.
+The original V7 custody root is never moved or deleted.
+
+Do not activate until the matching backend has passed wireless admission tests.
+For cutover, stop the existing collector gracefully, leave its sender running
+until a fresh complete telemetry snapshot shows zero release and pending
+batches and records in both lanes and zero pending containers. Stop the old
+sender; retain its root and confirm both old units are inactive. Start the new
+collector then sender manually; the sender's preflight waits for collector
+custody and socket readiness. Keep the original boot configuration until
+native acceptance is reviewed. Do not reboot during this manual candidate
+test; static candidate units do not establish persistent boot activation.
+Run `sudo sh /var/lib/pathfinder-pi-wireless/inspect-managed-wireless.sh`
+after at least two configured publication intervals. Require all four lanes
+to settle, no producer failure, current association and healthy resource
+counters. A live Bluetooth discovery session is expected while running.
+Receiver and independent SoR acceptance are separate from sender settlement.
+Rollback requires stopping candidate collector and draining candidate sender
+where possible, then stopping it and restoring the old services without
+deleting either custody root. Reconcile the newest authenticated CRL
+checkpoint before restarting either older sender generation; never
+roll back revocation state. Pending candidate custody remains preserved
+and requires a later compatible sender to deliver it.
