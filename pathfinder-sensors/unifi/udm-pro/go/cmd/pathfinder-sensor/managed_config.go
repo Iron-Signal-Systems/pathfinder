@@ -45,6 +45,10 @@ type managedBluetoothConfig struct{
  IdleSec int64 `json:"idle_seconds"`
  OperationTimeoutSeconds int64 `json:"operation_timeout_seconds"`
  BusSocket string `json:"bus_socket"`
+ WindowSeconds int32 `json:"window_seconds"`
+ SummaryFlushSeconds int64 `json:"summary_flush_seconds"`
+ SummaryMaxEntries int `json:"summary_max_entries"`
+ SummaryMaxKeyBytes int `json:"summary_max_key_bytes"`
 }
 type managedConfig struct{
  WiFi *managedWiFiConfig `json:"wifi,omitempty"`
@@ -97,16 +101,14 @@ func(c managedConfig) validate()error{
  }
  if _,err:=capture.CompileSelfExclusions(c.SelfExclusions,c.Interfaces);err!=nil{return err}
  if err:=managedprofile.ValidateCandidate(c.Lanes);err!=nil{return err}
- _,wifiLane:=c.Lanes["wifi"];_,btLane:=c.Lanes["bluetooth"]
- if wifiLane!=(c.WiFi!=nil)||btLane!=(c.Bluetooth!=nil){return errors.New("wireless lane and acquisition configuration must agree")}
+ _,wifiLane:=c.Lanes["wifi"];_,classicLane:=c.Lanes["bluetooth_classic"];_,leLane:=c.Lanes["bluetooth_le"];btLane:=classicLane||leLane
+ if wifiLane!=(c.WiFi!=nil)||btLane!=(c.Bluetooth!=nil)||classicLane!=leLane{return errors.New("wireless lane and acquisition configuration must agree; Bluetooth requires independent Classic and LE lanes")}
  if wifiLane||btLane{
   if c.observationVersion()!="7"||runtime.GOOS!="linux"||(runtime.GOARCH!="arm64"&&runtime.GOARCH!="amd64"){return errors.New("candidate wireless requires Linux arm64/amd64 V7")}
  }
- if w:=c.WiFi;w!=nil{
-  if !regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`).MatchString(w.Interface)||w.Interface=="."||w.Interface==".."||!managedDuration(w.IntervalSeconds)||w.OperationTimeoutSeconds<1||w.OperationTimeoutSeconds>60{return errors.New("invalid Wi-Fi acquisition policy")}
- }
+ if c.WiFi!=nil{return errors.New("canonical Wi-Fi source time contract not yet enabled")}
  if b:=c.Bluetooth;b!=nil{
-  if b.Controller==65535||b.LESec<0||b.ClassicSec<0||b.LESec>86400||b.ClassicSec>86400||b.LESec+b.ClassicSec==0||b.IdleSec<0||b.IdleSec>86400||b.OperationTimeoutSeconds<1||b.OperationTimeoutSeconds>60||!filepath.IsAbs(b.BusSocket)||filepath.Clean(b.BusSocket)!=b.BusSocket||b.BusSocket=="/"{return errors.New("invalid Bluetooth acquisition policy")}
+  if b.WindowSeconds<1||b.WindowSeconds>3600||3600%b.WindowSeconds!=0||b.SummaryFlushSeconds<1||b.SummaryFlushSeconds>3600||b.SummaryMaxEntries<1||b.SummaryMaxEntries>1000000||b.SummaryMaxKeyBytes<1||b.SummaryMaxKeyBytes>1<<30||b.Controller==65535||b.LESec<0||b.ClassicSec<0||b.LESec>86400||b.ClassicSec>86400||b.LESec+b.ClassicSec==0||b.IdleSec<0||b.IdleSec>86400||b.OperationTimeoutSeconds<1||b.OperationTimeoutSeconds>60||!filepath.IsAbs(b.BusSocket)||filepath.Clean(b.BusSocket)!=b.BusSocket||b.BusSocket=="/"{return errors.New("invalid Bluetooth acquisition policy")}
  }
  if _,ok:=c.Lanes["conntrack"];ok{if c.ConntrackSocketBytes<1||c.ConntrackSocketBytes>128<<20{return errors.New("invalid conntrack socket buffer")}}else if c.ConntrackSocketBytes!=0{return errors.New("disabled conntrack lane has socket configuration")}
  if _,ok:=c.Lanes["identity"];ok{if !managedDuration(c.IdentityIntervalSeconds)||!filepath.IsAbs(c.LeasePath)||c.HostsPath!=""&&!filepath.IsAbs(c.HostsPath){return errors.New("invalid identity source configuration")}}else if c.IdentityIntervalSeconds!=0||c.LeasePath!=""||c.HostsPath!=""{return errors.New("disabled identity lane has source configuration")}

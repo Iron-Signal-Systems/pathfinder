@@ -41,3 +41,16 @@ actual controller event. No MGMT report is guessed to be an advertisement
 or scan response. The callbacks are a typed producer seam; the managed
 three-lane custody roster and transport remain unconnected. Pending
 in-memory summaries are not crash-durable. Cutover remains blocked.
+
+## Managed Bluetooth custody checkpoint
+The canonical Classic and LE streams replace combined Bluetooth in the
+managed candidate, using the existing bounded active/release writers and
+shared sender. The generic Wi-Fi typed writer is implemented, but the
+Linux cache source is not authorized to invent UTC RF observation time.
+The intermediate package is explicitly Bluetooth-only and the cutover
+remains blocked. It is not the final Pi installation. The old staged
+package must not be activated. Canonical streamed release validation
+checks typed records during handoff/recovery; health/2 retains its
+existing admitted lifecycle roster. Aggregation defaults are 4096 keys,
+2 MiB of canonical keys per transport, 15-second flush and 300-second
+UTC windows; these are initial configurable limits, not measured maxima.

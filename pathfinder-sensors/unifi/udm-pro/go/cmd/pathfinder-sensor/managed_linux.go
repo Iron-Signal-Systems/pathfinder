@@ -166,7 +166,19 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   }
   return capture.Observe(cctx,opts)
  })
- launchRadioProducers(c,lanes,diagnostics,launch)
+ launchRadioProducers(c,lanes,diagnostics,func(names []string,fn func(context.Context)error){
+  producers.Add(1)
+  go func(){
+   defer producers.Done()
+   child,cancel:=context.WithCancel(ctx);defer cancel()
+   for _,name:=range names{lifecycle.set(name,healthhistory.ProducerRunning);stop:=context.AfterFunc(contexts[name],cancel);defer stop()}
+   e:=fn(child)
+   for _,name:=range names{
+    if e!=nil||child.Err()==nil{if e==nil{e=errors.New("radio producer exited unexpectedly")};lifecycle.set(name,healthhistory.ProducerFailed);report(name,e)}else{lifecycle.set(name,healthhistory.ProducerStopped)}
+    stops[name]()
+   }
+  }()
+ })
  if conn!=nil{launch("conntrack",conn.Run)}
  if ident!=nil{launch("identity",func(cctx context.Context)error{ident.Run(cctx.Done());return nil})}
  // Health owns its own writer. It never substitutes rolling-store
@@ -184,6 +196,8 @@ func runManagedCollection(ctx context.Context,c managedConfig,lanes map[string]m
   fmt.Fprintf(diagnostics,"PATHFINDER_CAPTURE_WRITES records=%d payload_write_calls=%d coalesce_bytes=%d\n",active.Written,active.PayloadWrites,c.ObservationWriteBytes)
   reportRadioHealth(c,lanes,diagnostics)
   states:=lifecycle.snapshot(func(name string)sender.PressureStats{return lanes[name].store.PressureStats()})
+  // Preserve the admitted health/2 roster; radio diagnostics are separate.
+  admitted:=states[:0];for _,state:=range states{switch state.Stream{case "observations","health","identity","conntrack":admitted=append(admitted,state)}};states=admitted
   // Older readers ignore lifecycle metadata. Conservatively withhold
   // capture coverage and conntrack enabled status after a lane stops.
   for _,state:=range states{

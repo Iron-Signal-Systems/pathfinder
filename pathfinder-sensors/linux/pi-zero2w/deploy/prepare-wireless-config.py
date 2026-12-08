@@ -29,9 +29,9 @@ def derive(producer, sender, template, hostname):
     p["interfaces"] = []
     p.pop("self_exclusions", None)
     p["upload_registration_socket"] = s["upload_registration_socket"] = SOCKET
-    for name in ("dynamic_capture", "wifi", "bluetooth"):
+    for name in ("dynamic_capture", "bluetooth"):
         p[name] = copy.deepcopy(template[name])
-    for name in ("wifi", "bluetooth"):
+    for name in ("bluetooth_classic", "bluetooth_le"):
         p["lanes"][name] = copy.deepcopy(template["lanes"][name])
         s["release_bytes"][name] = p["lanes"][name]["release_bytes"]
     s["wireless_admission"] = True

@@ -46,7 +46,7 @@ assert w["root"] not in (v6["root"],v7["root"])
 for k in ("sensor_id","root","min_free_bytes","settlement_reserve_bytes","observation_schema","upload_registration_socket"):
     assert w[k]==ws[k],k
 assert ws["wireless_admission"] is True and w["interfaces"]==[] and w["dynamic_capture"]["max_workers"]==8
-assert set(w["lanes"])==set(ws["release_bytes"])=={"observations","health","wifi","bluetooth"}
+assert set(w["lanes"])==set(ws["release_bytes"])=={"observations","health","bluetooth_classic","bluetooth_le"}
 for n,l in w["lanes"].items():
     assert l["release_bytes"]==ws["release_bytes"][n]
     assert l["release_bytes"]>=l["batch_safety_bytes"]+16388

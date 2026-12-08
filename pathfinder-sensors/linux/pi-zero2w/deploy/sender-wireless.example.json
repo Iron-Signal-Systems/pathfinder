@@ -6,8 +6,8 @@
   "release_bytes": {
     "observations": 1073741824,
     "health": 67108864,
-    "wifi": 134217728,
-    "bluetooth": 134217728
+    "bluetooth_classic": 134217728,
+    "bluetooth_le": 134217728
   },
   "pool_bytes": 8589934592,
   "workers": 1,

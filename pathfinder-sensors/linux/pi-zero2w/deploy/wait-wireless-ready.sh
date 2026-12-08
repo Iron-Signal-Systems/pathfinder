@@ -6,7 +6,7 @@ while [ "$i" -lt 45 ]; do
  if [ -S /run/pathfinder-pi-wireless/upload.sock ] &&
     [ -d "$root/volume" ] && [ -d "$root/active" ] && [ -d "$root/release" ]; then
   ready=1
-  for stream in observations health wifi bluetooth; do
+  for stream in observations health bluetooth_classic bluetooth_le; do
    [ -d "$root/active/$stream" ] && [ -d "$root/release/$stream" ] || ready=0
   done
   [ "$ready" = 0 ] || exit 0
