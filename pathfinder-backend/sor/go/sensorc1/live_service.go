@@ -1,7 +1,6 @@
 package sensorc1
 
 import (
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
  "context"
  "crypto/sha256"
  "encoding/hex"
@@ -279,7 +278,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     return
    }
    holdPath:=filepath.Join(o.StateDir,key+".retention-blocked")
-   if o.Relational&&(o.Side=="a"||o.Side=="c"){
+   if o.Relational&&o.Side=="a"{
     held,x:=liveDone(holdPath,marker);if x!=nil{pool.cancel(x);return}
     if held{mu.Lock();progress.Deferred++;progress.RetentionBlocked++;mu.Unlock();return}
    }
@@ -297,7 +296,7 @@ func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProg
     // A known retention fence refusal is not a successful write or proof.
     // Preserve the original in READY, surface it, and continue other work.
     // All other database/constraint errors retain fail-closed behavior.
-    if o.Relational&&(o.Side=="a"&&liveRetentionBlocked(e)||o.Side=="c"&&retention.IsRetainedLateHold(e)){
+    if o.Relational&&o.Side=="a"&&liveRetentionBlocked(e){
      // The admission floor only advances. Pin the refused original in
      // private scheduling state rather than decoding it on every scan.
      // A hold is never a .done checkpoint or a B verification proof.

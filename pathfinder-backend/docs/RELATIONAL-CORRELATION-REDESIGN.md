@@ -245,3 +245,7 @@ Common terminal proof passed run 48397826688. Replace the fresh SQL reclaim sign
 ### Restricted terminal lifecycle acceptance
 
 Unified terminal SQL and proof contract passed all three gates at f6478fa. Add native PostgreSQL acceptance through the actual adaptive READY scanner and restricted A/B/C identities, independent reclaim role, and real receiver custody. Seven families, mixed and fully expired originals, eligible-day retry, exact proof counts, B-only refusal, A-first and receiver-first reclamation, idempotent replay, no raw resurrection. No deployment activation. CI pending.
+
+### Terminal lifecycle acceptance and obsolete C hold removal
+
+All 14 restricted-role mixed/all-expired lifecycle cases passed in native PostgreSQL run 48403193156. Remove obsolete whole-original C range gate, PFC01 classification helper and C scheduler hold reads/writes. Actual destination-day classification remains authoritative, with bounded missing-partition deferral and hard failure for conflicts. Existing non-retained A admission fence behavior remains unchanged. CI pending on cleanup; no live changes.

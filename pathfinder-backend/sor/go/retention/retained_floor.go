@@ -1,5 +1,5 @@
 package retention
-import("context";"errors";"time";"github.com/jackc/pgx/v5";"github.com/jackc/pgx/v5/pgconn")
+import("context";"time";"github.com/jackc/pgx/v5")
 // Advance the creation floor at most once per UTC day in ordinary
 // operation. The cheap read avoids taking the C fence on idle passes.
 // Never rewind when policy changes or expiration is disabled.
@@ -17,8 +17,4 @@ func advanceRetainedCreationFloor(ctx context.Context,conn *pgx.Conn,p Policy,fi
  target=now.UTC().AddDate(0,0,-p.ColdExpirationDays).Truncate(24*time.Hour).Format("2006-01-02")
  if _,e=tx.Exec(ctx,"UPDATE pathfinder_c_retained.creation_floor SET first_day=$1::date WHERE singleton AND first_day<$1::date",target);e!=nil{return e}
  return tx.Commit(ctx)
-}
-func IsRetainedLateHold(e error)bool{
- var x *pgconn.PgError
- return errors.As(e,&x)&&x.Code=="PFC01"&&x.Message=="retained original intersects permanently unavailable cohort"
 }
