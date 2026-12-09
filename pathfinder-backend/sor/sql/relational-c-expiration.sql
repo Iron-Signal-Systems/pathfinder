@@ -69,7 +69,7 @@ DECLARE floor_day date; parent_oid regclass;
 BEGIN
  IF p_family IS NULL OR p_parent IS NULL OR p_days IS NULL OR cardinality(p_days)>366
  OR EXISTS(SELECT 1 FROM unnest(p_days) d WHERE d IS NULL OR NOT isfinite(d) OR d<'1970-01-01'::date)
- OR NOT CASE p_family
+ OR NOT (CASE p_family
  WHEN 'observations' THEN p_parent IN ('v6_summary','v6_event')
  WHEN 'conntrack' THEN p_parent='sensor_conntrack_event'
  WHEN 'identity' THEN p_parent='sensor_identity_snapshot'
@@ -77,7 +77,7 @@ BEGIN
  WHEN 'wifi' THEN p_parent='sensor_wifi_window'
  WHEN 'bluetooth_classic' THEN p_parent='sensor_bt_classic_window'
  WHEN 'bluetooth_le' THEN p_parent='sensor_ble_window'
- ELSE false END THEN RAISE EXCEPTION 'invalid retained destination classification'; END IF;
+ ELSE false END) THEN RAISE EXCEPTION 'invalid retained destination classification'; END IF;
  SELECT first_day INTO STRICT floor_day FROM pathfinder_c_retained.creation_floor WHERE singleton;
  parent_oid:=to_regclass(format('pathfinder_c_retained.%I',p_parent));
  IF parent_oid IS NULL THEN RAISE EXCEPTION 'missing retained destination parent'; END IF;
