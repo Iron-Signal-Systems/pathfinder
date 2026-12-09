@@ -52,7 +52,7 @@ CREATE TABLE pathfinder_c_retained.sensor_health_lifecycle (
 ) PARTITION BY RANGE(parent_observed_at);
 
 CREATE FUNCTION pathfinder_c_retained.commit_individual(p_batch uuid,p_pin text)
-RETURNS TABLE(summarized bigint,individual bigint,replay boolean)
+RETURNS TABLE(summarized bigint,individual bigint,replay boolean,expired bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $commit$
 DECLARE b pathfinder.sensor_batch%ROWTYPE; done pathfinder_c_retained.batch_completion%ROWTYPE; n bigint;
 BEGIN
@@ -62,7 +62,7 @@ BEGIN
  SELECT * INTO done FROM pathfinder_c_retained.batch_completion WHERE batch_id=p_batch;
  IF FOUND THEN
   IF done.receipt_proof<>p_pin OR done.contract_sha256<>pathfinder_c_retained.retained_contract() OR done.source_records<>b.record_count THEN RAISE EXCEPTION 'C replay conflict'; END IF;
-  RETURN QUERY SELECT done.summarized_records,done.individual_records,true; RETURN;
+  RETURN QUERY SELECT done.summarized_records,done.individual_records,true,done.expired_records; RETURN;
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion c WHERE c.batch_id=p_batch AND c.receipt_proof=p_pin AND c.source_records=b.record_count)
  THEN RAISE EXCEPTION 'C requires exact A completion and B receipt pin'; END IF;
@@ -86,7 +86,7 @@ BEGIN
  IF n<>b.record_count THEN RAISE EXCEPTION 'C individual disposition count mismatch'; END IF;
  INSERT INTO pathfinder_c_retained.batch_completion(batch_id,receipt_proof,contract_sha256,source_records,summarized_records,individual_records)
  VALUES(p_batch,p_pin,pathfinder_c_retained.retained_contract(),n,0,n);
- RETURN QUERY SELECT 0::bigint,n,false;
+ RETURN QUERY SELECT 0::bigint,n,false,0::bigint;
 END $commit$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_c_retained FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_c_retained FROM PUBLIC;

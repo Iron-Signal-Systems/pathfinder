@@ -16,7 +16,7 @@ import (
 // Candidate reads real B proof, not a supplied caller digest or legacy
 // completion. No payload reread or A reclamation.
 type relationalCStage struct{conn *pgx.Conn}
-type relationalCResult struct{Summarized,Individual int64;Replay bool}
+type relationalCResult struct{Summarized,Individual,Expired int64;Replay bool}
 func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCStage,error){
  if ctx==nil||conn==nil{return nil,errors.New("missing C worker")}
  var safe bool
@@ -39,9 +39,9 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  if e!=nil{return result,e}
  var query string
  switch {
- case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
- case plan.Stream=="conntrack"&&plan.SchemaVersion=="1",plan.Stream=="identity"&&plan.SchemaVersion=="1",plan.Stream=="health"&&plan.SchemaVersion=="2":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_individual($1::text::uuid,$2)"
- case (plan.Stream=="wifi"||plan.Stream=="bluetooth_classic"||plan.Stream=="bluetooth_le")&&plan.SchemaVersion=="1":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_wireless($1::text::uuid,$2)"
+ case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,expired,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
+ case plan.Stream=="conntrack"&&plan.SchemaVersion=="1",plan.Stream=="identity"&&plan.SchemaVersion=="1",plan.Stream=="health"&&plan.SchemaVersion=="2":query="SELECT summarized,individual,expired,replay FROM pathfinder_c_retained.commit_individual($1::text::uuid,$2)"
+ case (plan.Stream=="wifi"||plan.Stream=="bluetooth_classic"||plan.Stream=="bluetooth_le")&&plan.SchemaVersion=="1":query="SELECT summarized,individual,expired,replay FROM pathfinder_c_retained.commit_wireless($1::text::uuid,$2)"
  default:return result,errors.New("unmapped C candidate source")
  }
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}
@@ -49,7 +49,7 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",retention.RetainedMaintenanceKey);e!=nil{return result,e}
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
  if _,e=tx.Exec(ctx,"SELECT pathfinder_c_retained.check_original_day($1::uuid,$2)",plan.BatchUUID,strings.TrimSuffix(string(proof),"\n"));e!=nil{return result,e}
- if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Replay);e!=nil{return relationalCResult{},e}
- if result.Summarized<0||result.Individual<0||result.Individual>int64(meta.RecordCount)||result.Summarized!=int64(meta.RecordCount)-result.Individual{return relationalCResult{},errors.New("C primary count mismatch")}
+ if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Expired,&result.Replay);e!=nil{return relationalCResult{},e}
+ if result.Summarized<0||result.Individual<0||result.Expired<0||result.Expired>int64(meta.RecordCount)||result.Individual>int64(meta.RecordCount)-result.Expired||result.Summarized!=int64(meta.RecordCount)-result.Individual-result.Expired{return relationalCResult{},errors.New("C primary count mismatch")}
  if e=tx.Commit(ctx);e!=nil{return relationalCResult{},e};return result,nil
 }

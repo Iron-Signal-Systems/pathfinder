@@ -10,10 +10,10 @@ END $guard$;
 ALTER TABLE pathfinder_a_stage.batch_completion ADD COLUMN reclaimed_at timestamptz;
 -- A bounded pending-work index; completed replay pins remain retained.
 CREATE INDEX a_reclaim_pending ON pathfinder_a_stage.batch_completion(committed_at,batch_id) WHERE reclaimed_at IS NULL;
-CREATE FUNCTION pathfinder_a_stage.reclaim_committed(p_batch uuid,p_pin text,p_contract text,p_summary bigint,p_individual bigint)
+CREATE FUNCTION pathfinder_a_stage.reclaim_committed(p_batch uuid,p_pin text,p_contract text,p_summary bigint,p_individual bigint,p_expired bigint,p_source_reports bigint,p_retained_reports bigint,p_expired_reports bigint)
 RETURNS TABLE(removed_records bigint,already_reclaimed boolean)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $reclaim$
-DECLARE b pathfinder.sensor_batch%ROWTYPE; a pathfinder_a_stage.batch_completion%ROWTYPE; c pathfinder_c_retained.batch_completion%ROWTYPE; n bigint;
+DECLARE b pathfinder.sensor_batch%ROWTYPE; a pathfinder_a_stage.batch_completion%ROWTYPE; c pathfinder_c_retained.batch_completion%ROWTYPE; w pathfinder_c_retained.wireless_reports%ROWTYPE; n bigint;
 BEGIN
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  SELECT * INTO STRICT a FROM pathfinder_a_stage.batch_completion WHERE batch_id=p_batch FOR UPDATE;
@@ -22,9 +22,26 @@ BEGIN
  OR c.contract_sha256 IS DISTINCT FROM p_contract OR p_contract IS DISTINCT FROM pathfinder_c_retained.retained_contract()
  OR a.source_records<>b.record_count OR c.source_records<>b.record_count
  OR c.summarized_records IS DISTINCT FROM p_summary OR c.individual_records IS DISTINCT FROM p_individual
- OR c.individual_records>c.source_records OR c.summarized_records<>c.source_records-c.individual_records
+ OR c.expired_records IS DISTINCT FROM p_expired
+ OR c.expired_records<0 OR c.expired_records>c.source_records OR c.individual_records<0
+ OR c.individual_records>c.source_records-c.expired_records
+ OR c.summarized_records<>c.source_records-c.individual_records-c.expired_records
  THEN RAISE EXCEPTION 'A reclamation coverage mismatch'; END IF;
- IF b.stream IN ('wifi','bluetooth_classic','bluetooth_le') AND NOT EXISTS(SELECT 1 FROM pathfinder_c_retained.wireless_reports WHERE batch_id=p_batch) THEN RAISE EXCEPTION 'missing wireless report coverage'; END IF;
+ SELECT * INTO w FROM pathfinder_c_retained.wireless_reports WHERE batch_id=p_batch;
+ IF b.stream IN ('wifi','bluetooth_classic','bluetooth_le') THEN
+  IF NOT FOUND OR w.source_reports IS DISTINCT FROM p_source_reports
+   OR w.represented_reports IS DISTINCT FROM p_retained_reports OR w.expired_reports IS DISTINCT FROM p_expired_reports
+   OR w.source_reports<c.source_records OR w.expired_reports<c.expired_records
+   OR w.represented_reports<c.source_records-c.expired_records
+   OR w.represented_reports<>w.source_reports-w.expired_reports
+   OR (c.expired_records=0 AND w.expired_reports<>0)
+   OR (c.expired_records=c.source_records AND w.represented_reports<>0)
+  THEN RAISE EXCEPTION 'A reclamation wireless report mismatch'; END IF;
+ ELSE
+  IF FOUND OR p_source_reports IS DISTINCT FROM 0::bigint OR p_retained_reports IS DISTINCT FROM 0::bigint OR p_expired_reports IS DISTINCT FROM 0::bigint
+   OR (b.stream<>'observations' AND c.summarized_records<>0)
+  THEN RAISE EXCEPTION 'A reclamation unexpected report coverage'; END IF;
+ END IF;
  IF a.reclaimed_at IS NOT NULL THEN RETURN QUERY SELECT 0::bigint,true; RETURN; END IF;
  -- Recursive DHCPv6 relay reference is deferred while options and
  -- messages are removed together. Immediate keys remain enforced.
@@ -107,4 +124,4 @@ BEGIN
  UPDATE pathfinder_a_stage.batch_completion SET reclaimed_at=clock_timestamp() WHERE batch_id=p_batch AND reclaimed_at IS NULL;
  RETURN QUERY SELECT n,false;
 END $reclaim$;
-REVOKE ALL ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) FROM PUBLIC;

@@ -85,7 +85,7 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
   if e!=nil{return zero,e};return relationalDispatchResult{Records:int64(meta.RecordCount)},nil
  case relationalRoleC:
   result,e:=d.c.commitAndPublish(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
-  if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Summarized+result.Individual,Replay:result.Replay},nil
+  if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
  case relationalRoleReclaim:
   result,e:=d.reclaim.reclaim(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
   if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Removed,Replay:result.Replay},nil

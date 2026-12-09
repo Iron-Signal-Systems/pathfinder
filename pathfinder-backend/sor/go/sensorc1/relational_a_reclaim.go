@@ -43,10 +43,8 @@ func(a *relationalAReclaimer)reclaim(ctx context.Context,dir,broot,croot,key,con
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return zero,e}
  disposition,e:=readCommittedDisposition(ctx,tx,meta,key,contract,sensor,pin,batch);if e!=nil{return zero,e}
  if disposition!=cproof.CorrelationDisposition{return zero,errors.New("A reclamation C proof differs from SQL")}
- // SQL terminal reclaim signature is not activated yet. Fail closed.
- if disposition.ExpiredRecords!=0{return zero,errors.New("terminal A reclamation not activated")}
  var result relationalAReclaimResult
- if e=tx.QueryRow(ctx,"SELECT removed_records,already_reclaimed FROM pathfinder_a_stage.reclaim_committed($1::uuid,$2,$3,$4,$5)",batch,pin,contract,disposition.SummarizedRecords,disposition.IndividualRecords).Scan(&result.Removed,&result.Replay);e!=nil{return zero,e}
+ if e=tx.QueryRow(ctx,"SELECT removed_records,already_reclaimed FROM pathfinder_a_stage.reclaim_committed($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9)",batch,pin,contract,disposition.SummarizedRecords,disposition.IndividualRecords,disposition.ExpiredRecords,disposition.SourceReports,disposition.RetainedReports,disposition.ExpiredReports).Scan(&result.Removed,&result.Replay);e!=nil{return zero,e}
  if result.Replay&&result.Removed!=0||!result.Replay&&result.Removed!=int64(meta.RecordCount){return zero,errors.New("A reclamation count mismatch")}
  if e=tx.Commit(ctx);e!=nil{return zero,e};return result,nil
 }

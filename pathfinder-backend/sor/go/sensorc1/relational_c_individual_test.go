@@ -71,7 +71,7 @@ func TestRelationalCIndividualPostgres(t *testing.T){
    }
    // Existing reclamation proof contract must reject the candidate.
    if _,e=tx.Exec(ctx,"SAVEPOINT reclaim");e!=nil{t.Fatal(e)}
-   if _,e=tx.Exec(ctx,"SELECT * FROM pathfinder_a_stage.reclaim_committed($1::uuid,$2,pathfinder_c_retained.retained_contract(),0,1)",mixedPlan.BatchUUID,pin);e==nil{t.Fatal("old reclaim accepted terminal candidate")}
+   if _,e=tx.Exec(ctx,"SELECT * FROM pathfinder_a_stage.reclaim_committed($1::uuid,$2,pathfinder_c_retained.retained_contract(),0,1,1,0,0,0)",mixedPlan.BatchUUID,pin);e==nil{t.Fatal("reclaim accepted unapproved terminal candidate digest")}
    if _,e=tx.Exec(ctx,"ROLLBACK TO SAVEPOINT reclaim");e!=nil{t.Fatal(e)}
    // Roll back candidate coverage, temporary floor and test leaves;
    // existing ordinary runtime tests remain independent.

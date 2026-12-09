@@ -37,11 +37,11 @@ GRANT UPDATE(reclaimed_at) ON pathfinder_a_stage.batch_completion TO pf_retained
 GRANT SELECT ON pathfinder_c_retained.batch_completion,pathfinder_c_retained.wireless_reports TO pf_retained_reclaim,pf_retained_reclaim_executor;
 GRANT EXECUTE ON FUNCTION pathfinder_c_retained.retained_contract() TO pf_retained_reclaim,pf_retained_reclaim_executor;
 GRANT CREATE ON SCHEMA pathfinder_a_stage TO pf_retained_reclaim_executor;
-ALTER FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint) OWNER TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) OWNER TO pf_retained_reclaim_executor;
 REVOKE CREATE ON SCHEMA pathfinder_a_stage FROM pf_retained_reclaim_executor;
-ALTER FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint) SECURITY DEFINER;
-REVOKE ALL ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint) TO pf_retained_reclaim;
+ALTER FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) SECURITY DEFINER;
+REVOKE ALL ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) TO pf_retained_reclaim;
 ALTER ROLE pf_retained_b SET default_transaction_read_only=on;
 -- Explicitly deny access to the live DB when present; a PUBLIC grant
 -- there must be removed by the separate deployment preflight.
