@@ -15,11 +15,12 @@ func scanRetainedFixture(t *testing.T,dsn string,opts relationalDispatchOptions,
  t.Helper()
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
  conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)}
+ if _,e=conn.Exec(ctx,"SET ROLE "+pgx.Identifier{retainedRuntimeRoles[role]}.Sanitize());e!=nil{conn.Close(context.Background());t.Fatal(e)}
  d:=&relationalDispatch{role:role,opts:opts}
  switch role{
  case relationalRoleA:d.a,e=prepareRelationalAStage(ctx,conn)
  case relationalRoleB:
-  if _,e=conn.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e==nil{d.b,e=prepareRelationalBStage(ctx,conn)}
+  if _,e=conn.Exec(ctx,"SET default_transaction_read_only=on");e==nil{d.b,e=prepareRelationalBStage(ctx,conn)}
  case relationalRoleC:d.c,e=prepareRelationalCStage(ctx,conn)
  }
  if e!=nil{conn.Close(context.Background());t.Fatal(e)}

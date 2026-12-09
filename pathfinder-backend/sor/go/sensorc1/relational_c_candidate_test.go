@@ -67,7 +67,9 @@ func TestRelationalCV6Postgres(t *testing.T){
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
  // Simulate restart after C COMMIT before external proof publication.
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("retired before C publication",n,e)}
- reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
+ rc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer rc.Close(ctx)
+ if _,e=rc.Exec(ctx,"SET ROLE pf_retained_reclaim");e!=nil{t.Fatal(e)}
+ reclaimer,e:=prepareRelationalAReclaimer(ctx,rc);if e!=nil{t.Fatal(e)}
  reclaimOpts:=LiveOptions{Side:"reclaim",Relational:true,Sensor:sensor}
  reclaimCtx,cancelReclaim:=context.WithTimeout(ctx,30*time.Second);defer cancelReclaim()
  cursor:=relationalReclaimCursor{}

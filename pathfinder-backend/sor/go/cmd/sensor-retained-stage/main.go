@@ -1,0 +1,45 @@
+package main
+
+import(
+ "context"
+ "flag"
+ "fmt"
+ "os"
+ "os/signal"
+ "strings"
+ "syscall"
+ "time"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorc1"
+)
+func main(){
+ var o sensorc1.RetainedStageOptions
+ l:=&o.Live
+ l.Relational=true;l.V7Admission=true;l.WirelessAdmission=true
+ flag.StringVar(&l.Side,"side","","a, b, c or reclaim")
+ flag.StringVar(&l.Directory,"ready-dir","","receiver-owned READY directory")
+ flag.StringVar(&l.StateDir,"state-dir","","private stage state directory")
+ flag.StringVar(&l.Socket,"socket","","local PostgreSQL Unix socket directory")
+ flag.StringVar(&l.Role,"role","","dedicated pf_retained_* role")
+ flag.StringVar(&l.Authorization,"authorization","","isolated clone authorization")
+ flag.StringVar(&o.BRoot,"b-proof-dir","","independent B proof directory")
+ flag.StringVar(&o.CRoot,"c-completion-dir","","independent C completion directory")
+ flag.StringVar(&o.Contract,"contract-sha256","","pinned retained contract")
+ flag.IntVar(&l.MinWorkers,"min-workers",1,"minimum workers")
+ flag.IntVar(&l.MaxWorkers,"max-workers",4,"maximum workers")
+ flag.DurationVar(&l.PollInterval,"poll",5*time.Second,"poll interval")
+ flag.IntVar(&o.MaxRecords,"projection-records",4096,"wired projection records per window")
+ flag.IntVar(&o.MaxBytes,"projection-bytes",8<<20,"wired projection source bytes per window")
+ flag.IntVar(&o.WirelessRecords,"wireless-records",1024,"wireless records per window")
+ flag.IntVar(&o.ReclaimLimit,"reclaim-limit",128,"pending originals examined per pass")
+ flag.DurationVar(&o.ReclaimTimeout,"reclaim-timeout",45*time.Second,"reclaim pass timeout")
+ flag.Func("sensor","registered key=UUID (repeat)",func(s string)error{
+  key,id,ok:=strings.Cut(s,"=");if !ok||key==""||id==""{return fmt.Errorf("sensor must be key=UUID")}
+  l.Sensors=append(l.Sensors,sensorc1.LiveSensor{SensorID:key,SensorUUID:id});return nil
+ })
+ flag.Parse()
+ if flag.NArg()!=0||len(l.Sensors)==0{fmt.Fprintln(os.Stderr,"explicit sensor roster required; no positional arguments");os.Exit(2)}
+ l.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_RETAINED side=%s completed=%d records=%d deferred=%d\n",p.Side,p.Completed,p.Records,p.Deferred)}
+ o.ReportReclaim=func(a,b,c,d,e int64){fmt.Printf("PATHFINDER_RETAINED_RECLAIM examined=%d deferred=%d completed=%d records=%d replayed=%d\n",a,b,c,d,e)}
+ ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
+ if e:=sensorc1.RunRetainedStage(ctx,o);e!=nil{fmt.Fprintln(os.Stderr,"PATHFINDER_RETAINED_FAILED:",e);os.Exit(1)}
+}
