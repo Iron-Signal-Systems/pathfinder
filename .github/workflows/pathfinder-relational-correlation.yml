@@ -66,6 +66,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-reclaim.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-expiration.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-dictionary-gc.sql
+          pg -c 'REVOKE TEMPORARY ON DATABASE pathfinder_c1_clone FROM PUBLIC'
           pg -1 -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql

@@ -48,4 +48,19 @@ func TestRetainedDemandPostgres(t *testing.T){
  // continue with their original expected inventory. Remove synthetic fixture leaves.
  if _,e=conn.Exec(ctx,"RESET ROLE");e!=nil{t.Fatal(e)}
  if _,e=conn.Exec(ctx,"DELETE FROM pathfinder_a_stage.batch_completion WHERE batch_id IN ('00000000-0000-0000-0000-000000000191','00000000-0000-0000-0000-000000000192','00000000-0000-0000-0000-000000000193'); DELETE FROM pathfinder.sensor_batch WHERE sensor_id='00000000-0000-0000-0000-000000000190'; DELETE FROM pathfinder.sensor WHERE sensor_id='00000000-0000-0000-0000-000000000190'");e!=nil{t.Fatal(e)}
+ // Mixed age original spanning the policy boundary: eligible days must
+ // become available without creating any missing expired day.
+ if _,e=conn.Exec(ctx,`INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES('00000000-0000-0000-0000-000000000190','demand-fixture','fixture','Demand fixture');
+ INSERT INTO pathfinder.sensor_batch(batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at)
+ VALUES('00000000-0000-0000-0000-000000000191','00000000-0000-0000-0000-000000000190','conntrack','demand-mixed','1',repeat('a',64),1,2,'2026-12-09T12:00:00Z','fixture','2026-09-09T12:00:00Z','2026-09-11T12:00:00Z');
+ INSERT INTO pathfinder_a_stage.batch_completion(batch_id,receipt_proof,source_records,committed_at) VALUES('00000000-0000-0000-0000-000000000191',repeat('a',64),2,'2026-12-09T12:00:00Z')`);e!=nil{t.Fatal(e)}
+ if _,e=conn.Exec(ctx,"SET ROLE pf_retained_maintenance");e!=nil{t.Fatal(e)}
+ cursor=retainedDemandCursor{};o.DemandCandidates=8;o.DemandProvisions=2
+ p,e:=retainedDemandPass(ctx,conn,o,&cursor,now);if e!=nil||p.Provisioned!=2{t.Fatal(p,e)}
+ inv,e=retainedInventory(ctx,conn,o.Spaces,"conntrack");if e!=nil{t.Fatal(e)}
+ found=map[string]Tier{};for _,v:=range inv{found[v.day.Format("20060102")]=v.tier}
+ if found["20260909"]!=""||found["20260910"]!=Cold||found["20260911"]!=Cold{t.Fatal(found)}
+ if _,e=conn.Exec(ctx,"DROP TABLE pathfinder_c_retained.sensor_conntrack_event_20260910,pathfinder_c_retained.sensor_conntrack_event_20260911; RESET ROLE");e!=nil{t.Fatal(e)}
+ if _,e=conn.Exec(ctx,"DELETE FROM pathfinder_a_stage.batch_completion WHERE batch_id='00000000-0000-0000-0000-000000000191'; DELETE FROM pathfinder.sensor_batch WHERE sensor_id='00000000-0000-0000-0000-000000000190'; DELETE FROM pathfinder.sensor WHERE sensor_id='00000000-0000-0000-0000-000000000190'");e!=nil{t.Fatal(e)}
+
 }

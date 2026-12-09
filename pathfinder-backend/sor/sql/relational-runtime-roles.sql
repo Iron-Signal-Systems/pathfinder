@@ -13,7 +13,7 @@ CREATE ROLE pf_retained_c NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICAT
 CREATE ROLE pf_retained_reclaim NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE pf_retained_reclaim_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT CONNECT ON DATABASE pathfinder_c1_clone TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim;
-GRANT TEMPORARY ON DATABASE pathfinder_c1_clone TO pf_retained_c;
+GRANT TEMPORARY ON DATABASE pathfinder_c1_clone TO pf_retained_a,pf_retained_c;
 GRANT USAGE ON SCHEMA pathfinder,pathfinder_a_stage TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;
 GRANT USAGE ON SCHEMA pathfinder_c_retained TO pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;
 GRANT SELECT ON pathfinder.sensor,pathfinder.sensor_segment,pathfinder.sensor_batch TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;

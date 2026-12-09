@@ -34,7 +34,7 @@ func retainedDemandPass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOpt
  var now time.Time
  if e:=conn.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return result,e}
  if !fixtureNow.IsZero(){now=fixtureNow};now=now.UTC()
- cut,e:=o.Policy.At(now);if e!=nil{return result,e}
+ if _,e:=o.Policy.At(now);e!=nil{return result,e}
  at,batch:=cursor.at,cursor.batch
  if at.IsZero(){at=time.Unix(0,0).UTC();batch="00000000-0000-0000-0000-000000000000"}
  rows,e:=conn.Query(ctx,`WITH pending AS MATERIALIZED (
@@ -52,6 +52,9 @@ func retainedDemandPass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOpt
   if e=rows.Scan(&item.at,&item.batch,&item.family,&item.first,&item.last,&item.complete);e!=nil{rows.Close();return result,e};page=append(page,item)
  }
  e=rows.Err();rows.Close();if e!=nil{return result,e}
+ var floorText string
+ if e=conn.QueryRow(ctx,"SELECT first_day::text FROM pathfinder_c_retained.creation_floor WHERE singleton").Scan(&floorText);e!=nil{return result,e}
+ floor,e:=time.Parse("2006-01-02",floorText);if e!=nil{return result,e}
  inventory:=map[string]map[time.Time]bool{}
  for _,item:=range page{
   if e=ctx.Err();e!=nil{return result,e}
@@ -63,19 +66,20 @@ func retainedDemandPass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOpt
    // Metadata timestamps use microsecond precision; wire nanoseconds
    // may be rounded at midnight. Never miss the adjacent earlier day.
    if item.first.UTC().Equal(first){first=first.AddDate(0,0,-1);if first.Year()<1970{first=first.AddDate(0,0,1)}}
-   // Reject unbounded and future ranges. Do not create any day for
-   // a mixed-age original until late disposition is explicitly defined.
-   maxDays:=o.Policy.ColdExpirationDays
-   if maxDays>365{maxDays=365}
-   blocked:=!retainedDayValid(first)||!retainedDayValid(last)||last.After(now.Truncate(24*time.Hour).AddDate(0,0,o.AheadDays))||last.Sub(first)>time.Duration(maxDays)*24*time.Hour
-   if !blocked{
-    if end:=first.AddDate(0,0,1);!end.After(now){
-     tier,x:=cut.ClosedCohortTier(first,end,true);if x!=nil{return result,x};blocked=tier==Expired
-    }
+   // Clip only the creation search, not original coverage. Existing
+   // old days can still drain; missing days below the monotonic floor
+   // cannot be recreated. A mixed original must not prevent eligible
+   // cohorts from becoming available. C still holds the original until
+   // exact record-level terminal disposition is implemented.
+   blocked:=!retainedDayValid(first)||!retainedDayValid(last)||last.After(now.Truncate(24*time.Hour).AddDate(0,0,o.AheadDays))
+   if first.Before(floor){first=floor}
+   if o.Policy.ColdExpirationEnabled{
+    policyFloor:=now.AddDate(0,0,-o.Policy.ColdExpirationDays).Truncate(24*time.Hour)
+    if first.Before(policyFloor){first=policyFloor}
    }
-   if !blocked{
-    if e=conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_c_retained.expired_day WHERE family=$1 AND cohort_day BETWEEN $2::date AND $3::date)",item.family,first.Format("2006-01-02"),last.Format("2006-01-02")).Scan(&blocked);e!=nil{return result,e}
-   }
+   // Bound metadata-only range walking even when expiration is disabled.
+   // Never label a skipped range as terminal or successful processing.
+   if first.After(last)||last.Sub(first)>365*24*time.Hour{blocked=true}
    if !blocked{
     present,ok:=inventory[item.family]
     if !ok{
@@ -86,7 +90,7 @@ func retainedDemandPass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOpt
      if present[day]{continue}
      if result.Provisioned>=o.DemandProvisions{blocked=true;break}
      made,x:=provisionRetainedDay(ctx,conn,o.Spaces,item.family,day,&o.Policy,fixtureNow)
-     if errors.Is(x,errRetainedDayExpired){blocked=true;break}
+     if errors.Is(x,errRetainedDayExpired){blocked=true;continue}
      if x!=nil{return result,x}
      present[day]=true;if made{result.Provisioned++}
     }

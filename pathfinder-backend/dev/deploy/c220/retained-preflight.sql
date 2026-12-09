@@ -11,6 +11,10 @@ BEGIN
  OR (SELECT count(*) FROM pathfinder.sensor_retention_floor WHERE admitted_from='-infinity'::timestamptz)<>7
  OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_retained_wire_check' AND convalidated)
  OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN('O','A'))
+ OR NOT has_database_privilege('pf_retained_a',current_database(),'TEMPORARY')
+ OR NOT has_database_privilege('pf_retained_c',current_database(),'TEMPORARY')
+ OR has_database_privilege('pf_retained_b',current_database(),'TEMPORARY')
+ OR has_database_privilege('pf_retained_reclaim',current_database(),'TEMPORARY')
  OR (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_maintenance') AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolcanlogin))<>5
  THEN RAISE EXCEPTION 'fresh retained schema/disabled role preflight failed'; END IF;
 END $guard$;
