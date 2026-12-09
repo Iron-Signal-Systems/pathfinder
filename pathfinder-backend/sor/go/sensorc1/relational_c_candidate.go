@@ -8,6 +8,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
  w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
 )
 
@@ -46,6 +47,7 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  }
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}
  tx,e:=c.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return result,e};defer tx.Rollback(context.Background())
+ if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",retention.RetainedMaintenanceKey);e!=nil{return result,e}
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
  if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Replay);e!=nil{return relationalCResult{},e}
  if result.Summarized<0||result.Individual<0||result.Individual>int64(meta.RecordCount)||result.Summarized!=int64(meta.RecordCount)-result.Individual{return relationalCResult{},errors.New("C primary count mismatch")}

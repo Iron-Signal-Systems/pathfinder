@@ -1,0 +1,27 @@
+package retention
+
+import(
+ "context"
+ "os"
+ "testing"
+ "time"
+ "github.com/jackc/pgx/v5"
+)
+func TestRetainedCohortsPostgres(t *testing.T){
+ dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
+ ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second);defer cancel()
+ conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(context.Background())
+ spaces:=map[string]Tier{"pg_default":Fast,"pf_fixture_warm":Warm,"pf_fixture_cold":Cold}
+ p:=Policy{FastDays:7,WarmCutoffDays:14,ColdExpirationDays:90,ColdExpirationEnabled:true}
+ day:=time.Date(2026,11,1,0,0,0,0,time.UTC)
+ for _,family:=range []string{"observations","conntrack","identity","health","wifi","bluetooth_classic","bluetooth_le"}{
+  t.Run(family,func(t *testing.T){
+   created,e:=ProvisionRetainedDay(ctx,conn,spaces,family,day);if e!=nil||!created{t.Fatal(created,e)}
+   created,e=ProvisionRetainedDay(ctx,conn,spaces,family,day);if e!=nil||created{t.Fatal(created,e)}
+   if _,e=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Warm,day.AddDate(0,0,7));e==nil{t.Fatal("moved before entire day eligible")}
+   moved,e:=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Warm,day.AddDate(0,0,8));if e!=nil||!moved{t.Fatal(moved,e)}
+   moved,e=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Warm,day.AddDate(0,0,8));if e!=nil||moved{t.Fatal(moved,e)}
+   moved,e=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Cold,day.AddDate(0,0,15));if e!=nil||!moved{t.Fatal(moved,e)}
+  })
+ }
+}
