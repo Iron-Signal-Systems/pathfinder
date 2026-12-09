@@ -24,6 +24,7 @@ type RetainedScheduleOptions struct{
 type RetainedScheduleProgress struct{
  Family string
  Provisioned,Moved,Expired,Deferred int
+ AlreadyColder int // older placement retained after an administrator extends a cutoff
  DictionaryExamined,DictionaryRemoved int64
  DemandExamined,DemandProvisioned,DemandDeferred int
 }
@@ -98,7 +99,10 @@ func retainedSchedulePass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleO
   end:=v.day.AddDate(0,0,1);if end.After(now){continue}
   want,e:=cut.ClosedCohortTier(v.day,end,true);if e!=nil{return result,e}
   target:=want;if target==Expired{target=Cold}
-  if tierRank(v.tier)>tierRank(target){return result,errors.New("retained policy would require backward movement")}
+  // Extending age windows never forces a costly backward tablespace
+  // rewrite. Keep existing colder placement, apply the new expiration
+  // threshold, and continue provisioning and processing other cohorts.
+  if tierRank(v.tier)>tierRank(target){result.AlreadyColder++;continue}
   if tierRank(v.tier)<tierRank(target){
    if result.Moved>=o.MaxMoves{continue}
    moved,e:=moveRetainedDayAt(ctx,conn,o.Policy,o.Spaces,family,v.day,target,fixtureNow);if e!=nil{return result,e}

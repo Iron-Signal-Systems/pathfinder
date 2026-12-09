@@ -20,6 +20,18 @@ func TestRetainedSchedulePostgres(t *testing.T){
  now:=day.AddDate(0,0,91)
  got,e:=retainedSchedulePass(ctx,conn,opts,"conntrack",now)
  if e!=nil||got.Provisioned!=1||got.Moved!=1||got.Expired!=0{t.Fatal(got,e)}
+ // An administrator can extend windows without stalling maintenance,
+ // rewinding expiration authority, or rewriting an existing COLD leaf.
+ extended:=opts
+ extended.Policy=Policy{FastDays:100,WarmCutoffDays:110,ColdExpirationDays:120,ColdExpirationEnabled:true}
+ got,e=retainedSchedulePass(ctx,conn,extended,"conntrack",now)
+ if e!=nil||got.AlreadyColder!=1||got.Moved!=0||got.Expired!=0{t.Fatal("extended policy",got,e)}
+ inv,e:=retainedInventory(ctx,conn,opts.Spaces,"conntrack");if e!=nil{t.Fatal(e)}
+ found:=false;for _,v:=range inv{if v.day.Equal(day){found=v.tier==Cold}}
+ if !found{t.Fatal("extended policy rewrote existing cold cohort")}
+ disabled:=opts;disabled.Policy.ColdExpirationEnabled=false
+ got,e=retainedSchedulePass(ctx,conn,disabled,"conntrack",now)
+ if e!=nil||got.Moved!=0||got.Expired!=0{t.Fatal("expiration disabled",got,e)}
  got,e=retainedSchedulePass(ctx,conn,opts,"conntrack",now)
  if e!=nil||got.Provisioned!=0||got.Moved!=0||got.Expired!=1{t.Fatal(got,e)}
  got,e=retainedSchedulePass(ctx,conn,opts,"conntrack",now)
