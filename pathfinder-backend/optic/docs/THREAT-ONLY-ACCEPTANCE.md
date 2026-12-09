@@ -1,4 +1,4 @@
-# OPTIC revision 28 threat-only C220 acceptance
+# OPTIC revision 29 threat-only C220 acceptance
 
 Status: candidate gates, not evidence of a live PASS. No automated deployment, service restart, dataset deletion, feed activation, or main merge authorized by this document.
 
@@ -11,7 +11,7 @@ Status: candidate gates, not evidence of a live PASS. No automated deployment, s
 
 ## After controlled upgrade
 
-Run the packaged report-threat-status.sh as root inside pathfinder-optic. It is read-only and does not contact providers. Retain timestamped output at each measurement. Require revision 28, existing provider approvals intact, no active projection binding and no retired runtime execution grants. Row estimates are diagnostics, not exact acceptance proof.
+Run the packaged report-threat-status.sh as root inside pathfinder-optic. It is read-only and does not contact providers. Retain timestamped output at each measurement. Require revision 29, existing provider approvals intact, no active projection binding and no retired runtime execution grants. Row estimates are diagnostics, not exact acceptance proof.
 
 | Gate | Evidence required |
 |---|---|
@@ -23,3 +23,5 @@ Run the packaged report-threat-status.sh as root inside pathfinder-optic. It is 
 | Upgrade safety | Verify new binary and exact revision, restricted role, package manifest, shutdown and rollback documentation. Retired publisher must not ship or be re-enabled. |
 
 No new provider activation, external integration, production acceptance or main merge until explicit evidence and review. The three-commit-behind status must be reconciled against main before a merge; resolve conflicts on a reviewed branch and rerun all gates.
+
+Revision 29 rejects empty snapshots when a collection already has listed intelligence. The scheduler records a durable collection-local proof block; prior membership remains intact. A zero-record initial snapshot alone is not adequate for live acceptance. Inspect any block and verify provider custody before an owner-authorized recovery; do not automatically clear it.

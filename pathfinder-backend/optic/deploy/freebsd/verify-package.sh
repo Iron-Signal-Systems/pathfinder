@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 grep -Fx "SOURCE_COMMIT=$1" BUILD-INFO >/dev/null
 grep -Fx 'TARGET=freebsd/amd64' BUILD-INFO >/dev/null
-grep -Fx 'SCHEMA_REVISION=28' BUILD-INFO >/dev/null
+grep -Fx 'SCHEMA_REVISION=29' BUILD-INFO >/dev/null
 grep -Fx 'ACTIVATION=false' BUILD-INFO >/dev/null
 # Retired publisher must not be shipped even in an otherwise valid manifest.
 for f in bin/pathfinder-optic-publisher rc.d/pathfinder_optic_publisher sql/publisher-grants.sql examples/optic-publisher.json prepare-publisher-mounts.sh verify-publisher-mounts.sh; do

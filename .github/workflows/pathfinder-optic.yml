@@ -181,10 +181,18 @@ jobs:
           pg() { docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic "$@"; }
           pg -c 'UPDATE optic_correlation.projection_binding SET enabled=false'
           pg < pathfinder-backend/optic/go/internal/migrations/0028-threat-only.sql
-          pg < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0028-runtime-grants.sql
           pg < pathfinder-backend/optic/go/internal/migrations/tests/0028-threat-only-proof.sql
           pg < pathfinder-backend/optic/go/internal/migrations/tests/0012-provider-proof.sql
           pg < pathfinder-backend/optic/go/internal/migrations/tests/0027-observable-reclamation-proof.sql
+      - name: Verify empty snapshot withdrawal protection
+        run: |
+          set -eu
+          pg() { docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic "$@"; }
+          pg < pathfinder-backend/optic/go/internal/migrations/0029-empty-snapshot-guard.sql
+          pg < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0029-empty-snapshot-proof.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0012-provider-proof.sql
       - name: Verify current threat-only runtime socket
         working-directory: pathfinder-backend/optic/go
         run: |

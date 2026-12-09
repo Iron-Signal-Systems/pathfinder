@@ -38,7 +38,7 @@ func TestThreatOnlySocketIntegration(t *testing.T){
  ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
  db,e:=Connect(ctx,dir,5432,2,5*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
  var revision int
- if e=db.QueryRowContext(ctx,"SELECT optic_runtime.runtime_revision()").Scan(&revision);e!=nil||revision!=28{t.Fatal(revision,e)}
+ if e=db.QueryRowContext(ctx,"SELECT optic_runtime.runtime_revision()").Scan(&revision);e!=nil||revision!=29{t.Fatal(revision,e)}
  var allowed bool
  if e=db.QueryRowContext(ctx,"SELECT has_function_privilege(current_user,'optic_runtime.reclaim_observable_dictionary(integer)','EXECUTE') AND NOT has_function_privilege(current_user,'optic_runtime.accept_verified_projection(bytea,bytea,bytea)','EXECUTE')").Scan(&allowed);e!=nil||!allowed{t.Fatal(allowed,e)}
 }
