@@ -10,6 +10,8 @@ func TestRetainedDictionaryGCPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
  conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(context.Background())
+ if _,e=conn.Exec(ctx,"SET ROLE pf_retained_maintenance");e!=nil{t.Fatal(e)}
+ if e=checkRetainedMaintenanceRole(ctx,conn,false);e!=nil{t.Fatal(e)}
  // Run after the native A/B/C fixtures. Real retained V6 and Wi-Fi
  // facts must survive the complete sweep; add one distinct unused
  // typed fact per dictionary to simulate an expired final reference.

@@ -1,0 +1,20 @@
+{
+  "retention": {
+    "fast_days": 7,
+    "warm_cutoff_days": 14,
+    "cold_expiration_enabled": true,
+    "cold_expiration_days": 90
+  },
+  "socket": "/tmp",
+  "role": "pf_retained_maintenance",
+  "fast_tablespace": "pg_default",
+  "warm_tablespace": "pf_warm",
+  "cold_tablespace": "pf_cold",
+  "ahead_days": 2,
+  "max_provisions_per_pass": 1,
+  "max_moves_per_pass": 1,
+  "max_expirations_per_pass": 1,
+  "dictionary_keys_per_pass": 1000,
+  "poll": "5s",
+  "pass_timeout": "50s"
+}

@@ -68,9 +68,12 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-expiration.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-dictionary-gc.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
           pg -c "CREATE TABLESPACE pf_fixture_warm LOCATION '/pf-warm'"
           pg -c "CREATE TABLESPACE pf_fixture_cold LOCATION '/pf-cold'"
+          pg -c 'GRANT CREATE ON TABLESPACE pg_default,pf_fixture_warm,pf_fixture_cold TO pf_retained_maintenance'
+          sh -n pathfinder-backend/sor/deploy/rc.d/pathfinder_retained_maintenance
           cd pathfinder-backend/sor/go
           go test ./sensorc1 ./wirelesssor ./retention
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
