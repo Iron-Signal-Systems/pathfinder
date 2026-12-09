@@ -20,3 +20,27 @@ jobs:
       - run: go test -race -count=1 ./sensoringest -run '^TestCorrelationRetirement'
       - run: go vet ./sensoringest
       - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
+
+  staging-postgres18:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Minimal typed A staging on disposable PostgreSQL 18
+        run: |
+          set -eu
+          docker run -d --name pf-a-stage -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
+          trap 'docker rm -f pf-a-stage >/dev/null' EXIT
+          pg() { docker exec -i pf-a-stage psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          for i in $(seq 1 60); do
+            if pg -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then break; fi
+            sleep 1
+          done
+          pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder;'
+          for version in 0008 0009 0010 0011 0012 0013 0014; do
+            set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+            test "$#" -eq 1 && test -f "$1"
+            pg -1 -f - < "$1"
+          done
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-a-stage.sql
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/retention-copy-test.sql pathfinder-backend/sor/sql/relational-a-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_observation' | grep -qx 0
