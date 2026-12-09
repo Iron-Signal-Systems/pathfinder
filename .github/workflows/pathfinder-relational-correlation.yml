@@ -66,6 +66,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-wireless.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-reclaim.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-expiration.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-c-dictionary-gc.sql
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
           pg -c "CREATE TABLESPACE pf_fixture_warm LOCATION '/pf-warm'"
           pg -c "CREATE TABLESPACE pf_fixture_cold LOCATION '/pf-cold'"
@@ -78,4 +79,4 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7Postgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCIndividualPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
-
+          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres$'

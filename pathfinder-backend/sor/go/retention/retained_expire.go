@@ -48,7 +48,7 @@ func expireRetainedDayAt(ctx context.Context,conn *pgx.Conn,p Policy,spaces map[
  JOIN pathfinder_a_stage.batch_completion a USING(batch_id)
  LEFT JOIN pathfinder_c_retained.batch_completion c USING(batch_id)
  WHERE b.stream=$1 AND (b.first_observed_at IS NULL OR b.last_observed_at IS NULL
- OR (b.first_observed_at<$3 AND b.last_observed_at>=$2-interval '1 microsecond'))
+ OR (b.first_observed_at<$3::timestamptz AND b.last_observed_at>=$2::timestamptz-interval '1 microsecond'))
  AND (a.reclaimed_at IS NULL OR c.batch_id IS NULL OR c.receipt_proof<>a.receipt_proof OR c.source_records<>a.source_records OR c.contract_sha256<>pathfinder_c_retained.retained_contract()))`,family,day,end).Scan(&pending);e!=nil{return false,e}
  if pending{return false,errors.New("pending admitted original blocks retained expiration")}
  // Lock leaves in canonical order. Drop child leaves first without
