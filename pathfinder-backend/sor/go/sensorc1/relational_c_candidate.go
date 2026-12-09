@@ -8,6 +8,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
 )
 
 // C owns one connection and reusable per-original grouped delta table.
@@ -20,18 +21,27 @@ func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCSta
  var safe bool
  if e:=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('synchronous_commit')='on'").Scan(&safe);e!=nil{return nil,e};if !safe{return nil,errors.New("isolated durable C required")}
  if _,e:=conn.Exec(ctx,"SELECT pathfinder_c_retained.prepare_v6_worker()");e!=nil{return nil,e}
+ for _,q:=range []string{"SELECT pathfinder_c_retained.prepare_sensor_wifi_worker()","SELECT pathfinder_c_retained.prepare_sensor_bt_classic_worker()","SELECT pathfinder_c_retained.prepare_sensor_ble_worker()"}{if _,e:=conn.Exec(ctx,q);e!=nil{return nil,e}}
  return &relationalCStage{conn:conn},nil
 }
 func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor LiveSensor)(relationalCResult,error){
  var result relationalCResult
  if ctx==nil||c==nil||c.conn==nil{return result,errors.New("missing C worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return result,e}
- plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return result,e}
+ var plan sensorsor.BatchSQL
+ switch string(meta.Stream){
+ case "wifi":_,plan,e=wirelessOriginalPlan[w.WiFiFacts](dir,key,sensor)
+ case "bluetooth_classic":_,plan,e=wirelessOriginalPlan[w.ClassicFacts](dir,key,sensor)
+ case "bluetooth_le":_,plan,e=wirelessOriginalPlan[w.LEFacts](dir,key,sensor)
+ default:plan,e=liveOriginalPlan(meta,key,sensor)
+ }
+ if e!=nil{return result,e}
  var query string
  switch {
  case plan.Stream=="observations"&&plan.SchemaVersion=="6":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)"
  case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
  case plan.Stream=="conntrack"&&plan.SchemaVersion=="1",plan.Stream=="identity"&&plan.SchemaVersion=="1",plan.Stream=="health"&&plan.SchemaVersion=="2":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_individual($1::text::uuid,$2)"
+ case (plan.Stream=="wifi"||plan.Stream=="bluetooth_classic"||plan.Stream=="bluetooth_le")&&plan.SchemaVersion=="1":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_wireless($1::text::uuid,$2)"
  default:return result,errors.New("unmapped C candidate source")
  }
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}
