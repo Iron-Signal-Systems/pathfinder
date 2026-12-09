@@ -56,9 +56,8 @@ jobs:
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_observation' | grep -qx 0
           pg -c 'CREATE SCHEMA pathfinder_correlation'
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-retention-fence.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-wireless-stage.sql
-          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
-          pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-completion.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-v6.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-v7.sql
@@ -69,6 +68,10 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-dictionary-gc.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql
+          pg -f - < pathfinder-backend/dev/deploy/c220/retained-preflight.sql
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
           pg -c "CREATE TABLESPACE pf_fixture_warm LOCATION '/pf-warm'"
           pg -c "CREATE TABLESPACE pf_fixture_cold LOCATION '/pf-cold'"
@@ -88,3 +91,34 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCIndividualPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres$'
+
+  retained-package:
+    needs: [receiver, staging-postgres18]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Build and verify exact retained package
+        run: |
+          set -eu
+          pkg="$RUNNER_TEMP/pathfinder-retained"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+          digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
+          echo "TRUSTED_RETAINED_MANIFEST_SHA256=$digest"
+          sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"
+          touch "$pkg/unexpected"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          rm "$pkg/unexpected"
+          printf '\n' >> "$pkg/BUILD-INFO"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          # Rebuild into a separate new directory; never upload tampered bytes.
+          pkg="$RUNNER_TEMP/pathfinder-retained-verified"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-retained-freebsd-amd64
+          path: ${{ runner.temp }}/pathfinder-retained-verified/
+          if-no-files-found: error

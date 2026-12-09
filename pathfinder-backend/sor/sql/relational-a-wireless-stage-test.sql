@@ -1,8 +1,5 @@
 -- Isolated transaction, rollback. Source admission remains unchanged
 -- outside this fixture. All three source families, no dictionary in A.
-ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_stream_check;
-ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v6_check;
-ALTER TABLE pathfinder.sensor_batch DISABLE TRIGGER sensor_batch_retention_admission;
 INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name)
  VALUES('00000000-0000-0000-0000-000000000081','stage-wireless','fixture','Wireless staging');
 INSERT INTO pathfinder.sensor_batch(batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at)

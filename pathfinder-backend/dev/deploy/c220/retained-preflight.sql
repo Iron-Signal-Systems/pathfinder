@@ -1,0 +1,20 @@
+-- Read-only verification, after explicit fresh-clone schema application.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog,pg_temp;
+DO $guard$
+BEGIN
+ IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
+ OR current_setting('server_version_num')::integer<180000 OR current_setting('server_version_num')::integer>=190000
+ OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
+ OR EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion)
+ OR EXISTS(SELECT 1 FROM pathfinder_c_retained.batch_completion)
+ OR (SELECT count(*) FROM pathfinder.sensor_retention_floor WHERE admitted_from='-infinity'::timestamptz)<>7
+ OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_retained_wire_check' AND convalidated)
+ OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN('O','A'))
+ OR (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_maintenance') AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolcanlogin))<>5
+ THEN RAISE EXCEPTION 'fresh retained schema/disabled role preflight failed'; END IF;
+END $guard$;
+SELECT current_database() AS database, current_setting('server_version') AS server_version,
+ pathfinder_c_retained.retained_contract() AS contract_sha256;
+SELECT 'RETAINED_SCHEMA_PREFLIGHT_PASS' AS result;
+ROLLBACK;

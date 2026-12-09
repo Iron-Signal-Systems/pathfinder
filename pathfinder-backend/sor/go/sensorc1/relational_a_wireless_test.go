@@ -9,8 +9,8 @@ import(
 func TestRelationalAWirelessPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
- // Fixture only: authorize wireless batch/segment metadata in disposable DB.
- for _,q:=range []string{"ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_stream_check","ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v6_check","ALTER TABLE pathfinder.sensor_segment DROP CONSTRAINT sensor_segment_stream_check","ALTER TABLE pathfinder.sensor_batch DISABLE TRIGGER sensor_batch_retention_admission","INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES('00000000-0000-0000-0000-000000000011','wireless-original-fixture','fixture','A wireless')"}{if _,e=conn.Exec(ctx,q);e!=nil{t.Fatal(e)}}
+ // Real retained admission constraints and floor remain enabled.
+ for _,q:=range []string{"INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES('00000000-0000-0000-0000-000000000011','wireless-original-fixture','fixture','A wireless')"}{if _,e=conn.Exec(ctx,q);e!=nil{t.Fatal(e)}}
  a,e:=prepareRelationalAStage(ctx,conn);if e!=nil{t.Fatal(e)}
  sensor:=LiveSensor{SensorID:"wireless-original-fixture",SensorUUID:"00000000-0000-0000-0000-000000000011"}
  ssid:="";r:=w.WiFiRecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"wlan0",CaptureMethod:"passive_frame",TimestampSource:"driver_clock",Kind:"beacon",DecodeState:"complete",WindowSeconds:300,Count:3000,FirstNS:1,LastNS:2,Facts:w.WiFiFacts{SSIDHex:&ssid,PairwiseCiphers:[]string{"000fac04","000fac04"}}}
