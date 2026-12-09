@@ -1,0 +1,240 @@
+-- Isolated logged A staging; one PostgreSQL database. No dictionary
+-- resolution in A. Typed wireless facts inline with each source window;
+-- ordered children use observation identity, not a staging fact ID.
+-- Column and CHECK definitions derive from wireless-v1-stage.sql.
+SET LOCAL search_path=pg_catalog,pg_temp;
+SET LOCAL lock_timeout='2s';
+DO $guard$ BEGIN
+ IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
+ OR to_regnamespace('pathfinder_a_stage') IS NULL
+ OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
+ THEN RAISE EXCEPTION 'empty isolated A staging clone required'; END IF;
+END $guard$;
+
+CREATE TABLE pathfinder_a_stage.sensor_wifi_observation (
+ cohort_day date NOT NULL,
+ observation_id uuid NOT NULL,
+ sensor_id uuid NOT NULL,
+ batch_id uuid NOT NULL,
+ stream text NOT NULL DEFAULT 'wifi' CHECK(stream='wifi'),
+ source_ordinal bigint NOT NULL CHECK(source_ordinal>0),
+ window_start_ns bigint NOT NULL,
+ window_seconds integer NOT NULL CHECK(window_seconds BETWEEN 1 AND 3600 AND 3600%NULLIF(window_seconds,0)=0),
+ first_ns bigint NOT NULL,
+ last_ns bigint NOT NULL,
+ report_count bigint NOT NULL CHECK(report_count>0),
+ capture_instance text COLLATE "C" NOT NULL CHECK(octet_length(capture_instance) BETWEEN 1 AND 256),
+ interface_name text COLLATE "C" NOT NULL CHECK(octet_length(interface_name) BETWEEN 1 AND 256),
+ interface_index integer CHECK(interface_index>=0),
+ radio_id text COLLATE "C" CHECK (octet_length(radio_id) BETWEEN 1 AND 256),
+ capture_method text NOT NULL CHECK(capture_method IN ('passive_frame','passive_report','active_discovery','local_stack_event','cached_report')),
+ timestamp_source text NOT NULL CHECK(timestamp_source IN ('rf_clock','driver_clock','host_receive','api_report')),
+ CHECK(capture_method<>'cached_report' OR timestamp_source IN ('rf_clock','driver_clock')),
+ kind text NOT NULL CHECK(kind IN ('beacon','probe_response','scan_result','association_request','association_response','reassociation_request','reassociation_response')),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ rssi_count bigint,
+ rssi_min integer,
+ rssi_max integer,
+ rssi_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(rssi_count,rssi_min,rssi_max,rssi_sum,report_count)),
+ tx_count bigint,
+ tx_min integer,
+ tx_max integer,
+ tx_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(tx_count,tx_min,tx_max,tx_sum,report_count)),
+ CHECK(cohort_day=pathfinder.wireless_ns_day(window_start_ns)),
+ CHECK(window_start_ns%NULLIF(window_seconds::bigint*1000000000,0)=0 AND first_ns>=window_start_ns AND last_ns>=first_ns AND last_ns::numeric<window_start_ns::numeric+window_seconds::numeric*1000000000 AND window_start_ns::numeric+window_seconds::numeric*1000000000<=9223372036854775807),
+ CHECK(NOT (kind IN ('association_request','association_response','reassociation_request','reassociation_response')) OR report_count=1 AND first_ns=last_ns),
+ PRIMARY KEY(observation_id),
+ UNIQUE(batch_id,source_ordinal),
+ FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT,
+ bssid macaddr,
+ transmitter macaddr,
+ receiver macaddr,
+ source macaddr,
+ destination macaddr,
+ station macaddr,
+ ssid bytea CHECK (octet_length(ssid) BETWEEN 0 AND 32),
+ observed_frequency_mhz integer CHECK(observed_frequency_mhz>0),
+ advertised_channel integer CHECK (advertised_channel BETWEEN 0 AND 255),
+ observed_channel_width_mhz integer CHECK(observed_channel_width_mhz>0),
+ frame_type integer CHECK (frame_type BETWEEN 0 AND 255),
+ frame_subtype integer CHECK (frame_subtype BETWEEN 0 AND 255),
+ capability_bits integer CHECK (capability_bits BETWEEN 0 AND 65535),
+ status_code integer CHECK (status_code BETWEEN 0 AND 65535),
+ listen_interval integer CHECK (listen_interval BETWEEN 0 AND 65535),
+ current_ap macaddr,
+ rsn_version integer CHECK (rsn_version BETWEEN 0 AND 65535),
+ rsn_capabilities integer CHECK (rsn_capabilities BETWEEN 0 AND 65535),
+ group_cipher bytea CHECK (octet_length(group_cipher) BETWEEN 4 AND 4),
+ group_management_cipher bytea CHECK (octet_length(group_management_cipher) BETWEEN 4 AND 4),
+ pairwise_cipher_count integer CHECK (pairwise_cipher_count BETWEEN 0 AND 256),
+ akm_count integer CHECK (akm_count BETWEEN 0 AND 256),
+ ie_count integer CHECK (ie_count BETWEEN 0 AND 256)
+);
+CREATE TABLE pathfinder_a_stage.sensor_wifi_suite (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_wifi_observation(observation_id) ON DELETE RESTRICT,
+ kind text NOT NULL CHECK(kind IN ('pairwise','akm')),
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ selector bytea NOT NULL CHECK(octet_length(selector)=4),
+ PRIMARY KEY(observation_id,kind,ordinal)
+);
+CREATE TABLE pathfinder_a_stage.sensor_wifi_ie (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_wifi_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ element_id integer NOT NULL CHECK(element_id BETWEEN 0 AND 255),
+ extension_id integer CHECK (extension_id BETWEEN 0 AND 255),
+ declared_length integer NOT NULL CHECK(declared_length BETWEEN 0 AND 255),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ CHECK(extension_id IS NULL OR element_id=255 AND declared_length>0),
+ PRIMARY KEY(observation_id,ordinal)
+);
+
+CREATE TABLE pathfinder_a_stage.sensor_bt_classic_observation (
+ cohort_day date NOT NULL,
+ observation_id uuid NOT NULL,
+ sensor_id uuid NOT NULL,
+ batch_id uuid NOT NULL,
+ stream text NOT NULL DEFAULT 'bluetooth_classic' CHECK(stream='bluetooth_classic'),
+ source_ordinal bigint NOT NULL CHECK(source_ordinal>0),
+ window_start_ns bigint NOT NULL,
+ window_seconds integer NOT NULL CHECK(window_seconds BETWEEN 1 AND 3600 AND 3600%NULLIF(window_seconds,0)=0),
+ first_ns bigint NOT NULL,
+ last_ns bigint NOT NULL,
+ report_count bigint NOT NULL CHECK(report_count>0),
+ capture_instance text COLLATE "C" NOT NULL CHECK(octet_length(capture_instance) BETWEEN 1 AND 256),
+ interface_name text COLLATE "C" NOT NULL CHECK(octet_length(interface_name) BETWEEN 1 AND 256),
+ interface_index integer CHECK(interface_index>=0),
+ radio_id text COLLATE "C" CHECK (octet_length(radio_id) BETWEEN 1 AND 256),
+ capture_method text NOT NULL CHECK(capture_method IN ('passive_frame','passive_report','active_discovery','local_stack_event','cached_report')),
+ timestamp_source text NOT NULL CHECK(timestamp_source IN ('rf_clock','driver_clock','host_receive','api_report')),
+ CHECK(capture_method<>'cached_report' OR timestamp_source IN ('rf_clock','driver_clock')),
+ kind text NOT NULL CHECK(kind IN ('inquiry_result','extended_inquiry_result','connection_event')),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ rssi_count bigint,
+ rssi_min integer,
+ rssi_max integer,
+ rssi_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(rssi_count,rssi_min,rssi_max,rssi_sum,report_count)),
+ tx_count bigint,
+ tx_min integer,
+ tx_max integer,
+ tx_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(tx_count,tx_min,tx_max,tx_sum,report_count)),
+ CHECK(cohort_day=pathfinder.wireless_ns_day(window_start_ns)),
+ CHECK(window_start_ns%NULLIF(window_seconds::bigint*1000000000,0)=0 AND first_ns>=window_start_ns AND last_ns>=first_ns AND last_ns::numeric<window_start_ns::numeric+window_seconds::numeric*1000000000 AND window_start_ns::numeric+window_seconds::numeric*1000000000<=9223372036854775807),
+ CHECK(NOT (kind='connection_event') OR report_count=1 AND first_ns=last_ns),
+ PRIMARY KEY(observation_id),
+ UNIQUE(batch_id,source_ordinal),
+ FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT,
+ address_kind text COLLATE "C",
+ address_value bytea,
+ address_namespace text COLLATE "C" CHECK (octet_length(address_namespace) BETWEEN 1 AND 256),
+ reported_name bytea CHECK (octet_length(reported_name) BETWEEN 0 AND 248),
+ class_of_device integer CHECK (class_of_device BETWEEN 0 AND 16777215),
+ page_scan_repetition_mode integer CHECK (page_scan_repetition_mode BETWEEN 0 AND 255),
+ clock_offset integer CHECK (clock_offset BETWEEN 0 AND 65535),
+ company_identifier integer CHECK (company_identifier BETWEEN 0 AND 65535),
+ connection_event text COLLATE "C" CHECK (connection_event IN ('connection_complete','disconnection_complete','connection_report')),
+ status_code integer CHECK (status_code BETWEEN 0 AND 255),
+ reason_code integer CHECK (reason_code BETWEEN 0 AND 255),
+ service_count integer CHECK (service_count BETWEEN 0 AND 256),
+ eir_count integer CHECK (eir_count BETWEEN 0 AND 256),
+ CHECK (pathfinder.wireless_address_valid(address_kind,address_value,address_namespace,true))
+);
+CREATE TABLE pathfinder_a_stage.sensor_bt_classic_service (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_bt_classic_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ uuid_width integer NOT NULL CHECK(uuid_width IN (16,32,128)),
+ uuid_bytes bytea NOT NULL CHECK(octet_length(uuid_bytes)=uuid_width/8),
+ PRIMARY KEY(observation_id,ordinal)
+);
+CREATE TABLE pathfinder_a_stage.sensor_bt_classic_eir (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_bt_classic_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ ad_type integer NOT NULL CHECK(ad_type BETWEEN 0 AND 255),
+ declared_length integer NOT NULL CHECK(declared_length BETWEEN 0 AND 255),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ PRIMARY KEY(observation_id,ordinal)
+);
+
+CREATE TABLE pathfinder_a_stage.sensor_ble_observation (
+ cohort_day date NOT NULL,
+ observation_id uuid NOT NULL,
+ sensor_id uuid NOT NULL,
+ batch_id uuid NOT NULL,
+ stream text NOT NULL DEFAULT 'bluetooth_le' CHECK(stream='bluetooth_le'),
+ source_ordinal bigint NOT NULL CHECK(source_ordinal>0),
+ window_start_ns bigint NOT NULL,
+ window_seconds integer NOT NULL CHECK(window_seconds BETWEEN 1 AND 3600 AND 3600%NULLIF(window_seconds,0)=0),
+ first_ns bigint NOT NULL,
+ last_ns bigint NOT NULL,
+ report_count bigint NOT NULL CHECK(report_count>0),
+ capture_instance text COLLATE "C" NOT NULL CHECK(octet_length(capture_instance) BETWEEN 1 AND 256),
+ interface_name text COLLATE "C" NOT NULL CHECK(octet_length(interface_name) BETWEEN 1 AND 256),
+ interface_index integer CHECK(interface_index>=0),
+ radio_id text COLLATE "C" CHECK (octet_length(radio_id) BETWEEN 1 AND 256),
+ capture_method text NOT NULL CHECK(capture_method IN ('passive_frame','passive_report','active_discovery','local_stack_event','cached_report')),
+ timestamp_source text NOT NULL CHECK(timestamp_source IN ('rf_clock','driver_clock','host_receive','api_report')),
+ CHECK(capture_method<>'cached_report' OR timestamp_source IN ('rf_clock','driver_clock')),
+ kind text NOT NULL CHECK(kind IN ('advertisement','scan_response','connection_event')),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ rssi_count bigint,
+ rssi_min integer,
+ rssi_max integer,
+ rssi_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(rssi_count,rssi_min,rssi_max,rssi_sum,report_count)),
+ tx_count bigint,
+ tx_min integer,
+ tx_max integer,
+ tx_sum bigint,
+ CHECK(pathfinder.wireless_measurement_valid(tx_count,tx_min,tx_max,tx_sum,report_count)),
+ CHECK(cohort_day=pathfinder.wireless_ns_day(window_start_ns)),
+ CHECK(window_start_ns%NULLIF(window_seconds::bigint*1000000000,0)=0 AND first_ns>=window_start_ns AND last_ns>=first_ns AND last_ns::numeric<window_start_ns::numeric+window_seconds::numeric*1000000000 AND window_start_ns::numeric+window_seconds::numeric*1000000000<=9223372036854775807),
+ CHECK(NOT (kind='connection_event') OR report_count=1 AND first_ns=last_ns),
+ PRIMARY KEY(observation_id),
+ UNIQUE(batch_id,source_ordinal),
+ FOREIGN KEY(batch_id,sensor_id,stream) REFERENCES pathfinder.sensor_batch(batch_id,sensor_id,stream) ON DELETE RESTRICT,
+ address_kind text COLLATE "C",
+ address_value bytea,
+ address_namespace text COLLATE "C" CHECK (octet_length(address_namespace) BETWEEN 1 AND 256),
+ reported_name bytea CHECK (octet_length(reported_name) BETWEEN 0 AND 254),
+ appearance integer CHECK (appearance BETWEEN 0 AND 65535),
+ flags integer CHECK (flags BETWEEN 0 AND 255),
+ event_bits integer CHECK (event_bits BETWEEN 0 AND 65535),
+ primary_phy integer CHECK (primary_phy BETWEEN 0 AND 255),
+ secondary_phy integer CHECK (secondary_phy BETWEEN 0 AND 255),
+ advertising_sid integer CHECK (advertising_sid BETWEEN 0 AND 255),
+ periodic_interval_units integer CHECK (periodic_interval_units BETWEEN 0 AND 65535),
+ data_status integer CHECK (data_status BETWEEN 0 AND 255),
+ connection_event text COLLATE "C" CHECK (connection_event IN ('connection_complete','disconnection_complete','connection_report')),
+ status_code integer CHECK (status_code BETWEEN 0 AND 255),
+ reason_code integer CHECK (reason_code BETWEEN 0 AND 255),
+ service_count integer CHECK (service_count BETWEEN 0 AND 256),
+ manufacturer_count integer CHECK (manufacturer_count BETWEEN 0 AND 256),
+ ad_count integer CHECK (ad_count BETWEEN 0 AND 256),
+ CHECK (pathfinder.wireless_address_valid(address_kind,address_value,address_namespace,false))
+);
+CREATE TABLE pathfinder_a_stage.sensor_ble_service (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_ble_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ uuid_width integer NOT NULL CHECK(uuid_width IN (16,32,128)),
+ uuid_bytes bytea NOT NULL CHECK(octet_length(uuid_bytes)=uuid_width/8),
+ PRIMARY KEY(observation_id,ordinal)
+);
+CREATE TABLE pathfinder_a_stage.sensor_ble_ad (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_ble_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ ad_type integer NOT NULL CHECK(ad_type BETWEEN 0 AND 255),
+ declared_length integer NOT NULL CHECK(declared_length BETWEEN 0 AND 255),
+ decode_state text NOT NULL CHECK(decode_state IN ('complete','partial','truncated','malformed','unsupported')),
+ PRIMARY KEY(observation_id,ordinal)
+);
+CREATE TABLE pathfinder_a_stage.sensor_ble_manufacturer (
+ observation_id uuid NOT NULL REFERENCES pathfinder_a_stage.sensor_ble_observation(observation_id) ON DELETE RESTRICT,
+ ordinal integer NOT NULL CHECK(ordinal BETWEEN 0 AND 255),
+ company_identifier integer NOT NULL CHECK(company_identifier BETWEEN 0 AND 65535),
+ PRIMARY KEY(observation_id,ordinal)
+);
+
+SELECT 'A_WIRELESS_STAGING_SCHEMA_CANDIDATE' AS result;

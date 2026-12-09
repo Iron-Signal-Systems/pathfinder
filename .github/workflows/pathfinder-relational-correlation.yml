@@ -50,3 +50,8 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-stage.sql
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/retention-copy-test.sql pathfinder-backend/sor/sql/relational-a-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_observation' | grep -qx 0
+          pg -c 'CREATE SCHEMA pathfinder_correlation'
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-a-wireless-stage.sql
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
