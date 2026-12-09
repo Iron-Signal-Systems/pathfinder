@@ -62,7 +62,7 @@ func(s *ReleaseSpool) readSourceFacts(source sourceArtifact)(Release,os.FileInfo
   prefix=make([]byte,linkedPrefixBytes)
   if _,err=io.ReadFull(f,prefix);err!=nil{return Release{},nil,err}
  }
- count,size,hash,err:=scanReleaseFacts(io.NewSectionReader(f,offset,info.Size()-offset),nil,maxRecords,int(info.Size()-offset))
+ count,size,hash,err:=scanReleaseFacts(io.NewSectionReader(f,offset,info.Size()-offset),nil,maxRecords,int(info.Size()-offset),wirelessLineValidators(s.sensor,s.stream,s.version)...)
  if err!=nil{return Release{},nil,err}
  facts:=Release{SensorID:s.sensor,Stream:s.stream,SchemaVersion:s.version,BatchID:source.id,PayloadSHA256:hash,PayloadBytes:size,RecordCount:count}
  if err=facts.descriptor().validate();err!=nil{return Release{},nil,err}

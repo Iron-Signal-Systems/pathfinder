@@ -17,6 +17,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-sensors/unifi/udm-pro/go/internal/managedprofile"
 )
 type Config struct{
+ WirelessAdmission bool `json:"wireless_admission,omitempty"`
  SensorID string `json:"sensor_id"`
  ObservationSchema string `json:"observation_schema,omitempty"`
  Root string `json:"root"`
@@ -37,6 +38,7 @@ type Config struct{
  MaxReleases int `json:"max_releases_per_iteration"`
  MaxReceipts int `json:"max_receipts_per_iteration"`
  Endpoint string `json:"endpoint"`
+ UploadRegistrationSocket string `json:"upload_registration_socket,omitempty"`
  EgressInterface string `json:"egress_interface,omitempty"`
  EgressDNSServer string `json:"egress_dns_server,omitempty"`
  ServerName string `json:"server_name"`
@@ -52,16 +54,17 @@ type Config struct{
  CRLRefreshSeconds int64 `json:"crl_refresh_seconds,omitempty"`
 }
 var streams=managedprofile.Streams()
-func(c Config) enabledStreams()[]string{return managedprofile.Enabled(c.ReleaseBytes)}
+func(c Config) enabledStreams()[]string{if c.WirelessAdmission{return managedprofile.EnabledCandidate(c.ReleaseBytes)};return managedprofile.Enabled(c.ReleaseBytes)}
 var sensorIDPattern=regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 func validPath(p string)bool{return filepath.IsAbs(p)&&filepath.Clean(p)==p&&p!="/"}
 func validInterval(n int64)bool{return n>=1&&n<=86400}
 func secs(n int64)time.Duration{return time.Duration(n)*time.Second}
-func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer}}
+func(c Config) egress()sender.EgressConfig{return sender.EgressConfig{Interface:c.EgressInterface,DNSServer:c.EgressDNSServer,RegistrationSocket:c.UploadRegistrationSocket}}
 func(c Config) observationVersion()string{if c.ObservationSchema==""{return sender.ManagedObservationVersion};return c.ObservationSchema}
 func(c Config) validate()error{
  if c.observationVersion()!=sender.ManagedObservationVersion&&c.observationVersion()!=sender.CandidateObservationVersion{return errors.New("invalid managed sender observation schema")}
  if c.observationVersion()==sender.CandidateObservationVersion&&c.BulkBytes==0{return errors.New("V7 sender requires durable bulk mode")}
+ if c.UploadRegistrationSocket!=""&&(!validPath(c.UploadRegistrationSocket)||filepath.Dir(c.UploadRegistrationSocket)=="/"||c.EgressInterface==""||c.observationVersion()!=sender.CandidateObservationVersion){return errors.New("invalid upload registration policy")}
  if err:=c.egress().Validate();err!=nil{return err}
  if !sensorIDPattern.MatchString(c.SensorID)||c.SensorID=="no_record"||c.SensorID=="not_known"||!validPath(c.Root)||
  c.MinFreeBytes==0||c.SettlementReserveBytes<64<<10||c.MinFreeBytes>^uint64(0)-c.SettlementReserveBytes||
@@ -79,7 +82,11 @@ func(c Config) validate()error{
   u,err:=url.Parse(c.CRLSourceURL)
   if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path==""||u.User!=nil||u.Fragment!=""||u.RawQuery!=""||u.ForceQuery||!validPath(c.CRLSourceCA)||!validInterval(c.CRLRefreshSeconds){return errors.New("invalid CRL acquisition policy")}
  }else if c.CRLSourceCA!=""||c.CRLRefreshSeconds!=0{return errors.New("CRL source configuration is incomplete")}
- if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
+ if c.WirelessAdmission{
+  if c.observationVersion()!=sender.CandidateObservationVersion||c.BulkBytes==0||c.UploadRegistrationSocket==""{return errors.New("wireless admission requires V7 durable bulk and registered egress")}
+  _,wifi:=c.ReleaseBytes["wifi"];_,classic:=c.ReleaseBytes["bluetooth_classic"];_,le:=c.ReleaseBytes["bluetooth_le"];if !wifi&&!classic&&!le{return errors.New("wireless admission requires canonical radio lanes")}
+  if err:=managedprofile.ValidateCandidate(c.ReleaseBytes);err!=nil{return err}
+ }else if err:=managedprofile.Validate(c.ReleaseBytes);err!=nil{return err}
  for _,s:=range c.enabledStreams(){if c.ReleaseBytes[s]<=16<<10{return fmt.Errorf("invalid release limit for %s",s)}}
  u,err:=url.Parse(c.Endpoint)
  if err!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=sender.BatchPath||u.RawPath!=""||u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil{return errors.New("invalid sender receiver endpoint")}

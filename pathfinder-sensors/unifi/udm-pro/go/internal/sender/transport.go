@@ -83,14 +83,18 @@ const CandidateObservationVersion = "7"
 func supported(stream,version string) bool {
     switch stream {
     case "observations": return version=="5"||version==ManagedObservationVersion||version==CandidateObservationVersion
-    case "conntrack","identity","wifi","bluetooth_classic","bluetooth_le": return version=="1"
+    case "conntrack","identity": return version=="1"
     case "health": return version=="2"
     default:return false
     }
 }
+// Candidate radio custody uses the same descriptor format but is not
+// authorized for network transport. Keep transport support separate.
+func wirelessLocal(stream,version string)bool{return (stream=="wifi"||stream=="bluetooth_classic"||stream=="bluetooth_le")&&version=="1"}
+func supportedLocal(stream,version string)bool{return supported(stream,version)||wirelessLocal(stream,version)}
 func (d Descriptor) validate() error {
     if !identity.MatchString(d.SensorID)||!identity.MatchString(d.BatchID)||
-        !supported(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxManagedBatchBytes||
+        !supportedLocal(d.Stream,d.SchemaVersion)||d.PayloadBytes<1||d.PayloadBytes>MaxManagedBatchBytes||
         d.RecordCount<1||d.RecordCount>MaxManagedBatchRecords||d.EncodedBytes<1||d.EncodedBytes>MaxManagedBatchBytes||
         !validDigest(d.PayloadSHA256)||!validDigest(d.EncodedSHA256)||
         (d.Encoding!="gzip"&&d.Encoding!="identity"){
@@ -107,7 +111,7 @@ func (d Descriptor) validate() error {
 // The receiver validates the actual source schema and identity of every record.
 func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
     var d Descriptor
-    if bulk.IsWirelessStream(stream){return d,nil,errors.New("sender: wireless legacy sealing disabled")}
+    if !supported(stream,version){return d,nil,errors.New("sender: stream not admitted for transport sealing")}
     // Local candidate release metadata is not transport admission.
     if stream=="observations"&&version==CandidateObservationVersion{return d,nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
@@ -130,7 +134,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
-    if bulk.IsWirelessStream(d.Stream){return Descriptor{},nil,errors.New("sender: wireless legacy sealing disabled")}
+    if !supported(d.Stream,d.SchemaVersion){return Descriptor{},nil,errors.New("sender: stream not admitted for transport sealing")}
     if d.Stream=="observations"&&d.SchemaVersion==CandidateObservationVersion{return Descriptor{},nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
@@ -169,6 +173,7 @@ type Client struct{
     http *http.Client
     expires time.Time
     bulkObservationVersion string
+    wirelessAdmission bool
 }
 // NewClient has no system trust fallback, no proxy and no redirect. The
 // receiver's certificate must match the explicitly configured server name.
@@ -191,25 +196,32 @@ func newClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.C
 func NewClientWithRevocationAndEgress(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig)(*Client,error){
     if policy==nil{return nil,ErrRevocation}
     dialer,err:=NewEgressDialer(egress);if err!=nil{return nil,err}
-    return newClientWithDialer(endpoint,serverName,roots,certificate,timeout,policy,dialer)
+    dial:=dialer.DialContext
+    if egress.RegistrationSocket!=""{dial,err=registeredReceiverDialer(egress,dialer);if err!=nil{return nil,err}}
+    return newClientWithDialFunc(endpoint,serverName,roots,certificate,timeout,policy,dial)
 }
 // NewVersionedBulkClient requires revocation validation and a selected managed
 // observation version. V7 is never enabled on the legacy single-batch path.
-func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string)(*Client,error){
+func NewVersionedBulkClient(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,egress EgressConfig,version string,wireless ...bool)(*Client,error){
     if version!=ManagedObservationVersion&&version!=CandidateObservationVersion{return nil,errors.New("sender: unsupported managed bulk observation version")}
     c,err:=NewClientWithRevocationAndEgress(endpoint,serverName,roots,certificate,timeout,policy,egress)
     if err!=nil{return nil,err}
+    if len(wireless)>1||len(wireless)==1&&wireless[0]&&version!=CandidateObservationVersion{return nil,errors.New("sender: invalid wireless admission")}
+    c.wirelessAdmission=len(wireless)==1&&wireless[0]
     c.bulkObservationVersion=version
     return c,nil
 }
 func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dialer *net.Dialer)(*Client,error){
+    return newClientWithDialFunc(endpoint,serverName,roots,certificate,timeout,policy,dialer.DialContext)
+}
+func newClientWithDialFunc(endpoint,serverName string,roots *x509.CertPool,certificate tls.Certificate,timeout time.Duration,policy *RevocationPolicy,dial func(context.Context,string,string)(net.Conn,error))(*Client,error){
     u,e:=url.Parse(endpoint)
     if e!=nil||u.Scheme!="https"||u.Hostname()==""||u.Path!=BatchPath||u.RawPath!=""||
         u.RawQuery!=""||u.ForceQuery||u.Fragment!=""||u.User!=nil||serverName==""||
         roots==nil||len(certificate.Certificate)==0||certificate.PrivateKey==nil||timeout<=0{
         return nil,errors.New("sender: explicit HTTPS endpoint, trust, identity and timeout required")
     }
-    tr:=&http.Transport{DialContext:dialer.DialContext,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
+    tr:=&http.Transport{DialContext:dial,TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS13,
         ServerName:serverName,RootCAs:roots.Clone(),Certificates:[]tls.Certificate{certificate}},
         MaxIdleConns:8,MaxIdleConnsPerHost:8,IdleConnTimeout:60*time.Second}
     var expires time.Time
@@ -217,7 +229,7 @@ func newClientWithDialer(endpoint,serverName string,roots *x509.CertPool,certifi
         leaf,e:=x509.ParseCertificate(certificate.Certificate[0]);if e!=nil{return nil,e}
         expires=policy.ExpiresAt();if leaf.NotAfter.Before(expires){expires=leaf.NotAfter}
         if !time.Now().Before(expires){return nil,ErrRevocation}
-        tr.DialTLSContext=verifiedTLSDialWith(tr.TLSClientConfig,policy,expires,timeout,dialer.DialContext)
+        tr.DialTLSContext=verifiedTLSDialWith(tr.TLSClientConfig,policy,expires,timeout,dial)
         // The custom dialer negotiates HTTP/1.1 only. Reuse remains within
         // the lifetime of a verified certificate/CRL generation.
         tr.MaxIdleConns=16;tr.MaxIdleConnsPerHost=16
@@ -238,7 +250,7 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
         var cancel context.CancelFunc
         ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
     }
-    if bulk.IsWirelessStream(d.Stream){return zero,errors.New("sender: wireless network delivery not enabled")}
+    if !supported(d.Stream,d.SchemaVersion){return zero,errors.New("sender: stream not admitted for network delivery")}
     if d.SchemaVersion==CandidateObservationVersion&&d.Stream=="observations"{return zero,errors.New("sender: V7 network delivery not enabled")}
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}

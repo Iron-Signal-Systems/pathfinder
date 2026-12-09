@@ -8,6 +8,11 @@ This map applies to both deployed sensor profiles. The wire record defines evide
 | conntrack / 1 | yes | no | sensor_conntrack_event |
 | identity / 1 | yes | no | sensor_identity_snapshot, sensor_identity_endpoint |
 | health / 2 | yes | yes | sensor_health and typed health children (see dictionary) |
+| wifi / 1 | no | yes | sensor_wifi_observation, sensor_wifi_fact, sensor_wifi_suite, sensor_wifi_ie |
+| bluetooth_classic / 1 | no | yes | sensor_bt_classic_observation, sensor_bt_classic_fact, sensor_bt_classic_service, sensor_bt_classic_eir |
+| bluetooth_le / 1 | no | yes | sensor_ble_observation, sensor_ble_fact, sensor_ble_service, sensor_ble_manufacturer, sensor_ble_ad |
+
+See [canonical wireless data map](WIRELESS-DATA-MAP.md) for exact typed fields. The Pi uses dynamic eligible Ethernet-like interfaces, explicit Wi-Fi cache reads and controller HCI reports. Gateway retains its four-stream configuration.
 
 ## Base observation fields
 

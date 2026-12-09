@@ -1,0 +1,198 @@
+name: Pathfinder managed Pi integration
+on:
+  push:
+    branches: [dev/sensor-wireless-20261208, dev/wireless-integration-20261209]
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/**', '.github/workflows/pathfinder-wireless.yml']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/**', '.github/workflows/pathfinder-pi-wireless.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bluetooth:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Candidate wireless evidence contract
+        working-directory: pathfinder-framework/go
+        run: |
+          GOWORK=off go test -race ./wire/wireless
+          GOWORK=off go vet ./wire/wireless
+          GOWORK=off go test -race ./wire/wirelessv1
+          GOWORK=off go vet ./wire/wirelessv1
+      - name: Receiver and independent SoR wireless candidate tests
+        run: |
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
+          GOWORK=off go test ./sensoringest ./sensorreceiver ./cmd/sensor-receiver
+          cd "$GITHUB_WORKSPACE/pathfinder-backend/sor/go"
+          GOWORK=off go test ./sensorsor ./sensorc1 ./cmd/sensor-c1-live
+      - name: Decoder tests and static checks
+        run: |
+          GOWORK=off go test -count=1 -v ./internal/radio/bluetooth
+          GOWORK=off go test -race ./internal/radio/bluetooth
+          GOWORK=off go vet ./internal/radio/bluetooth ./cmd/pathfinder-bluetooth-probe
+          GOWORK=off go test -run '^$' -fuzz FuzzDecode -fuzztime=10s ./internal/radio/bluetooth
+      - name: Native Wi-Fi decoder and socket tests
+        run: |
+          GOWORK=off go test -count=1 -v ./internal/radio/wifi
+          GOWORK=off go test -race ./internal/radio/wifi
+          GOWORK=off go vet ./internal/radio/wifi ./cmd/pathfinder-wifi-probe
+          GOWORK=off go test -run '^$' -fuzz FuzzDecodeBSS -fuzztime=10s ./internal/radio/wifi
+      - name: Exact sender tuple and capture eligibility tests
+        run: |
+          GOWORK=off go test -race ./internal/capture -run 'TestExactUploadTuple|TestUploadTupleIPv6AndValidation'
+          GOWORK=off go test -race ./internal/interfaces -run '^(TestCapturePlan|TestCaptureInventoryTypes|TestCaptureReconcile)$'
+          sudo -n env GOWORK=off "$(command -v go)" test -race ./internal/interfaces -run '^TestCaptureInventoryNative$'
+          GOWORK=off go test -race -count=5 ./internal/interfaces -run '^TestCaptureSupervisor'
+          GOWORK=off go vet ./internal/interfaces ./cmd/pathfinder-interface-probe
+          GOWORK=off go test -race ./internal/capture
+          GOWORK=off go vet ./internal/capture
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sensor-dynamic-arm64" ./cmd/pathfinder-sensor
+      - name: Validate pre-connect sender registration primitive
+        run: |
+          GOWORK=off go test -race ./internal/sender -run '^(TestReserveUploadPort|TestRegisteredUploadCloseOnce|TestRegisteredUploadRejectsAmbiguousEndpoints)$'
+          GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
+          GOWORK=off go test ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
+          GOWORK=off go test -race ./internal/sender -run '^(TestWirelessLocalCustody|TestWirelessContainerAdmission)$'
+          GOWORK=off go test -race ./internal/radio/bluez
+          GOWORK=off go vet ./internal/radio/bluez
+          GOWORK=off go test -race ./internal/wirelesscapture
+          GOWORK=off go vet ./internal/wirelesscapture
+          GOWORK=off go test -race ./internal/radio/radioproducer
+          GOWORK=off go vet ./internal/radio/radioproducer
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./internal/radio/radioproducer
+          GOWORK=off go vet ./internal/sender ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-sender-registration-arm64" ./cmd/pathfinder-sender
+      - name: Validate actual Pi custody containers against pinned C220 receiver
+        run: |
+          export PATHFINDER_CANONICAL_FIXTURE_DIR="$RUNNER_TEMP/pi-canonical-wire"
+          mkdir "$PATHFINDER_CANONICAL_FIXTURE_DIR"
+          GOWORK=off go test -count=1 ./internal/sender -run '^TestCanonicalWirelessContainerFixture$'
+          git -C "$GITHUB_WORKSPACE" fetch origin 3763742d1870fa0d0c9837c2833f7252900e1704
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$RUNNER_TEMP/c220-authority" 3763742d1870fa0d0c9837c2833f7252900e1704
+          cmp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/record.go" "$RUNNER_TEMP/c220-authority/pathfinder-framework/go/wire/wirelessv1/record.go"
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/canonical_receiver_fixture_test.go.txt" "$RUNNER_TEMP/c220-authority/pathfinder-backend/receiver/go/sensoringest/pi_canonical_fixture_test.go"
+          cd "$RUNNER_TEMP/c220-authority/pathfinder-backend/receiver/go"
+          PATHFINDER_EXPECT_CACHE_REJECT=1 GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
+          cp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" "$RUNNER_TEMP/c220-authority/pathfinder-framework/go/wire/wirelessv1/validate.go"
+          GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$RUNNER_TEMP/integrated-wire" "$GITHUB_SHA"
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/canonical_receiver_fixture_test.go.txt" "$RUNNER_TEMP/integrated-wire/pathfinder-backend/receiver/go/sensoringest/pi_canonical_fixture_test.go"
+          cd "$RUNNER_TEMP/integrated-wire/pathfinder-backend/receiver/go"
+          GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
+      - name: Build and validate source-pinned managed Pi wireless package
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          PYTHONDONTWRITEBYTECODE=1 python3 pathfinder-sensors/linux/pi-zero2w/deploy/test_profile.py
+          for f in stage-wireless.sh wait-wireless-ready.sh inspect-managed-wireless.sh cutover-wireless.sh activate-wireless-boot.sh rollback-wireless.sh; do sh -n pathfinder-sensors/linux/pi-zero2w/deploy/"$f"; done
+          sh -n pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh
+          sh pathfinder-sensors/linux/pi-zero2w/deploy/build-wireless-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/pathfinder-pi-wireless"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-pi-wireless-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-pi-wireless/
+          if-no-files-found: error
+      - name: Build standalone diagnostic for Pi
+        run: |
+          set -eu
+          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
+          mkdir "$stage"
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$stage/pathfinder-bluetooth-probe" ./cmd/pathfinder-bluetooth-probe
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-amd64" ./cmd/pathfinder-bluetooth-probe
+          sh -n "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh"
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-bluetooth-probe.sh" "$stage/"
+          printf 'SOURCE_COMMIT=%s\nTARGET=linux/arm64\nDIAGNOSTIC_ONLY=true\n' "$GITHUB_SHA" > "$stage/BUILD-INFO"
+          cd "$stage"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Validate isolated BlueZ session adapter
+        working-directory: pathfinder-sensors/unifi/udm-pro/go/cmd/pathfinder-bluetooth-session-probe
+        run: |
+          GOWORK=off go mod verify
+          GOWORK=off go test -mod=readonly -race ./...
+          GOWORK=off go vet -mod=readonly ./...
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-wireless-probe/pathfinder-bluetooth-session-probe" .
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/pathfinder-bluetooth-session-amd64" .
+          cd "$RUNNER_TEMP/pathfinder-wireless-probe"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Build read-only Wi-Fi cache diagnostic
+        run: |
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-wireless-probe/pathfinder-wifi-probe" ./cmd/pathfinder-wifi-probe
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-wifi-amd64" ./cmd/pathfinder-wifi-probe
+          cd "$RUNNER_TEMP/pathfinder-wireless-probe"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Include bounded Pi coexistence test
+        run: |
+          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
+          script="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/test-wireless-coexistence.sh"
+          sh -n "$script"
+          cp "$script" "$stage/"
+          cd "$stage"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe test-wireless-coexistence.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Build native interface inventory diagnostic
+        run: |
+          stage="$RUNNER_TEMP/pathfinder-wireless-probe"
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$stage/pathfinder-interface-probe" ./cmd/pathfinder-interface-probe
+          GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/pathfinder-interface-amd64" ./cmd/pathfinder-interface-probe
+          cd "$stage"
+          sha256sum BUILD-INFO pathfinder-bluetooth-probe test-bluetooth-probe.sh pathfinder-bluetooth-session-probe pathfinder-wifi-probe test-wireless-coexistence.sh pathfinder-interface-probe > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-wireless-probe-${{ github.sha }}
+          path: ${{ runner.temp }}/pathfinder-wireless-probe/
+          if-no-files-found: error
+
+  cache-read-postgres:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify explicit cache-read admission and independent readback on authoritative backend
+        run: |
+          set -eu
+          git worktree add --detach "$RUNNER_TEMP/c220-cache-authority" "$GITHUB_SHA"
+          here="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/"
+          cd "$RUNNER_TEMP/c220-cache-authority"
+          cp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" pathfinder-framework/go/wire/wirelessv1/validate.go
+          docker run -d -p 127.0.0.1:55432:5432 --name wireless-cache-pg18 -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
+          trap 'docker rm -f wireless-cache-pg18 >/dev/null' EXIT
+          pg() { docker exec -i wireless-cache-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          for i in $(seq 1 60); do
+            if pg -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then break; fi
+            sleep 1
+          done
+          pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder; CREATE SCHEMA pathfinder_correlation;'
+          for version in 0008 0009 0010; do
+            set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+            test "$#" -eq 1 && test -f "$1"
+            pg -1 -f - < "$1"
+          done
+          for sql in retention-admission-fence retention-mixed-admission wireless-v1-retention-fence wireless-v1-stage wireless-v1-extract wireless-v1-merge; do
+            pg -1 -f - < "pathfinder-backend/sor/sql/$sql.sql"
+          done
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-cache-read-admission.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-runtime-admission-test.sql
+          pg -c 'REVOKE TEMPORARY ON DATABASE pathfinder_c1_clone FROM PUBLIC'
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_a',current_database(),'TEMPORARY')" | grep -qx f
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_b',current_database(),'TEMPORARY')" | grep -qx f
+          pg -1 -v authorization=I_APPROVE_WIRELESS_RELATIONAL_ADMISSION -v writer_role=pf_wireless_test_a -v verifier_role=pf_wireless_test_b -f - < pathfinder-backend/sor/sql/wireless-v1-runtime-admission.sql
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_a',current_database(),'TEMPORARY')" | grep -qx t
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_b',current_database(),'TEMPORARY')" | grep -qx f
+          cp "$here/c220_cache_read_postgres_test.go.txt" pathfinder-backend/sor/go/wirelesssor/cache_read_candidate_test.go
+          cd pathfinder-backend/sor/go
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable GOWORK=off go test -count=1 -v ./wirelesssor -run '^TestPostgresCacheReadIndependentReadback$'

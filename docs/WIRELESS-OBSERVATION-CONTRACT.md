@@ -1,6 +1,6 @@
 # Wireless observation contract
 
-Status: initial typed Go implementation under development; no runtime admission, schema migration or sensor activation. Base: current main (86a920476a38c9788d32be8358512c1070c103d2).
+Status: canonical V1 implemented and initially deployed to the C220/Pi lab. Combined revision remains a development integration candidate. Base: current main (86a920476a38c9788d32be8358512c1070c103d2).
 
 ## Governing rule
 
@@ -10,7 +10,7 @@ Record exact observed facts, their collection scope, time and multiplicity. Corr
 
 | Stream | Version | First supported record families |
 | --- | --- | --- |
-| wifi | 1 | Beacon, probe response, scan result, association/reassociation frame metadata |
+| wifi | 1 | Beacon, probe response, scan result, explicit cache_read, association/reassociation frame metadata |
 | bluetooth_classic | 1 | Inquiry result, extended inquiry result, locally reported connection event |
 | bluetooth_le | 1 | Advertisement report, scan response report, locally reported connection event |
 
@@ -18,7 +18,7 @@ The initial supported set is deliberately bounded. Unsupported or unexposed info
 
 ## Collection authority
 
-Distinguish passive_frame, passive_report, active_discovery, local_stack_event, cached_report. Each adapter declares its source and actual mode, including unknown/unsupported capability and OS filtering. Cached reports without trustworthy observation time do not enter historical observation counts; report their availability as health. API report time must not be relabeled as RF arrival time. Never claim a scan result is a received raw frame. No active discovery by default; any active operation requires explicit config and separate provenance. No association, pairing, remote service enumeration or arbitrary application payload capture required by this contract. No keys, credentials, decrypted traffic or full packet capture. Only collect on authorized interfaces and scope.
+Distinguish passive_frame, passive_report, active_discovery, local_stack_event, cached_report. Each adapter declares its source and actual mode, including unknown/unsupported capability and OS filtering. Wi-Fi cache_read records explicitly represent the API cache retrieval time, require cached_report/api_report and BSSID, and do not enter RF claim extraction. Other cached reports require trustworthy RF/driver observation time; never substitute retrieval time for that time. API report time must not be relabeled as RF arrival time. Never claim a scan result is a received raw frame. No active discovery by default; any active operation requires explicit config and separate provenance. No association, pairing, remote service enumeration or arbitrary application payload capture required by this contract. No keys, credentials, decrypted traffic or full packet capture. Only collect on authorized interfaces and scope.
 
 ## Exact aggregation
 

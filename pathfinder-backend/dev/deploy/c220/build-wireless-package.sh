@@ -15,7 +15,7 @@ for name in sensor-receiver sensor-c1-live sensor-retention; do
  case "$name" in sensor-receiver) module=pathfinder-backend/receiver/go;; *) module=pathfinder-backend/sor/go;; esac
  (cd "$module" && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$out/bin/$name" "./cmd/$name")
 done
-for name in retention-fence stage extract merge runtime-admission; do
+for name in retention-fence stage extract merge cache-read-admission runtime-admission; do
  cp "pathfinder-backend/sor/sql/wireless-v1-$name.sql" "$out/sql/"
 done
 cp pathfinder-backend/dev/deploy/c220/wireless-preflight.sql "$out/sql/"

@@ -1,22 +1,34 @@
 # Pathfinder Raspberry Pi Zero 2 W sensor
 
-Linux ARM64 low-resource passive sensor using the same Go capture, V7 canonical wire encoding and sender engine as the Gateway. Enabled streams are observations (7) and health (2); there is no configured kernel conntrack or lease-identity lane in this profile.
+Linux ARM64 low-resource five-stream managed sensor. Initial native cutover on 2026-12-09 used Pi source 1a9fa0c9a2791826188ceee7ef8c99c8594462f0 and matched C220 base 3763742d1870fa0d0c9837c2833f7252900e1704 plus the explicit cache-read validator/SQL extension. Persistent startup passed; reboot recovery is not yet recorded.
 
 ```mermaid
 flowchart TD
- E[eth0 passive capture] --> O[V7 observation lane]
- H[Local health] --> Q[Durable custody]
- O --> Q
- Q --> W[wlan0 bound sender]
- W --> R[Shared mTLS receiver]
+ E["Eligible packet interfaces (eth0, wlan0)"] --> O["observations/7"]
+ W["nl80211 BSS cache"] --> Wi["wifi/1"]
+ C["HCI Classic inquiry reports"] --> Cl["bluetooth_classic/1"]
+ L["HCI LE reports"] --> Le["bluetooth_le/1"]
+ H["Local health"] --> He["health/2"]
+ O --> S["Independent active/release custody"]
+ Wi --> S
+ Cl --> S
+ Le --> S
+ He --> S
+ S --> P["Shared durable container sender"]
+ P --> R["mTLS C220 receiver"]
+ R --> A["A: typed relational ingestion"]
+ A --> B["B: independent original readback"]
+ B --> X["Receiver proof-based reclamation"]
 ```
 
-Ethernet promiscuous membership is socket-scoped. A trunk is not automatically a mirror/SPAN destination. The Wi-Fi interface is the explicit transport path: no unbound fallback. Capture scope, VLAN visibility and resource use depend on the deployment.
+No configured conntrack or identity lane. Wi-Fi cache reads are not RF sightings; Bluetooth reports are not unique devices. The sender uses wlan0, without unbound fallback. Only registered exact upload tuples are excluded; ambiguous traffic is retained. The active capture uses eligible Ethernet-like interfaces, not arbitrary link types. Radio coverage is not complete RF visibility.
 
-- [Deployment and acceptance](deploy/ACCEPTANCE.md)
-- [Self-exclusion](deploy/SELF-EXCLUSION.md)
-- [Producer example](deploy/producer-v7.example.json) and [sender example](deploy/sender-v7.example.json)
-- [Shared sensor data map](../../../docs/SENSOR-DATA-MAP.md)
-- [Native acceptance](../../../docs/SENSOR-OPERATIONAL-ACCEPTANCE.md)
+- [Canonical wireless contract](../../../docs/WIRELESS-OBSERVATION-CONTRACT.md)
+- [Sensor data map](../../../docs/SENSOR-DATA-MAP.md)
+- [Wireless data map](../../../docs/WIRELESS-DATA-MAP.md)
+- [Deployment and acceptance](deploy/WIRELESS-CANDIDATE-ACCEPTANCE.md)
+- [Native evidence and reconciliation](../../../docs/WIRELESS-INTEGRATION-20261209.md)
+- [Five-stream producer and sender examples](deploy/producer-wireless.example.json)
+- [Sender example](deploy/sender-wireless.example.json)
 
-V7 package units support independent restart on failure and explicit operator-approved boot enablement; building a package never activates either service. The tested lab collector has been boot-enabled using a local override; the sender has been live-tested but persistent sender startup has not yet been accepted. No general release or native reboot acceptance is claimed.
+The older V7 two-stream profile remains a preserved recovery configuration. No general release, reboot recovery, outage or sustained stress acceptance is claimed.

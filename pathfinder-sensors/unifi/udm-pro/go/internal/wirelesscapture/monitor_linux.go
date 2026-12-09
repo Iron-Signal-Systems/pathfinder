@@ -23,7 +23,13 @@ type MonitorStats struct{Packets,Ignored,Malformed,Unsupported,LE,Classic uint64
 // devices, or alters Wi-Fi interfaces. Scope is bound to one explicit
 // controller index; reports from other controllers are ignored.
 func ObserveHCI(ctx context.Context,index uint16,s Scope,emit func(Reports)error)(MonitorStats,error){
+ return ObserveHCIReady(ctx,index,s,func(){},emit,func()error{return nil})
+}
+// ObserveHCIReady signals after successful monitor bind, before any report
+// is read. Tick is called on the same owner as emit, including idle timeouts.
+func ObserveHCIReady(ctx context.Context,index uint16,s Scope,ready func(),emit func(Reports)error,tick func()error)(MonitorStats,error){
  var stats MonitorStats
+ if ready==nil||tick==nil{return stats,errors.New("missing HCI monitor callbacks")}
  if ctx==nil||emit==nil||index==hciDeviceNone||s.Interface!=fmt.Sprintf("hci%d",index)||s.Sensor==""||s.Instance==""||s.WindowSeconds<1||s.WindowSeconds>3600||3600%s.WindowSeconds!=0{return stats,errors.New("invalid HCI monitor configuration")}
  fd,e:=syscall.Socket(afBluetooth,syscall.SOCK_RAW|syscall.SOCK_CLOEXEC,1);if e!=nil{return stats,e};defer syscall.Close(fd)
  addr:=monitorAddress{afBluetooth,hciDeviceNone,hciChannelMonitor}
@@ -33,7 +39,9 @@ func ObserveHCI(ctx context.Context,index uint16,s Scope,emit func(Reports)error
  // HCI events fit into 257 bytes; larger monitor packets may represent
  // unrelated ACL traffic, which is never decoded or persisted.
  buf:=make([]byte,4096)
+ ready()
  for ctx.Err()==nil{
+  if e=tick();e!=nil{return stats,e}
   n,_,flags,_,e:=syscall.Recvmsg(fd,buf,nil,0)
   if e==syscall.EAGAIN||e==syscall.EWOULDBLOCK||e==syscall.EINTR{continue}
   if e!=nil{return stats,e};stats.Packets++

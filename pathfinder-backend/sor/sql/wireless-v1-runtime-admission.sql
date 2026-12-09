@@ -33,6 +33,12 @@ BEGIN
  ALTER TABLE pathfinder.sensor_batch ADD CONSTRAINT sensor_batch_wire_schema_wireless_check CHECK(
  (stream='observations' AND schema_version IN('5','6','7')) OR (stream IN('conntrack','identity','wifi','bluetooth_classic','bluetooth_le') AND schema_version='1') OR (stream='health' AND schema_version='2'));
  ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v7_check;
+ -- COPY staging requires database TEMP even when PUBLIC has been revoked.
+ -- Grant only to the previously validated writer, never the verifier.
+ EXECUTE format('GRANT TEMPORARY ON DATABASE %I TO %I',current_database(),a);
+ IF NOT has_database_privilege(a,current_database(),'TEMPORARY') THEN
+  RAISE EXCEPTION 'wireless writer temporary staging authority missing';
+ END IF;
  FOREACH n IN ARRAY roster LOOP
   EXECUTE format('GRANT SELECT, INSERT ON pathfinder.%I TO %I',n,a);
   EXECUTE format('GRANT SELECT ON pathfinder.%I TO %I',n,b);

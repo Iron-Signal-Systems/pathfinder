@@ -1,6 +1,6 @@
-# Wireless proposed V1 data map
+# Wireless canonical V1 data map
 
-Status: staged SQL roster, not installed on C220 or a generated COPY map. Common window fields are defined in [wire contract](WIRELESS-OBSERVATION-CONTRACT.md). All optional scalar facts preserve absence with NULL; empty bytes, zero and false are valid values. Each ordered list has an explicit presence/count field on its parent (NULL absent, 0 present-empty) plus zero-based child ordinal. Duplicate child values are preserved. No raw JSONB, arbitrary payload or opaque configuration blobs.
+Status: canonical typed SQL roster installed on C220; native Pi five-stream relational ingestion observed on 2026-12-09. This is a documented field map, not an independently generated COPY map. Common window fields are defined in [wire contract](WIRELESS-OBSERVATION-CONTRACT.md). All optional scalar facts preserve absence with NULL; empty bytes, zero and false are valid values. Each ordered list has an explicit presence/count field on its parent (NULL absent, 0 present-empty) plus zero-based child ordinal. Duplicate child values are preserved. No raw JSONB, arbitrary payload or opaque configuration blobs.
 
 ## Common relational mapping (all three parent tables)
 
@@ -29,7 +29,7 @@ Parent PK (cohort_day, observation_id); unique original ordinal within cohort, v
 
 ## Wi-Fi
 
-Parent: sensor_wifi_observation. Proposed fact dictionary: sensor_wifi_fact. No generic Ethernet source/destination substitution.
+Parent: sensor_wifi_observation. Fact dictionary: sensor_wifi_fact. The Pi cache_read kind requires cached_report/api_report and BSSID, uses cache retrieval time, and is excluded from staged RF claim extraction. Report count is cache samples, not RF sightings. No generic Ethernet source/destination substitution.
 
 | Fact | SQL column / type |
 | --- | --- |

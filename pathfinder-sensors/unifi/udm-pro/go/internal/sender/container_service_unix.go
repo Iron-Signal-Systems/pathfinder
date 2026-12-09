@@ -85,8 +85,7 @@ func(p *ContainerPool) containerSnapshot(c *containerCounters,lanes []*ReleaseSp
 // another lane to finish collection or compression. Publication alone is
 // serialized inside the shared capacity authority.
 func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t BulkContainerTransport,lanes ...*ReleaseSpool)error{
- if p.wirelessCandidate{return errors.New("sender: candidate pool delivery disabled")}
- if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)<2||len(lanes)>4||
+ if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)<2||len(lanes)>7||
  c.Delivery.BulkBytes!=p.wireLimit||c.Delivery.Workers!=1||c.Delivery.PollInterval<=0||c.Delivery.RetryBackoff<=0||c.Delivery.TransferTimeout<=0||
  c.Rollover.Interval<=0||c.Rollover.MaxReleasesPerIteration<1||c.Rollover.MaxReceiptsPerIteration<1||
  c.Delivery.Report!=nil||c.Rollover.Report!=nil{return errors.New("sender: invalid container service configuration")}
@@ -101,7 +100,7 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
   roots[s.root]=true
   counters.lanes[s.stream]=&LaneStatus{Stream:s.stream}
  }
- if err:=managedprofile.Validate(counters.lanes);err!=nil{return err}
+ if p.wirelessAdmission{if err:=managedprofile.ValidateCandidate(counters.lanes);err!=nil{return err}}else if err:=managedprofile.Validate(counters.lanes);err!=nil{return err}
  p.mu.Lock()
  if err:=p.valid();err!=nil{p.mu.Unlock();return err}
  if p.running{p.mu.Unlock();return ErrConflict}
