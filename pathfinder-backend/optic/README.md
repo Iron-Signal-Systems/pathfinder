@@ -1,6 +1,8 @@
 # Pathfinder OPTIC
 
-Independent pre-release Operational Threat Intelligence Engine on `dev/optic-engine-20261205`. No direct evidence SoR access. Not deployed or accepted.
+Independent pre-release Operational Threat Intelligence Engine on `dev/optic-engine-20261205`. C220 operational testing; not production accepted. Current scope is provider intelligence only. The historical implementation notes below are not instructions to deploy retired observation or correlation components.
+
+The threat-only package excludes the observation publisher binary, service, grants, example and mount helpers. Existing publisher artifacts on deployed hosts are not automatically removed. Maintenance has its own optional `maintenance.interval_seconds` and `maintenance.batch_records` settings; existing foundation files without the block retain their old effective cadence and bounded batch size. Revision 27 legacy schema and configuration remain pending a non-destructive migration. No Pathfinder intelligence interface is included.
 
 - [Architecture and current implementation](docs/OPTIC-ARCHITECTURE.md)
 - [Foundation configuration](docs/examples/optic-foundation.json)

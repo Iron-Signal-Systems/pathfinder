@@ -142,3 +142,20 @@ func TestOptionalRacct(t *testing.T){
  c,e:=Decode(strings.NewReader(valid));if e!=nil||c.Resources.RequireRacct{t.Fatal(c,e)}
  c,e=Decode(strings.NewReader(strings.Replace(valid,"\"host_cpu_percent\": 25","\"require_racct\": true, \"host_cpu_percent\": 25",1)));if e!=nil||!c.Resources.RequireRacct{t.Fatal(c,e)}
 }
+
+func TestIndependentMaintenancePolicy(t *testing.T) {
+	c, e := Decode(strings.NewReader(valid))
+	if e != nil { t.Fatal(e) }
+	if got := c.MaintenancePolicy(); got.IntervalSeconds != 1800 || got.BatchRecords != 4096 { t.Fatal(got) }
+	explicit := strings.Replace(valid, `"version": 1`, `"version": 1, "maintenance":{"interval_seconds":60,"batch_records":1024}`, 1)
+	c, e = Decode(strings.NewReader(explicit))
+	if e != nil { t.Fatal(e) }
+	if got := c.MaintenancePolicy(); got.IntervalSeconds != 60 || got.BatchRecords != 1024 { t.Fatal(got) }
+	for _, bad := range []string{
+		strings.Replace(explicit, `"interval_seconds":60`, `"interval_seconds":0`,1),
+		strings.Replace(explicit, `"batch_records":1024`, `"batch_records":4097`,1),
+		strings.Replace(explicit, `"batch_records":1024`, `"batch_records":0`,1),
+	} {
+		if _, e := Decode(strings.NewReader(bad)); e == nil { t.Fatal("accepted invalid maintenance policy") }
+	}
+}

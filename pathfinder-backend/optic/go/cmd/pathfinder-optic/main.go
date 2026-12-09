@@ -63,6 +63,7 @@ func run()error{
  var steps []engine.ProcessStep
  nextWork:=0
  var nextMaintenance time.Time
+ maintenancePolicy:=fc.MaintenancePolicy()
  {steps=append(steps,func(ctx context.Context,v hostsample.Reading)(bool,error){
   reserve:=int64(rc.ProcessingReserveMiB)<<20
   poolReserve:=fc.Storage.RecoveryGiB<<30
@@ -85,18 +86,18 @@ func run()error{
    result,did,e:=m.ReclaimStage(q,fc.RetentionDays.CompletedWork)
    if did{_ = log.Encode(map[string]any{"State":"STAGE_RECLAIMED","Receipt":result})}
    if did||e!=nil{return did,e}
-   expired,did,e:=m.ExpireObsoleteAssertions(q,fc.RetentionDays.Assertions,min(fc.Correlation.BatchRecords,4096))
+   expired,did,e:=m.ExpireObsoleteAssertions(q,fc.RetentionDays.Assertions,maintenancePolicy.BatchRecords)
    if did{_ = log.Encode(map[string]any{"State":"OBSOLETE_ASSERTIONS_EXPIRED","Receipt":expired})}
    if did||e!=nil{return did,e}
-   observables,did,e:=m.ReclaimObservableDictionary(q,min(fc.Correlation.BatchRecords,4096))
+   observables,did,e:=m.ReclaimObservableDictionary(q,maintenancePolicy.BatchRecords)
    if did{_ = log.Encode(map[string]any{"State":"OBSERVABLE_DICTIONARY_RECLAIMED","Receipt":observables})}
    if did||e!=nil{return did,e}
-   sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,min(fc.Correlation.BatchRecords,4096))
+   sourceResult,did,e:=m.ReclaimSourceHistory(q,fc.RetentionDays.ProcessingHistory,maintenancePolicy.BatchRecords)
    if did{_ = log.Encode(map[string]any{"State":"SOURCE_HISTORY_RECLAIMED","Receipt":sourceResult})}
    if did||e!=nil{return did,e}
    artifactResult,did,e:=m.RetireArtifact(q,runner.Store,rc.ReceiptDir,fc.RetentionDays.SourceArtifacts)
    if did{_ = log.Encode(map[string]any{"State":"ARTIFACT_RETIREMENT","ArtifactID":artifactResult.ArtifactID,"Phase":artifactResult.State,"StoredBytes":artifactResult.Receipt.StoredBytes})}
-   if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(fc.Correlation.ObservationRefreshSeconds)*time.Second)}
+   if !did&&e==nil{nextMaintenance=time.Now().Add(time.Duration(maintenancePolicy.IntervalSeconds)*time.Second)}
    return did,e
   }
   work:=[]func()(bool,error){provider,maintain}

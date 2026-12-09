@@ -20,6 +20,7 @@ type Config struct {
 	Processing Processing `json:"processing"`
 	ValidityDays ValidityDays `json:"validity_days"`
 	RetentionDays RetentionDays `json:"retention_days"`
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
 	Correlation Correlation `json:"correlation"`
 	Assessment Assessment `json:"assessment"`
 }
@@ -86,6 +87,19 @@ type RetentionDays struct {
 	CompletedWork int `json:"completed_work"`
 	Assessments int `json:"assessments"`
 	RuntimeLogs int `json:"runtime_logs"`
+}
+
+// Maintenance is independent of the retired observation correlation policy.
+type Maintenance struct {
+	IntervalSeconds int `json:"interval_seconds"`
+	BatchRecords int `json:"batch_records"`
+}
+
+// MaintenancePolicy retains compatibility with revision 27 installations.
+// New configurations set an explicit independent maintenance policy.
+func (c Config) MaintenancePolicy() Maintenance {
+	if c.Maintenance != nil { return *c.Maintenance }
+	return Maintenance{IntervalSeconds: c.Correlation.ObservationRefreshSeconds, BatchRecords: min(c.Correlation.BatchRecords,4096)}
 }
 
 type Correlation struct {
@@ -189,6 +203,9 @@ func (c Config) Validate() error {
 		if n < 1 || n > 36500 { return fmt.Errorf("invalid retention period") }
 	}
 	if c.RetentionDays.Observations<0||c.RetentionDays.Observations>36500{return fmt.Errorf("invalid observation retention period")}
+	if c.Maintenance != nil && (c.Maintenance.IntervalSeconds < 1 || c.Maintenance.IntervalSeconds > 86400 || c.Maintenance.BatchRecords < 1 || c.Maintenance.BatchRecords > 4096) {
+		return fmt.Errorf("invalid maintenance policy")
+	}
 	q := c.Correlation
 	if !validBatch(q.BatchRecords, q.MaxBatchMiB, q.OperationTimeoutSeconds) ||
 		q.ObservationRefreshSeconds < 1 || q.ObservationRefreshSeconds > 86400 ||

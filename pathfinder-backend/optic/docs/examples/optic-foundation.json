@@ -76,6 +76,10 @@
     "assessments": 1095,
     "runtime_logs": 30
   },
+  "maintenance": {
+    "interval_seconds": 1800,
+    "batch_records": 4096
+  },
   "correlation": {
     "observation_refresh_seconds": 1800,
     "batch_records": 25000,
