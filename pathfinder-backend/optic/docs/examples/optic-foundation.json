@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "storage": {
     "pool_role": "warm",
     "pool_name": "work",
@@ -36,18 +36,6 @@
       "min": 1,
       "max": 2
     },
-    "incremental": {
-      "min": 1,
-      "max": 4
-    },
-    "historical": {
-      "min": 1,
-      "max": 4
-    },
-    "assessment": {
-      "min": 1,
-      "max": 4
-    },
     "maintenance": {
       "min": 1,
       "max": 1
@@ -68,28 +56,14 @@
     "certificate": 365
   },
   "retention_days": {
-    "observations": 90,
     "assertions": 1095,
     "source_artifacts": 365,
     "processing_history": 365,
     "completed_work": 7,
-    "assessments": 1095,
     "runtime_logs": 30
   },
   "maintenance": {
     "interval_seconds": 1800,
     "batch_records": 4096
-  },
-  "correlation": {
-    "observation_refresh_seconds": 1800,
-    "batch_records": 25000,
-    "max_batch_mib": 16,
-    "lookback_days": 0,
-    "operation_timeout_seconds": 120
-  },
-  "assessment": {
-    "refresh_seconds": 300,
-    "grouping_hours": 24,
-    "reopen_hours": 72
   }
 }

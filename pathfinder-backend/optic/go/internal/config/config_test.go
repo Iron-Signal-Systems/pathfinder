@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -158,4 +159,35 @@ func TestIndependentMaintenancePolicy(t *testing.T) {
 	} {
 		if _, e := Decode(strings.NewReader(bad)); e == nil { t.Fatal("accepted invalid maintenance policy") }
 	}
+}
+
+func TestThreatOnlyFoundation(t *testing.T) {
+	var data map[string]json.RawMessage
+	if e:=json.Unmarshal([]byte(valid),&data);e!=nil{t.Fatal(e)}
+	data["version"]=json.RawMessage("2")
+	data["maintenance"]=json.RawMessage(`{"interval_seconds":1800,"batch_records":4096}`)
+	delete(data,"correlation");delete(data,"assessment")
+	for group,keys:=range map[string][]string{"workers":{"incremental","historical","assessment"},"retention_days":{"observations","assessments"}} {
+		var nested map[string]json.RawMessage
+		if e:=json.Unmarshal(data[group],&nested);e!=nil{t.Fatal(e)}
+		for _,key:=range keys{delete(nested,key)}
+		b,e:=json.Marshal(nested);if e!=nil{t.Fatal(e)};data[group]=b
+	}
+	b,e:=json.Marshal(data);if e!=nil{t.Fatal(e)}
+	c,e:=Decode(strings.NewReader(string(b)));if e!=nil||c.Version!=2||c.MaintenancePolicy().BatchRecords!=4096{t.Fatal(c,e)}
+	for _,key:=range []string{"correlation","assessment"}{
+		data[key]=json.RawMessage("{}")
+		b,e=json.Marshal(data);if e!=nil{t.Fatal(e)}
+		if _,e=Decode(strings.NewReader(string(b)));e==nil{t.Fatal("retired field accepted",key)}
+		delete(data,key)
+	}
+	var workers map[string]json.RawMessage
+	if e=json.Unmarshal(data["workers"],&workers);e!=nil{t.Fatal(e)}
+	workers["historical"]=json.RawMessage(`{"min":0,"max":0}`)
+	b,e=json.Marshal(workers);if e!=nil{t.Fatal(e)};data["workers"]=b
+	b,e=json.Marshal(data);if e!=nil{t.Fatal(e)}
+	if _,e=Decode(strings.NewReader(string(b)));e==nil{t.Fatal("retired worker accepted")}
+	delete(workers,"historical");b,e=json.Marshal(workers);if e!=nil{t.Fatal(e)};data["workers"]=b
+	delete(data,"maintenance");b,e=json.Marshal(data);if e!=nil{t.Fatal(e)}
+	if _,e=Decode(strings.NewReader(string(b)));e==nil{t.Fatal("missing maintenance accepted")}
 }

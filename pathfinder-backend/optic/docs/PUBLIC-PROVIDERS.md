@@ -37,3 +37,21 @@ The official mirror CSV header was verified on 2026-12-06: cveID,vendorProject,p
 Revisions 11–12 seed all three candidates as not ready. Only the owner/configuration authority may record readiness after live-format, terms and attribution review, create a versioned collection policy, and invoke `optic_runtime.register_provider_binding` using the exact Go `json.Marshal(source.Collection)` bytes with enabled=true and separately reviewed freshness thresholds. Registration creates or preserves the durable acquisition schedule; it does not run the service or fetch a URL. Do not run the disposable CI approval fixtures outside the test database. Quiesce the service before policy changes; revoking readiness immediately blocks future database admissions. Metadata-bearing candidates must use `MetadataSession` and the token-bound `SealProvider` path. The default runtime configuration selects no providers. Explicit configuration and database approval are mandatory. Owner-only `SELECT * FROM optic_runtime.provider_status ORDER BY provider_key,collection_key;` reports persisted acquisition/acceptance evidence and independent freshness. KEV CSV release freshness remains UNVERIFIED in the absence of a separately proven release timestamp.
 
 Use `pathfinder-opticctl candidates` and `approval-sql` as described in the [installation guide](../deploy/freebsd/INSTALL.md). The generated SQL references an existing reviewed policy; the tool does not fabricate readiness or policy rights.
+
+## 2026-12-08 candidate expansion review (not activation)
+
+The existing three collections remain the live acceptance target. The following candidates are queued independently of Pathfinder integration. No credentials, feed downloads, commercial approvals or active bindings are created by this review.
+
+| Candidate | Value | Admission decision |
+|---|---|---|
+| CISA KEV JSON | Same upstream exploited-vulnerability catalog; explicit release and count metadata | Priority: versioned JSON parser candidate. Treat as an alternate authoritative format, not an independent source or second active copy of KEV. Preserve current CSV lineage; prove full count, exact CVE uniqueness, schema, release time and atomic membership before switch. |
+| FIRST EPSS daily CSV | Forecast probability and percentile for CVEs | Candidate only. Public daily CSV is documented; explicit commercial product use/redistribution rights still need review. Preserve model version and scoring date as typed numeric measurements. Do not classify a forecast as confirmed exploitation or rewrite every unchanged CVE unnecessarily. Use bulk daily CSV rather than repeated API lookups. |
+| ThreatFox / URLhaus / MalwareBazaar | IP, domain, URL and hash intelligence | Hold for explicit commercial terms and credentials. Provider documents potential paid commercial access; do not assume free public access authorizes inclusion in ISS products. Never download malware or dereference indicators. |
+
+References checked 2026-12-08:
+- CISA KEV mirror and CC0 license: https://github.com/cisagov/kev-data and https://github.com/cisagov/kev-data/blob/develop/LICENSE
+- FIRST EPSS access and semantics: https://www.first.org/epss/data and https://www.first.org/epss/faq
+- ThreatFox terms guidance: https://threatfox.abuse.ch/faq/ and https://threatfox.abuse.ch/api/
+- URLhaus and MalwareBazaar: https://urlhaus.abuse.ch/api/ and https://bazaar.abuse.ch/api/
+
+EPSS is not an IOC feed and should not use membership withdrawal as proof of reduced threat. Daily scores need a separate compact typed time-series design and explicit retention bounds before enabling. New candidates must pass source rights, exact endpoint and bounded parser review, snapshot semantics, replay, malformed/truncated data rejection, measured resource use and an owner-approved binding. No new runtime interface or SoR access is included.

@@ -132,6 +132,20 @@ func Decode(r io.Reader) (Config, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err = d.Decode(&c); err != nil { return Config{}, err }
+	if c.Version == 2 {
+		var fields map[string]json.RawMessage
+		if err = json.Unmarshal(data, &fields); err != nil { return Config{}, err }
+		for _, key := range []string{"correlation", "assessment"} {
+			if _, ok := fields[key]; ok { return Config{}, fmt.Errorf("retired foundation field %s", key) }
+		}
+		for group, retired := range map[string][]string{"workers":{"incremental","historical","assessment"}, "retention_days":{"observations","assessments"}} {
+			var nested map[string]json.RawMessage
+			if err = json.Unmarshal(fields[group], &nested); err != nil { return Config{}, err }
+			for _, key := range retired {
+				if _, ok := nested[key]; ok { return Config{}, fmt.Errorf("retired foundation field %s.%s", group,key) }
+			}
+		}
+	}
 	if err = c.Validate(); err != nil { return Config{}, err }
 	return c, nil
 }
@@ -178,7 +192,7 @@ func checkJSON(data []byte, allowArrays bool) error {
 // Validate checks internal consistency only. Installer discovery and measured
 // host resource measurement are separate mandatory steps; hard enforcement is optional.
 func (c Config) Validate() error {
-	if c.Version != 1 { return fmt.Errorf("unsupported configuration version %d", c.Version) }
+	if c.Version != 1 && c.Version != 2 { return fmt.Errorf("unsupported configuration version %d", c.Version) }
 	s := c.Storage
 	if s.PoolRole != "warm" || !poolName.MatchString(s.PoolName) { return fmt.Errorf("a named warm storage pool is required") }
 	if s.QuotaGiB < 1 || s.QuotaGiB > 1<<30 { return fmt.Errorf("invalid storage quota") }
@@ -189,7 +203,9 @@ func (c Config) Validate() error {
 	}
 	if s.WarningPercent < 1 || s.WarningPercent >= s.HighPercent || s.HighPercent >= s.CriticalPercent || s.CriticalPercent >= 100 { return fmt.Errorf("invalid storage pressure thresholds") }
 	if c.Resources.HostCPUPercent < 1 || c.Resources.HostCPUPercent > 100 || c.Resources.MemoryMiB < 1 || c.Resources.MemoryMiB > 1<<30 { return fmt.Errorf("invalid resource budget") }
-	for _, w := range []WorkerRange{c.Workers.Acquisition,c.Workers.Processing,c.Workers.Database,c.Workers.Lifecycle,c.Workers.Incremental,c.Workers.Historical,c.Workers.Assessment,c.Workers.Maintenance} {
+	workers := []WorkerRange{c.Workers.Acquisition,c.Workers.Processing,c.Workers.Database,c.Workers.Lifecycle,c.Workers.Maintenance}
+	if c.Version == 1 { workers = append(workers,c.Workers.Incremental,c.Workers.Historical,c.Workers.Assessment) }
+	for _, w := range workers {
 		if w.Min < 1 || w.Max < w.Min || w.Max > 16 { return fmt.Errorf("invalid worker range") }
 	}
 	p := c.Processing
@@ -199,12 +215,21 @@ func (c Config) Validate() error {
 	for _, n := range []int{c.ValidityDays.IPAddress,c.ValidityDays.Endpoint,c.ValidityDays.NetworkRange,c.ValidityDays.Domain,c.ValidityDays.URL,c.ValidityDays.FileHash,c.ValidityDays.Certificate} {
 		if n < 1 || n > 36500 { return fmt.Errorf("invalid fallback validity") }
 	}
-	for _, n := range []int{c.RetentionDays.Assertions,c.RetentionDays.SourceArtifacts,c.RetentionDays.ProcessingHistory,c.RetentionDays.CompletedWork,c.RetentionDays.Assessments,c.RetentionDays.RuntimeLogs} {
+	retention := []int{c.RetentionDays.Assertions,c.RetentionDays.SourceArtifacts,c.RetentionDays.ProcessingHistory,c.RetentionDays.CompletedWork,c.RetentionDays.RuntimeLogs}
+	if c.Version == 1 { retention = append(retention,c.RetentionDays.Assessments) }
+	for _, n := range retention {
 		if n < 1 || n > 36500 { return fmt.Errorf("invalid retention period") }
 	}
 	if c.RetentionDays.Observations<0||c.RetentionDays.Observations>36500{return fmt.Errorf("invalid observation retention period")}
 	if c.Maintenance != nil && (c.Maintenance.IntervalSeconds < 1 || c.Maintenance.IntervalSeconds > 86400 || c.Maintenance.BatchRecords < 1 || c.Maintenance.BatchRecords > 4096) {
 		return fmt.Errorf("invalid maintenance policy")
+	}
+	if c.Version == 2 {
+		if c.Maintenance == nil || c.Correlation != (Correlation{}) || c.Assessment != (Assessment{}) || c.Workers.Incremental != (WorkerRange{}) || c.Workers.Historical != (WorkerRange{}) || c.Workers.Assessment != (WorkerRange{}) || c.RetentionDays.Observations != 0 || c.RetentionDays.Assessments != 0 {
+			return fmt.Errorf("version 2 requires maintenance and excludes retired correlation settings")
+		}
+		if int64(p.MaxBatchMiB) > c.Resources.MemoryMiB { return fmt.Errorf("batch byte bound exceeds memory budget") }
+		return nil
 	}
 	q := c.Correlation
 	if !validBatch(q.BatchRecords, q.MaxBatchMiB, q.OperationTimeoutSeconds) ||
