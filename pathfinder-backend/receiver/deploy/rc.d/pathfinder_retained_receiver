@@ -29,5 +29,5 @@ validate_start(){
 }
 # Root-controlled rc settings supply transport/certificate/contract
 # options. Runtime mode flags last; legacy flags are rejected by Go.
-command_args="-p $pidfile -o $logfile -m 3 -u pf_retained_receiver $procname $app_flags -development-v6 -development-v7 -development-wireless -correlation-retirement -correlation-authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_RETAINED_RECEIVER"
+command_args="-p $pidfile -o $logfile -m 3 -u pf_retained_receiver $procname $app_flags -development-v7 -development-wireless -correlation-retirement -correlation-authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_RETAINED_RECEIVER"
 run_rc_command "$1"

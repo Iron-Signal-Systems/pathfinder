@@ -138,6 +138,7 @@ func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount
     var zero pendingReady
     if s==nil{return zero,errors.New("ready custody not configured")}
     if s.wirelessCandidate{return zero,ErrUnsupported}
+    if s.correlation!=nil&&batch.Stream==Observations{return zero,ErrUnsupported} // retained observations use V7 streaming bulk only
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
     count,err:=validateBatchProfile(batch,s.allowV6);if err!=nil{return zero,err}

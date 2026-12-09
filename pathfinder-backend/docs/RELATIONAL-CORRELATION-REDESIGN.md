@@ -217,3 +217,7 @@ Run 48348382050 passed all three gates for corrected destination classification.
 ### V7-only observation correction, database and C transaction
 
 Run 48388167915 passed all three gates for the isolated individual terminal candidate. Fresh retained network observations must accept only wire V7. Remove the V6 C dispatch/function and port exact childless UDP summarization into the single V7 commit, preserving all typed control children individually. Fresh SQL admission now requires V7 and the A and C summary/reclamation fixtures use actual V7 streaming. Shared typed base schema objects retain historical identifiers in this pass, not a separate runtime V6 C path. Receiver admission/flags and A/B explicit dispatch guards must be tightened in the following commit, then rename retained schema identifiers and complete V7 terminal disposition. CI pending; C220 unchanged.
+
+### V7-only retained receiver gate
+
+Retained receiver mode refuses the V6 flag, requires V7/wireless bulk and rejects V5/V6 observation descriptors before accepting any member of the envelope. Direct non-streaming observation preservation is unsupported in the retained epoch; non-observation streams are unchanged. V7-only completion checks prevent old observation proofs from authorizing retirement. Existing non-retained runtime remains untouched because deployed custody is not modified during development. Native full V7 fixture includes negative V6 admission, and receiver mode and restart fixtures use V7. CI pending. C220 unchanged.

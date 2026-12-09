@@ -42,6 +42,7 @@ type CorrelationCompletion struct {
 func NewCorrelationCompletion(r ReadyReceipt,contract string,summarized,individual int64)(CorrelationCompletion,error){
  var zero CorrelationCompletion
  key,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil{return zero,e}
+ if r.Stream==Observations&&r.SchemaVersion!="7"{return zero,ErrUnsupported}
  if r.Format!=ReadyFormat||!validRetirementKey(r.SHA256)||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes||r.RecordCount<1||r.RecordCount>MaxBatchRecords||!validRetirementKey(contract)||summarized<0||individual<0||individual>int64(r.RecordCount)||summarized!=int64(r.RecordCount)-individual{return zero,ErrInvalidBatch}
  rb,e:=json.Marshal(r);if e!=nil{return zero,e}
  bp,e:=VerificationProof(r);if e!=nil{return zero,e}
@@ -69,7 +70,7 @@ func checkCorrelationRoots(ready string,c CorrelationRetirementConfig)error{
 // Root ownership/read-only mount separation is an external deployment gate.
 // Explicit runtime mode may invoke this gate; no live transition is supplied.
 func(s *ReadyCustody)EnableCorrelationRetirementCandidate(c CorrelationRetirementConfig)error{
- if s==nil||s.retirement||!s.allowV6||s.wirelessCandidate{return ErrInvalidBatch}
+ if s==nil||s.retirement||!s.allowV7||s.wirelessCandidate{return ErrInvalidBatch}
  if e:=checkCorrelationRoots(s.directory,c);e!=nil{return e}
  path:=filepath.Join(s.directory,SoRPolicyFile)
  marker:=[]byte(correlationEpoch+"\n"+c.ContractSHA256+"\n")

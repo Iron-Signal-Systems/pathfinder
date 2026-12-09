@@ -67,12 +67,12 @@ func run() error {
  if *certFile == "" || *keyFile == "" || *caFile == "" || *allowFile == "" || (*custodyDir == "") == (*readyDir == "") {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
-	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
+	if *bulkBytes!=0&&((!*allowV6&&!*correlationRetirement)||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated READY and bounded timeout")}
  if err:=validateCorrelationMode(*correlationRetirement,*sorRetirement,*allowV6,*allowV7,*wireless,*bulkBytes,*readyDir,*verificationRoot,*correlationRoot,*correlationContract,*correlationAuth,*archiveCompletion,*archiveProof,*catalogAck);err!=nil{return err}
  if *readyDir!=""&&! *correlationRetirement{
   if err:=sensoringest.RejectCorrelationCustodyEpoch(*readyDir);err!=nil{return err}
  }
- if *allowV7&&(!*allowV6||*bulkBytes==0||(!*sorRetirement&&!*correlationRetirement)){return fmt.Errorf("development-v7 requires bulk, V6 and explicit retirement gate")}
+ if *allowV7&&((!*allowV6&&!*correlationRetirement)||*bulkBytes==0||(!*sorRetirement&&!*correlationRetirement)){return fmt.Errorf("development-v7 requires bulk and explicit retirement gate")}
  if *wireless&&(!*allowV7||*verificationRoot==""){return fmt.Errorf("wireless requires V7 and independent B proof root")}
  if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
@@ -105,7 +105,7 @@ func run() error {
  if *sorRetirement&&(tiered||*verificationRoot==""){return fmt.Errorf("SoR retirement requires B proof root and excludes archive proof roots")}
  if tiered&&(*verificationRoot==""||*archiveCompletion==""||*archiveProof==""||*catalogAck==""){return fmt.Errorf("tiered retirement requires all four proof roots")}
  if *verificationRoot!=""{
-  if !*allowV6{return fmt.Errorf("retirement requires isolated V6 custody")}
+  if !*allowV6&&!*correlationRetirement{return fmt.Errorf("retirement requires isolated custody")}
   if err=sensoringest.CheckVerificationRoot(*verificationRoot);err!=nil{return err}
   retirement=custody.(*sensoringest.ReadyCustody)
   if tiered{

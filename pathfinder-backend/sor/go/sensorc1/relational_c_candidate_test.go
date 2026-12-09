@@ -44,6 +44,9 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
   raw,x:=retainedFixtureV7(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')
  }
  batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"c-stage-v7-summary",Payload:payload}
+ bad:=batch;bad.SchemaVersion="6"
+ if _,e=preserveRetainedObservationFixture(ctx,custody,bad);e==nil{t.Fatal("V6 accepted by retained receiver")}
+ if _,e=custody.Preserve(bad);e==nil{t.Fatal("V6 accepted on direct path")}
  if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  opts:=relationalDispatchOptions{ReadyRoot:dir,BRoot:root,CRoot:croot,Contract:contract,MaxRecords:2,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}

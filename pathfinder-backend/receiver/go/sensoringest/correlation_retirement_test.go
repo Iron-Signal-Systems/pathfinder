@@ -54,7 +54,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  if e=os.Remove(filepath.Join(broot,key+CorrelationVerificationSuffix));e!=nil{t.Fatal(e)}
  old,e:=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
  if e=old.EnableSoRRetirement(broot);e==nil{t.Fatal("B-only downgrade accepted")}
- s,e=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ s,e=OpenReadyCustodyV7Wireless(dir);if e!=nil{t.Fatal(e)}
  if e=s.EnableCorrelationRetirementCandidate(cfg);e!=nil{t.Fatal(e)}
  if ok,e:=RetiredComplete(dir,key);!ok||e!=nil{t.Fatal(ok,e)}
  if receipt,e:=s.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
@@ -63,7 +63,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
 func TestCorrelationRetirementFreshRootAndCount(t *testing.T){
  dir:=correlationRoot(t);broot:=correlationRoot(t);croot:=correlationRoot(t)
  cfg:=CorrelationRetirementConfig{BRoot:broot,CRoot:croot,ContractSHA256:strings.Repeat("a",64)}
- s,e:=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ s,e:=OpenReadyCustodyV7Wireless(dir);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(dir,"legacy"),[]byte("old"),0600);e!=nil{t.Fatal(e)}
  if e=s.EnableCorrelationRetirementCandidate(cfg);e==nil{t.Fatal("nonempty root accepted")}
 }
