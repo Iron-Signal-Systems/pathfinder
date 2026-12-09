@@ -16,6 +16,12 @@ func TestRetainedCreationFloorPostgres(t *testing.T){
  if e=advanceRetainedCreationFloor(ctx,conn,p,now);e!=nil{t.Fatal(e)}
  var floor string
  if e=conn.QueryRow(ctx,"SELECT first_day::text FROM pathfinder_c_retained.creation_floor WHERE singleton").Scan(&floor);e!=nil||floor!="2026-09-10"{t.Fatal(floor,e)}
+ // Classification is based on distinct destination days, not receipt bounds.
+ if _,e=conn.Exec(ctx,"RESET ROLE; SET ROLE pf_retained_c");e!=nil{t.Fatal(e)}
+ rows,e:=conn.Query(ctx,"SELECT cohort_day::text,disposition FROM pathfinder_c_retained.classify_destination_days('conntrack','sensor_conntrack_event',ARRAY[$1::date,$2::date,$3::date,$1::date])",old.Format("2006-01-02"),old.AddDate(0,0,-1).Format("2006-01-02"),now.Format("2006-01-02"));if e!=nil{t.Fatal(e)}
+ got:=map[string]string{};for rows.Next(){var day,status string;if e=rows.Scan(&day,&status);e!=nil{rows.Close();t.Fatal(e)};got[day]=status};e=rows.Err();rows.Close();if e!=nil{t.Fatal(e)}
+ if len(got)!=3||got[old.Format("2006-01-02")]!="retained"||got[old.AddDate(0,0,-1).Format("2006-01-02")]!="expired"||got[now.Format("2006-01-02")]!="missing"{t.Fatal(got)}
+ if _,e=conn.Exec(ctx,"SELECT * FROM pathfinder_c_retained.classify_destination_days('wifi','sensor_conntrack_event',ARRAY['2026-12-09'::date])");e==nil{t.Fatal("cross-family classification accepted")}
  // Test-only metadata isolates the SQL gate from fixture proof setup.
  if _,e=conn.Exec(ctx,"RESET ROLE");e!=nil{t.Fatal(e)}
  if _,e=conn.Exec(ctx,`INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES('00000000-0000-0000-0000-000000000194','floor-fixture','fixture','Floor fixture')`);e!=nil{t.Fatal(e)}

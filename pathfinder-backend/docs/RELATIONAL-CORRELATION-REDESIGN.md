@@ -205,3 +205,7 @@ Run 48287755574 passed receiver, native PostgreSQL and package jobs. Add a monot
 ## Mixed-age demand and explicit temporary staging authority
 
 Run 48288700867 passed all three gates for the durable historical boundary. Candidate demand now clips only its bounded creation search to the durable/policy floor rather than refusing all eligible cohorts in a mixed original. Existing old cohorts can still drain; missing expired days remain forbidden; tombstones do not stop later eligible days. No terminal disposition or hold release yet. Port the wireless branch writer-only TEMP correction to retained A, with C retaining its own reusable delta TEMP authority, B/reclaim denied. CI revokes PUBLIC TEMP before provisioning, checks fresh preflight and actual restricted-role wireless A/B. No live grant, activation or C220 change. Native mixed demand and role gates pending.
+
+### Destination-day classification primitive
+
+Added a bounded distinct-day classifier for all seven stream families and both observation destinations. Existing canonical leaves below the floor remain eligible, tombstones and missing below-floor days classify expired, missing eligible days remain retryable, and contradictory tombstone/leaf state is explicit conflict. This primitive is not yet wired into C writes or completion; callers must reject conflict and missing, hold the shared maintenance fence, and derive days from actual typed destination keys. Existing custody gates remain unchanged. PostgreSQL fixture covers mixed classification, deduplication and invalid family mapping.
