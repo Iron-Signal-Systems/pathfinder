@@ -51,7 +51,7 @@ func expireRetainedDayAt(ctx context.Context,conn *pgx.Conn,p Policy,spaces map[
  WHERE b.stream=$1 AND (b.first_observed_at IS NULL OR b.last_observed_at IS NULL
  OR (b.first_observed_at<$3::timestamptz AND b.last_observed_at>=$2::timestamptz-interval '1 microsecond'))
  AND (a.reclaimed_at IS NULL OR c.batch_id IS NULL OR c.receipt_proof<>a.receipt_proof OR c.source_records<>a.source_records OR c.contract_sha256<>pathfinder_c_retained.retained_contract()))`,family,day,end).Scan(&pending);e!=nil{return false,e}
- if pending{return false,errors.New("pending admitted original blocks retained expiration")}
+ if pending{return false,errRetainedExpirationPending}
  // Lock leaves in canonical order. Drop child leaves first without
  // CASCADE. Parent-level FK dependencies may require explicit detach;
  // if PostgreSQL rejects any drop the entire transaction rolls back.

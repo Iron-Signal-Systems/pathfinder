@@ -169,7 +169,7 @@ func moveRetainedDayAt(ctx context.Context,conn *pgx.Conn,policy Policy,spaces m
  if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return false,e}
  if !fixtureNow.IsZero(){now=fixtureNow}
  cut,e:=policy.At(now);if e!=nil{return false,e}
- want,e:=cut.ClosedCohortTier(day,day.AddDate(0,0,1),true);if e!=nil||want!=target{return false,errors.New("retained move is not age-eligible")}
+ want,e:=cut.ClosedCohortTier(day,day.AddDate(0,0,1),true);if e!=nil||(want!=target&&!(want==Expired&&target==Cold)){return false,errors.New("retained move is not age-eligible")}
  parents:=retainedFamilies[family];placement:="";names:=make([]string,0,len(parents))
  for _,p:=range parents{
   name,s,e:=retainedLeaf(ctx,tx,p,day);if e!=nil{return false,e}
