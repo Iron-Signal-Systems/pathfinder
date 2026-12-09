@@ -269,3 +269,7 @@ Each publisher scans at most 128 directory entries per drained READY pass, using
 ### Real local peer authentication gate
 
 The complete terminal and proof reclamation gates passed run 48425515869. Add a disposable PostgreSQL-container gate that compiles the actual Go runtime tests, enables five dedicated login roles only inside the fixture, provisions matching OS accounts and a local peer rule, and exercises real A/B/C/reclaim empty READY loops plus the maintenance connection. Explicit negative cross-role peer authentication, read-only B session, dedicated owner directories, and restore NOLOGIN/HBA before the existing populated tests. No password or SET ROLE in the peer connection under test, no production deployment or credential changes. This is Linux CI, not FreeBSD jail or authenticated sensor transport acceptance; those remain separate gates. CI pending.
+
+### Authenticated retained bulk transport acceptance
+
+Add a real TLS 1.3 retained-epoch handler test with an isolated CA, dedicated client URI SAN, signed CRL and gzip bulk envelopes covering all seven evidence families. Validate exact READY bytes and replay, reject anonymous/unregistered/forged identities, reject a mixed manifest containing superseded V6 before any member publication, and reject a revoked client on both reused and new TLS connections. This exercises the receiver handler and real READY filesystem; physical sensors, actual FreeBSD service launcher, peer gate and sustained load are separate acceptance gates. CI pending.
