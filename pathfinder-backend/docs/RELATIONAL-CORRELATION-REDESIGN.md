@@ -241,3 +241,7 @@ Wireless terminal transaction passed all CI gates in run 48392170277. Replace re
 ### Terminal SQL reclamation and C result integration
 
 Common terminal proof passed run 48397826688. Replace the fresh SQL reclaim signature with one exact six-count operation: summarized, individual, expired, source/retained/expired reports, under the original lock and existing independent B/C proof requirement. SQL checks each count against durable coverage, enforces stream-specific report conservation and denies unexpected report coverage. No old signature remains. C Go result now carries expired records and dispatch accounts for all source records, with the same conservation checks. Individual ordinary SQL returns the same four columns during this intermediate step. Terminal candidate digest and historical hold still prevent operational expired completion; next consolidate the individual transaction, switch digest, remove owner-only guards and range hold, and test the entire terminal lifecycle with restricted runtime roles. CI pending; no C220 changes.
+
+### Restricted terminal lifecycle acceptance
+
+Unified terminal SQL and proof contract passed all three gates at f6478fa. Add native PostgreSQL acceptance through the actual adaptive READY scanner and restricted A/B/C identities, independent reclaim role, and real receiver custody. Seven families, mixed and fully expired originals, eligible-day retry, exact proof counts, B-only refusal, A-first and receiver-first reclamation, idempotent replay, no raw resurrection. No deployment activation. CI pending.

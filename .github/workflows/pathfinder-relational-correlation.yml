@@ -93,7 +93,80 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7Postgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCIndividualPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
-          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres$'
+          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres
+
+  retained-package:
+    needs: [receiver, staging-postgres18]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Build and verify exact retained package
+        run: |
+          set -eu
+          sh -n pathfinder-backend/dev/deploy/c220/stage-retained-files.sh
+          sh -n pathfinder-backend/dev/deploy/c220/preflight-retained-files.sh
+          pkg="$RUNNER_TEMP/pathfinder-retained"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+          digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
+          echo "TRUSTED_RETAINED_MANIFEST_SHA256=$digest"
+          sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-retained-receiver pathfinder-retained-sor INVALID; then exit 1; fi
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-receiver pathfinder-sor I_APPROVE_ISOLATED_RETAINED_FILE_STAGING; then exit 1; fi
+          touch "$pkg/unexpected"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          rm "$pkg/unexpected"
+          printf '\n' >> "$pkg/BUILD-INFO"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          # Rebuild into a separate new directory; never upload tampered bytes.
+          pkg="$RUNNER_TEMP/pathfinder-retained-verified"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-retained-freebsd-amd64
+          path: ${{ runner.temp }}/pathfinder-retained-verified/
+          if-no-files-found: error
+
+          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalTerminalLifecyclePostgres
+
+  retained-package:
+    needs: [receiver, staging-postgres18]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Build and verify exact retained package
+        run: |
+          set -eu
+          sh -n pathfinder-backend/dev/deploy/c220/stage-retained-files.sh
+          sh -n pathfinder-backend/dev/deploy/c220/preflight-retained-files.sh
+          pkg="$RUNNER_TEMP/pathfinder-retained"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+          digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
+          echo "TRUSTED_RETAINED_MANIFEST_SHA256=$digest"
+          sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-retained-receiver pathfinder-retained-sor INVALID; then exit 1; fi
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-receiver pathfinder-sor I_APPROVE_ISOLATED_RETAINED_FILE_STAGING; then exit 1; fi
+          touch "$pkg/unexpected"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          rm "$pkg/unexpected"
+          printf '\n' >> "$pkg/BUILD-INFO"
+          if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
+          # Rebuild into a separate new directory; never upload tampered bytes.
+          pkg="$RUNNER_TEMP/pathfinder-retained-verified"
+          sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathfinder-retained-freebsd-amd64
+          path: ${{ runner.temp }}/pathfinder-retained-verified/
+          if-no-files-found: error
+
 
   retained-package:
     needs: [receiver, staging-postgres18]
