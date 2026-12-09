@@ -190,10 +190,7 @@ jobs:
         run: |
           export GOWORK=off
           export OPTIC_TEST_THREAT_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
-          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestThreatOnlySocketIntegration
-        if: always()
-        run: docker rm -fv optic-pg18 || true
-
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestThreatOnlySocketIntegration$'
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true
