@@ -95,6 +95,11 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
   if kind==ExpiredSuffix{want,e=ExpirationProof(r);if e!=nil{return false,e}}else{if _,e=parseMixedDisposition(proof,r);e!=nil{return false,e};want=proof}
  }else if kind!=VerifiedSuffix{return false,ErrInvalidBatch}
  if !bytes.Equal(proof,want){return false,fmt.Errorf("%w: B proof differs from exact custody receipt",ErrCustodyCorrupt)}
+ if s.correlation!=nil{
+  if kind!=VerifiedSuffix{return false,ErrUnsupported}
+  ok,x:=s.requireCorrelationCommit(key,r,want,retired)
+  if x!=nil||!ok{return false,x}
+ }
  if s.tiered!=nil{
   pending,x:=s.hasTieredRecovery(key,r);if x!=nil{return false,x}
   if pending&&!retired{return false,ErrCustodyCorrupt}
@@ -158,6 +163,7 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
 func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
  if s==nil||!s.retirement{return 0,ErrInvalidBatch}
  if s.tiered!=nil&&proofRoot!=s.tiered.BRoot{return 0,ErrInvalidBatch}
+ if s.correlation!=nil&&proofRoot!=s.correlation.BRoot{return 0,ErrInvalidBatch}
  if !filepath.IsAbs(proofRoot)||filepath.Clean(proofRoot)!=proofRoot||proofRoot==s.directory||strings.HasPrefix(proofRoot,s.directory+"/"){return 0,ErrInvalidBatch}
  info,e:=os.Lstat(proofRoot);if e!=nil{return 0,e}
  if !info.IsDir()||info.Mode().Perm()!=0750{return 0,ErrCustodyCorrupt}

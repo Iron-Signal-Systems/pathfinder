@@ -56,6 +56,7 @@ type ReadyCustody struct {
     wirelessCandidate bool
     wirelessAdmission bool
     tiered *TieredRetirementConfig
+    correlation *CorrelationRetirementConfig
 }
 
 // Provision the directory with receiver ownership and a dedicated reader

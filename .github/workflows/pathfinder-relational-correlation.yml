@@ -1,0 +1,22 @@
+name: Pathfinder relational correlation gates
+on:
+  push:
+    branches: [dev/backend-relational-correlation-20261208]
+permissions:
+  contents: read
+jobs:
+  receiver:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-backend/receiver/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/receiver/go/go.mod
+          cache: false
+      - run: go test -count=1 ./...
+      - run: go test -race -count=1 ./sensoringest -run '^TestCorrelationRetirement'
+      - run: go vet ./sensoringest
+      - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
