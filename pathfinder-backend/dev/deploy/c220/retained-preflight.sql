@@ -10,6 +10,10 @@ BEGIN
  OR EXISTS(SELECT 1 FROM pathfinder_c_retained.batch_completion)
  OR (SELECT count(*) FROM pathfinder.sensor_retention_floor WHERE admitted_from='-infinity'::timestamptz)<>7
  OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_retained_wire_check' AND convalidated)
+ OR to_regprocedure('pathfinder_c_retained.commit_v6(uuid,text)') IS NOT NULL
+ OR to_regprocedure('pathfinder_c_retained.commit_v7(uuid,text)') IS NULL
+ OR to_regclass('pathfinder_c_retained.v6_event') IS NOT NULL
+ OR to_regclass('pathfinder_c_retained.observation_event') IS NULL
  OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN('O','A'))
  OR NOT has_database_privilege('pf_retained_a',current_database(),'TEMPORARY')
  OR NOT has_database_privilege('pf_retained_c',current_database(),'TEMPORARY')

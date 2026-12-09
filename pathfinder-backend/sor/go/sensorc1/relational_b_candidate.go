@@ -68,12 +68,13 @@ func(v *relationalBStage)verify(ctx context.Context,dir,key string,sensor LiveSe
  var zero sensoringest.ReadyReceipt
  if v==nil||v.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return zero,errors.New("invalid B staging worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return zero,e}
+ if e=validateRetainedObservationVersion(meta);e!=nil{return zero,e}
  plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return zero,e}
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return zero,e}
  pin:=strings.TrimSuffix(string(proof),"\n")
  base,e:=readbackBase(plan.Stream);if e!=nil{return zero,e}
  names:=localFamilyTables(base,true)
- // Also verify absence of V7 children on V6 observations.
+ // Verify the complete V7 child roster, including absent children.
  if base=="sensor_observation"{names=append(names,sensorsor.CandidateControlCopyOrder...)}
  tx,e:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return zero,e}
  defer tx.Rollback(context.Background())

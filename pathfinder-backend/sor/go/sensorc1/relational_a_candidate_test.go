@@ -41,6 +41,17 @@ func TestRelationalAStagePostgres(t *testing.T){
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
  if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  v,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
+ // A valid old wire batch in a non-retained test root must never enter
+ // the retained A/B authorities, including B's replay path.
+ oldDir:=filepath.Join(t.TempDir(),"ready");if e=os.Mkdir(oldDir,0750);e!=nil{t.Fatal(e)}
+ oldStore,e:=sensoringest.OpenReadyCustodyV6(oldDir);if e!=nil{t.Fatal(e)}
+ oldRaw,e:=v6.Encode(o);if e!=nil{t.Fatal(e)}
+ oldBatch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"reject-v6",Payload:append(oldRaw,'\n')}
+ if _,e=oldStore.Preserve(oldBatch);e!=nil{t.Fatal(e)}
+ oldKey,e:=sensoringest.ReadyKey(sensorID,oldBatch.Stream,oldBatch.BatchID);if e!=nil{t.Fatal(e)}
+ if _,e=a.commit(ctx,oldDir,oldKey,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("A admitted V6")}
+ if _,e=v.verify(ctx,oldDir,oldKey,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B admitted V6")}
+ if _,e=v.reclaimedProof(ctx,oldDir,oldDir,oldKey,sensor);e==nil{t.Fatal("B replay admitted V6")}
  root:=filepath.Join(t.TempDir(),"proof");if e=os.Mkdir(root,0750);e!=nil{t.Fatal(e)}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  receipt,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}

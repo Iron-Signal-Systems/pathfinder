@@ -50,6 +50,7 @@ func relationalStageCatalog(ctx context.Context,conn *pgx.Conn)([]string,map[str
 func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
  if a==nil||a.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("invalid A staging worker")}
  meta,err:=sensoringest.ReadReadyReceipt(dir,key);if err!=nil{return result,err}
+ if err=validateRetainedObservationVersion(meta);err!=nil{return result,err}
  plan,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return result,err}
  proof,err:=sensoringest.VerificationProof(meta);if err!=nil{return result,err}
  pin:=strings.TrimSuffix(string(proof),"\n")
@@ -95,4 +96,10 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
  if err=tx.Commit(ctx);err!=nil{return localBulkCommitResult{},fmt.Errorf("A staging commit uncertain: %w",err)}
  result.CommitTime=time.Since(began);result.NewBatches=1;result.NewRecords=int64(meta.RecordCount)
  return result,nil
+}
+
+// One check at the original boundary, never on every typed record.
+func validateRetainedObservationVersion(r sensoringest.ReadyReceipt)error{
+ if r.Stream==sensoringest.Observations&&r.SchemaVersion!="7"{return errors.New("retained observations require V7")}
+ return nil
 }

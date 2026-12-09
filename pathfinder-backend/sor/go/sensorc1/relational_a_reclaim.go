@@ -20,7 +20,8 @@ func prepareRelationalAReclaimer(ctx context.Context,conn *pgx.Conn)(*relational
 }
 func readReclaimReceipt(dir,key string)(sensoringest.ReadyReceipt,error){
  r,e:=sensoringest.ReadReadyReceipt(dir,key)
- if errors.Is(e,os.ErrNotExist){return sensoringest.ReadRetiredReceipt(dir,key)}
+ if errors.Is(e,os.ErrNotExist){r,e=sensoringest.ReadRetiredReceipt(dir,key)}
+ if e==nil{e=validateRetainedObservationVersion(r)}
  return r,e
 }
 // Reclamation requires the actual B and C proof files AND durable SQL

@@ -35,3 +35,7 @@ Provision receiver READY, B proof and C completion sources under distinct /var/d
     sh preflight-retained-files.sh RECEIVER_JAIL SOR_JAIL RECEIVER_READY SOR_B_ROOT SOR_C_ROOT
 
 This checks directory permissions, not actual 0440 file readability or write syscall denial. Validate those with disposable fixtures and verify local PostgreSQL peer logins, root-controlled service configs, storage capacity, PKI and listener separation before activation. No automatic live transition.
+
+## Current observation admission
+
+The retained candidate accepts V7 network observations only, on streaming bulk. Do not pass the V6 startup flag. Fresh observation tables and maintenance use one version-neutral storage roster, with no old-schema compatibility aliases. Existing non-retained custody is not imported or removed by this package.

@@ -59,7 +59,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-retention-fence.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-wireless-stage.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-completion.sql
-          pg -1 -f - < pathfinder-backend/sor/sql/relational-c-v6.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-c-observation-storage.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-v7.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-individual.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-wireless.sql
