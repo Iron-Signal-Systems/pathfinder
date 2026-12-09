@@ -31,4 +31,17 @@ func TestRelationalAStagePostgres(t *testing.T){
  result,e=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.ReplayedRecords!=5||result.CopyCalls!=0{t.Fatal(result,e)}
  var rows,children,legacy,done int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question),(SELECT count(*) FROM pathfinder.sensor_batch_index_completion),(SELECT count(*) FROM pathfinder_a_stage.batch_completion)").Scan(&rows,&children,&legacy,&done);e!=nil||rows!=5||children!=5||legacy!=0||done!=1{t.Fatal(rows,children,legacy,done,e)}
+ // Separate least-privilege fixture identity. No actual proof published.
+ for _,q:=range []string{"CREATE ROLE pf_stage_test_b NOLOGIN","GRANT USAGE ON SCHEMA pathfinder,pathfinder_a_stage TO pf_stage_test_b","GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder_a_stage TO pf_stage_test_b","GRANT SELECT ON pathfinder.sensor_batch,pathfinder.sensor_segment TO pf_stage_test_b"}{if _,e=conn.Exec(ctx,q);e!=nil{t.Fatal(e)}}
+ bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
+ if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
+ v,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
+ if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if _,e=bc.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_observation SET interface_name='tampered'");e==nil{t.Fatal("B could mutate")}
+ if _,e=conn.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_dns_question SET question_name='tampered.invalid'");e!=nil{t.Fatal(e)}
+ if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B accepted changed DNS")}
+ if _,e=conn.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_dns_question SET question_name='example.org'");e!=nil{t.Fatal(e)}
+ if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if _,e=conn.Exec(ctx,"INSERT INTO pathfinder_a_stage.sensor_observation_control(observation_at,observation_id,vlan_count,fragment_present) SELECT observed_at,observation_id,0,false FROM pathfinder_a_stage.sensor_observation LIMIT 1");e!=nil{t.Fatal(e)}
+ if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B accepted unexpected V7 child on V6 original")}
 }

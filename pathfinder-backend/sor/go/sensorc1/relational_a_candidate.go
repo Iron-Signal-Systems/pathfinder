@@ -29,6 +29,11 @@ func prepareRelationalAStage(ctx context.Context,conn *pgx.Conn)(*relationalASta
  var safe bool
  if e:=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('synchronous_commit')='on'").Scan(&safe);e!=nil{return nil,e}
  if !safe{return nil,errors.New("isolated durable staging required")}
+ order,schema,types,e:=relationalStageCatalog(ctx,conn);if e!=nil{return nil,e}
+ return &relationalAStage{conn:conn,order:order,schema:schema,types:types},nil
+}
+
+func relationalStageCatalog(ctx context.Context,conn *pgx.Conn)([]string,map[string][]string,map[string][]uint32,error){
  schema:=sensorsor.CandidateControlColumns()
  order:=append(append([]string(nil),relationalCopyOrder...),sensorsor.CandidateControlCopyOrder...)
  for _,name:=range relationalCopyOrder{schema[name]=sensorsor.RelationalSchema[name]}
@@ -37,9 +42,9 @@ func prepareRelationalAStage(ctx context.Context,conn *pgx.Conn)(*relationalASta
  physical:=make(map[string][]string,len(schema))
  for name,cols:=range schema{physical[name]=append([]string(nil),cols...)}
  for _,name:=range []string{"sensor_observation","sensor_conntrack_event","sensor_identity_snapshot","sensor_health"}{physical[name]=append(physical[name],"stream")}
- types,e:=localCatalogTypesIn(ctx,conn,order,physical,true,true,"pathfinder_a_stage");if e!=nil{return nil,e}
+ types,e:=localCatalogTypesIn(ctx,conn,order,physical,true,true,"pathfinder_a_stage");if e!=nil{return nil,nil,nil,e}
  for name,cols:=range schema{types[name]=types[name][:len(cols)]}
- return &relationalAStage{conn:conn,order:order,schema:schema,types:types},nil
+ return order,schema,types,nil
 }
 
 func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
