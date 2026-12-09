@@ -10,7 +10,7 @@ Three FreeBSD amd64 executables and six disabled startup definitions are include
 
 ## Database prerequisite
 
-Require a separately authorized empty PostgreSQL 18 instance/database named pathfinder_c1_clone. Never use the existing populated clone or a second database with that name in the same instance. A separately isolated PostgreSQL cluster is required if the existing clone remains running. Explicitly provision pathfinder_app NOLOGIN and the empty pathfinder schema, and pathfinder_correlation schema (compatibility namespace). Run each listed SQL file transactionally with psql -X -1 -v ON_ERROR_STOP=1 against the empty candidate only. Stop on the first error. Run retained-preflight.sql after schema application and before enabling logins. Register actual sensor roster separately. Keep the seven-family admission trigger enabled. Do not apply old wireless runtime grants or relax metadata constraints.
+Require a separately authorized empty PostgreSQL 18 instance/database named pathfinder_c1_clone. Never use the existing populated clone or a second database with that name in the same instance. A separately isolated PostgreSQL cluster is required if the existing clone remains running. Explicitly provision pathfinder_app NOLOGIN and the empty pathfinder schema, and pathfinder_correlation schema (compatibility namespace). Run each listed SQL file transactionally with psql -X -1 -v ON_ERROR_STOP=1 against the empty candidate only. Immediately before relational-runtime-roles.sql, revoke TEMPORARY on the isolated pathfinder_c1_clone database from PUBLIC; only the explicit A/C grants should remain. Do not change privileges on an existing cluster. Stop on the first error. Run retained-preflight.sql after schema application and before enabling logins. Register actual sensor roster separately. Keep the seven-family admission trigger enabled. Do not apply old wireless runtime grants or relax metadata constraints.
 
 ## Required filesystem and identity acceptance
 
@@ -39,3 +39,11 @@ This checks directory permissions, not actual 0440 file readability or write sys
 ## Current observation admission
 
 The retained candidate accepts V7 network observations only, on streaming bulk. Do not pass the V6 startup flag. Fresh observation tables and maintenance use one version-neutral storage roster, with no old-schema compatibility aliases. Existing non-retained custody is not imported or removed by this package.
+
+## Actual target peer-authentication preflight
+
+After fresh schema preflight, dedicated account creation, explicit local peer-only admission and LOGIN provisioning (but before starting retained services), run the trusted package's read-only gate from C220:
+
+    sh preflight-retained-peer.sh SOR_JAIL /tmp
+
+Use the actual configured Unix socket directory (the runtime uses port 5432). This checks all five identities through real OS-user sessions, common database OID, PostgreSQL 18, local transport, read-only B, durable commit settings, restricted role attributes and denial of live database access. All twenty cross-role login attempts must fail. It does not provision or alter HBA rules, users, mounts or services. The package now includes this gate and checks its hash and shell syntax. Linux peer-runtime CI passed run 48426280291; target FreeBSD checks must still run on C220. The policy values 7/14/90 are editable in the maintenance JSON, and expiration can be disabled.

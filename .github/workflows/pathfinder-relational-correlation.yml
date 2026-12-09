@@ -112,6 +112,7 @@ jobs:
           set -eu
           sh -n pathfinder-backend/dev/deploy/c220/stage-retained-files.sh
           sh -n pathfinder-backend/dev/deploy/c220/preflight-retained-files.sh
+          sh -n pathfinder-backend/dev/deploy/c220/preflight-retained-peer.sh
           pkg="$RUNNER_TEMP/pathfinder-retained"
           sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
           digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
