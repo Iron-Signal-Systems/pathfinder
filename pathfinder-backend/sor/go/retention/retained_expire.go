@@ -3,6 +3,7 @@ package retention
 import(
  "context"
  "errors"
+ "fmt"
  "time"
  "github.com/jackc/pgx/v5"
 )
@@ -55,8 +56,25 @@ func expireRetainedDayAt(ctx context.Context,conn *pgx.Conn,p Policy,spaces map[
  // CASCADE. Parent-level FK dependencies may require explicit detach;
  // if PostgreSQL rejects any drop the entire transaction rolls back.
  for _,name:=range names{if _,e=tx.Exec(ctx,"LOCK TABLE ONLY "+pgx.Identifier{retainedSchema,name}.Sanitize()+" IN ACCESS EXCLUSIVE MODE");e!=nil{return false,e}}
+ // DHCPv6 has a deferred reverse relay edge and an immediate option
+ // edge. Clear only these two expiring leaves under the existing locks
+ // before detaching; no parent constraint is removed. All other
+ // evidence is reclaimed by partition DDL, not row-wise deletion.
+ if family=="observations"{
+  if _,e=tx.Exec(ctx,"SET CONSTRAINTS ALL DEFERRED");e!=nil{return false,e}
+  for _,parent:=range []string{"sensor_observation_dhcp_v6_option","sensor_observation_dhcp_v6"}{
+   leaf:=pgx.Identifier{retainedSchema,parent+"_"+day.Format("20060102")}.Sanitize()
+   if _,e=tx.Exec(ctx,"DELETE FROM ONLY "+leaf);e!=nil{return false,fmt.Errorf("clear expiring DHCPv6 cycle: %w",e)}
+  }
+  if _,e=tx.Exec(ctx,"SET CONSTRAINTS ALL IMMEDIATE");e!=nil{return false,e}
+ }
+ // PostgreSQL's detach machinery removes inherited FK dependencies
+ // associated with this leaf, without modifying surviving constraints.
  for i:=len(names)-1;i>=0;i--{
-  if _,e=tx.Exec(ctx,"DROP TABLE "+pgx.Identifier{retainedSchema,names[i]}.Sanitize()+" RESTRICT");e!=nil{return false,e}
+  leaf:=pgx.Identifier{retainedSchema,names[i]}.Sanitize()
+  parent:=pgx.Identifier{retainedSchema,parents[i].name}.Sanitize()
+  if _,e=tx.Exec(ctx,"ALTER TABLE "+parent+" DETACH PARTITION "+leaf);e!=nil{return false,fmt.Errorf("detach retained %s: %w",names[i],e)}
+  if _,e=tx.Exec(ctx,"DROP TABLE "+leaf+" RESTRICT");e!=nil{return false,fmt.Errorf("drop retained %s: %w",names[i],e)}
  }
  if _,e=tx.Exec(ctx,"INSERT INTO pathfinder_c_retained.expired_day(family,cohort_day,contract_sha256) VALUES($1,$2::date,pathfinder_c_retained.retained_contract())",family,day.Format("2006-01-02"));e!=nil{return false,e}
  if e=tx.Commit(ctx);e!=nil{return false,e};return true,nil
