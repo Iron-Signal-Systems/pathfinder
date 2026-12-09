@@ -26,6 +26,8 @@ GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA pathfinder_c_retained TO pf_retained
 REVOKE INSERT ON pathfinder_c_retained.expired_day,pathfinder_c_retained.dictionary_gc_cursor,pathfinder_c_retained.creation_floor FROM pf_retained_c;
 GRANT UPDATE ON pathfinder_c_retained.v6_summary,pathfinder_c_retained.sensor_wifi_window,pathfinder_c_retained.sensor_bt_classic_window,pathfinder_c_retained.sensor_ble_window TO pf_retained_c;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pathfinder_c_retained TO pf_retained_c;
+-- Incomplete terminal proof contract: never expose candidate writes to runtime.
+REVOKE EXECUTE ON FUNCTION pathfinder_c_retained.commit_individual_terminal_candidate(uuid,text) FROM pf_retained_c;
 -- The reclaimer invokes the exact checked operation, not arbitrary
 -- DELETE on A or UPDATE on its completion pins. The function owner
 -- cannot write C or metadata and is not a member of any login role.

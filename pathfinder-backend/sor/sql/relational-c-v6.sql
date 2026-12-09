@@ -63,7 +63,8 @@ CREATE TABLE pathfinder_c_retained.batch_completion (
  source_records bigint NOT NULL CHECK(source_records>0),
  summarized_records bigint NOT NULL CHECK(summarized_records>=0),
  individual_records bigint NOT NULL CHECK(individual_records>=0 AND individual_records<=source_records),
- CHECK(summarized_records=source_records-individual_records),
+ expired_records bigint NOT NULL DEFAULT 0 CHECK(expired_records>=0 AND expired_records<=source_records-individual_records),
+ CHECK(summarized_records=source_records-individual_records-expired_records),
  committed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 -- Versioned contract is local to the database's typed binary representation.
