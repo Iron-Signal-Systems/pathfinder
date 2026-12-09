@@ -16,5 +16,7 @@
   "max_expirations_per_pass": 1,
   "dictionary_keys_per_pass": 1000,
   "poll": "5s",
-  "pass_timeout": "50s"
+  "pass_timeout": "50s",
+  "demand_candidates_per_pass": 128,
+  "demand_provisions_per_pass": 1
 }

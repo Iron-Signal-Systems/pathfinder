@@ -18,16 +18,19 @@ type RetainedScheduleOptions struct{
  Policy Policy
  Spaces map[string]Tier
  AheadDays,MaxProvisions,MaxMoves,MaxExpirations,DictionaryKeys int
+ DemandCandidates,DemandProvisions int
  PassTimeout,PollInterval time.Duration
 }
 type RetainedScheduleProgress struct{
  Family string
  Provisioned,Moved,Expired,Deferred int
  DictionaryExamined,DictionaryRemoved int64
+ DemandExamined,DemandProvisioned,DemandDeferred int
 }
 func(o RetainedScheduleOptions)validate()error{
  if e:=o.Policy.Validate();e!=nil{return e}
  if _,e:=retainedSpaces(o.Spaces);e!=nil{return e}
+ if o.DemandCandidates<0||o.DemandCandidates>10000||o.DemandProvisions<0||o.DemandProvisions>14||(o.DemandCandidates==0)!=(o.DemandProvisions==0){return errors.New("invalid historical demand limits")}
  if o.AheadDays<0||o.AheadDays>14||o.MaxProvisions<1||o.MaxProvisions>14||o.MaxMoves<0||o.MaxMoves>16||o.MaxExpirations<0||o.MaxExpirations>16||o.DictionaryKeys<0||o.DictionaryKeys>10000||o.PassTimeout<=0||o.PassTimeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid retained schedule limits")}
  return nil
 }
@@ -124,9 +127,15 @@ func retainedSchedulePass(ctx context.Context,conn *pgx.Conn,o RetainedScheduleO
 func RunRetainedSchedule(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOptions,report func(RetainedScheduleProgress))error{
  if ctx==nil||conn==nil{return errors.New("missing retained maintenance connection")}
  if e:=o.validate();e!=nil{return e}
+ demand:=retainedDemandCursor{}
  for i:=0;ctx.Err()==nil;i=(i+1)%len(retainedMaintenanceFamilies){
   pass,cancel:=context.WithTimeout(ctx,o.PassTimeout)
   result,e:=retainedSchedulePass(pass,conn,o,retainedMaintenanceFamilies[i],time.Time{})
+  if e==nil&&o.DemandCandidates>0{
+   var p retainedDemandProgress
+   p,e=retainedDemandPass(pass,conn,o,&demand,time.Time{})
+   result.DemandExamined=p.Examined;result.DemandProvisioned=p.Provisioned;result.DemandDeferred=p.Deferred
+  }
   cancel();if report!=nil{report(result)}
   if ctx.Err()!=nil{return nil}
   var pgErr *pgconn.PgError

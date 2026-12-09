@@ -13,6 +13,7 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
 )
 
 // Adapter for the existing adaptive pool and READY scanner. Each worker
@@ -43,6 +44,7 @@ func(w *relationalLiveWorker)process(ctx context.Context,key string,r sensoringe
  }
  _,e:=w.dispatch.process(ctx,key,sensor)
  if w.dispatch.role==relationalRoleB&&errors.Is(e,errLiveOriginalNotCommitted){return false,nil}
+ if w.dispatch.role==relationalRoleC&&retention.IsRetainedPartitionMissing(e){return false,nil}
  return e==nil,e
 }
 func(d *relationalDispatch)connection()*pgx.Conn{

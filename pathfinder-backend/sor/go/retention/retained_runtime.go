@@ -25,6 +25,8 @@ type retainedRuntimeConfig struct{
  Moves *int `json:"max_moves_per_pass"`
  Expirations *int `json:"max_expirations_per_pass"`
  Keys *int `json:"dictionary_keys_per_pass"`
+ DemandCandidates *int `json:"demand_candidates_per_pass"`
+ DemandProvisions *int `json:"demand_provisions_per_pass"`
  Poll string `json:"poll"`
  Timeout string `json:"pass_timeout"`
 }
@@ -40,10 +42,10 @@ func ParseRetainedRuntime(raw []byte)(string,RetainedScheduleOptions,error){
  dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
  if e=dec.Decode(&c);e!=nil{return "",zero,e}
  if e=dec.Decode(new(any));e!=io.EOF{return "",zero,errors.New("trailing retained config")}
- if c.Role!=RetainedMaintenanceRole||!retainedSocket.MatchString(c.Socket)||filepath.Clean(c.Socket)!=c.Socket||c.Ahead==nil||c.Provision==nil||c.Moves==nil||c.Expirations==nil||c.Keys==nil{return "",zero,errors.New("explicit retained maintenance configuration required")}
+ if c.Role!=RetainedMaintenanceRole||!retainedSocket.MatchString(c.Socket)||filepath.Clean(c.Socket)!=c.Socket||c.Ahead==nil||c.Provision==nil||c.Moves==nil||c.Expirations==nil||c.Keys==nil||c.DemandCandidates==nil||c.DemandProvisions==nil{return "",zero,errors.New("explicit retained maintenance configuration required")}
  p,e:=Parse(c.Retention);if e!=nil{return "",zero,e}
  poll,e:=time.ParseDuration(c.Poll);if e!=nil{return "",zero,e};timeout,e:=time.ParseDuration(c.Timeout);if e!=nil{return "",zero,e}
- o:=RetainedScheduleOptions{Policy:p,Spaces:map[string]Tier{c.Fast:Fast,c.Warm:Warm,c.Cold:Cold},AheadDays:*c.Ahead,MaxProvisions:*c.Provision,MaxMoves:*c.Moves,MaxExpirations:*c.Expirations,DictionaryKeys:*c.Keys,PollInterval:poll,PassTimeout:timeout}
+ o:=RetainedScheduleOptions{Policy:p,Spaces:map[string]Tier{c.Fast:Fast,c.Warm:Warm,c.Cold:Cold},AheadDays:*c.Ahead,MaxProvisions:*c.Provision,MaxMoves:*c.Moves,MaxExpirations:*c.Expirations,DictionaryKeys:*c.Keys,DemandCandidates:*c.DemandCandidates,DemandProvisions:*c.DemandProvisions,PollInterval:poll,PassTimeout:timeout}
  if e=o.validate();e!=nil{return "",zero,e};return c.Socket,o,nil
 }
 func checkRetainedMaintenanceRole(ctx context.Context,conn *pgx.Conn,requireSocket bool)error{

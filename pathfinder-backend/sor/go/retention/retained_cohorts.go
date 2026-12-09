@@ -121,6 +121,11 @@ func retainedLeaf(ctx context.Context,tx pgx.Tx,p retainedParent,day time.Time)(
 // candidate has no automatic historical creation or expiration authority.
 // Existing complete days in other configured tiers are idempotent.
 func ProvisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]Tier,family string,day time.Time)(bool,error){
+ return provisionRetainedDay(ctx,conn,spaces,family,day,nil,time.Time{})
+}
+// Historical demand selects the proper age tier inside the same
+// maintenance transaction that checks the tombstone and creates leaves.
+func provisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]Tier,family string,day time.Time,policy *Policy,fixtureNow time.Time)(bool,error){
  if ctx==nil||conn==nil||!retainedDayValid(day)||len(retainedFamilies[family])==0{return false,errors.New("invalid retained provision request")}
  if _,ok:=ctx.Deadline();!ok{return false,errors.New("bounded maintenance context required")}
  mapping,e:=retainedSpaces(spaces);if e!=nil{return false,e}
@@ -129,7 +134,7 @@ func ProvisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  if e=retainedSettings(ctx,tx);e!=nil{return false,e}
  var expired bool
  if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_c_retained.expired_day WHERE family=$1 AND cohort_day=$2::date)",family,day.Format("2006-01-02")).Scan(&expired);e!=nil{return false,e}
- if expired{return false,errors.New("expired retained cohort cannot be provisioned")}
+ if expired{return false,errRetainedDayExpired}
  parents:=retainedFamilies[family]
  missing:=0;placement:=""
  for _,p:=range parents{
@@ -142,7 +147,18 @@ func ProvisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  }
  if missing==0{return false,tx.Commit(ctx)}
  if missing!=len(parents){return false,errors.New("partial retained cohort")}
- fast:=mapping[Fast]
+ target:=Fast
+ if policy!=nil{
+  var now time.Time
+  if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return false,e}
+  if !fixtureNow.IsZero(){now=fixtureNow}
+  cut,e:=policy.At(now);if e!=nil{return false,e}
+  if end:=day.AddDate(0,0,1);!end.After(now){
+   target,e=cut.ClosedCohortTier(day,end,true);if e!=nil{return false,e}
+  }
+  if target==Expired{return false,errRetainedDayExpired}
+ }
+ fast:=mapping[target]
  if _,e=tx.Exec(ctx,"SELECT set_config('default_tablespace',$1,true)",fast);e!=nil{return false,e}
  for _,p:=range parents{
   bounds,e:=retainedBound(ctx,tx,p,day);if e!=nil{return false,e}
