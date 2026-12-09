@@ -19,7 +19,7 @@ jexec "$jail" test -S "$socket/.s.PGSQL.5432" || fail "missing local PostgreSQL 
 # prevent password, TCP, PG* environment and .pgpass fallback.
 query(){
  os_user=$1; db_user=$2; sql=$3
- jexec -U "$os_user" "$jail" /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin PGCONNECT_TIMEOUT=5 /usr/local/bin/psql -X -w -h "$socket" -p 5432 -U "$db_user" -d pathfinder_c1_clone -Atq -v ON_ERROR_STOP=1 -c "$sql"
+ jexec -U "$os_user" "$jail" /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin PGCONNECT_TIMEOUT=5 PGPASSFILE=/dev/null PGSERVICEFILE=/dev/null /usr/local/bin/psql -X -w -h "$socket" -p 5432 -U "$db_user" -d pathfinder_c1_clone -Atq -v ON_ERROR_STOP=1 -c "$sql"
 }
 oid=""
 for side in a b c reclaim maintenance; do
