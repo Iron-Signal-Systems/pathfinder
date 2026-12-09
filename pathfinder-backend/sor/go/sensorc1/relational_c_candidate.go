@@ -39,7 +39,6 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  if e!=nil{return result,e}
  var query string
  switch {
- case plan.Stream=="observations"&&plan.SchemaVersion=="6":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)"
  case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
  case plan.Stream=="conntrack"&&plan.SchemaVersion=="1",plan.Stream=="identity"&&plan.SchemaVersion=="1",plan.Stream=="health"&&plan.SchemaVersion=="2":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_individual($1::text::uuid,$2)"
  case (plan.Stream=="wifi"||plan.Stream=="bluetooth_classic"||plan.Stream=="bluetooth_le")&&plan.SchemaVersion=="1":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_wireless($1::text::uuid,$2)"

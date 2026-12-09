@@ -2,6 +2,10 @@ package sensorc1
 
 import (
  "context"
+ "bytes"
+ "crypto/sha256"
+ "encoding/hex"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "os"
  "path/filepath"
  "testing"
@@ -9,6 +13,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
+ v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
  "github.com/jackc/pgx/v5"
 )
 
@@ -19,12 +24,12 @@ func TestRelationalAStagePostgres(t *testing.T){
  if _,e=conn.Exec(ctx,"INSERT INTO pathfinder.sensor(sensor_id,sensor_key,sensor_type,display_name) VALUES($1::text::uuid,$2,'fixture','A stage')",sensorUUID,sensorID);e!=nil{t.Fatal(e)}
  a,e:=prepareRelationalAStage(ctx,conn);if e!=nil{t.Fatal(e)}
  dir:=filepath.Join(t.TempDir(),"ready");if e=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
- custody,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ custody,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
  o:=v5.New();o.SensorID=sensorID;o.Observed.Network.Protocol="tcp"
  var payload []byte
- for i:=0;i<5;i++{o.ObservedAt=time.Unix(1796390400+int64(i),123).UTC();o.Observed.DNS.Questions=[]v5.DNSQuestion{{Name:"example.org",Type:"A"}};raw,x:=v6.Encode(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')}
- batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"a-stage-go",Payload:payload}
- if _,e=custody.Preserve(batch);e!=nil{t.Fatal(e)}
+ for i:=0;i<5;i++{o.ObservedAt=time.Unix(1796390400+int64(i),123).UTC();o.Observed.DNS.Questions=[]v5.DNSQuestion{{Name:"example.org",Type:"A"}};raw,x:=retainedFixtureV7(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')}
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"a-stage-go",Payload:payload}
+ if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  sensor:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
  result,e:=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.NewRecords!=5||result.ProjectionWindows!=3{t.Fatal(result,e)}
@@ -47,5 +52,17 @@ func TestRelationalAStagePostgres(t *testing.T){
  if _,e=conn.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_dns_question SET question_name='example.org'");e!=nil{t.Fatal(e)}
  if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  if _,e=conn.Exec(ctx,"INSERT INTO pathfinder_a_stage.sensor_observation_control(observation_at,observation_id,vlan_count,fragment_present) SELECT observed_at,observation_id,0,false FROM pathfinder_a_stage.sensor_observation LIMIT 1");e!=nil{t.Fatal(e)}
- if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B accepted unexpected V7 child on V6 original")}
+ if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B accepted unexpected control child on V7 original")}
+}
+
+func retainedFixtureV7(o v5.Observation)([]byte,error){
+ base,e:=v6.FromV5(o);if e!=nil{return nil,e}
+ r:=v7.Record{Record:base};r.SchemaVersion=v7.Version
+ return v7.AppendCanonical(nil,r)
+}
+func preserveRetainedObservationFixture(ctx context.Context,s *sensoringest.ReadyCustody,b sensoringest.Batch)(sensoringest.CustodyReceipt,error){
+ sum:=sha256.Sum256(b.Payload);digest:=hex.EncodeToString(sum[:])
+ d:=bulk.Descriptor{SensorID:b.SensorID,Stream:string(b.Stream),SchemaVersion:b.SchemaVersion,BatchID:b.BatchID,PayloadSHA256:digest,PayloadBytes:len(b.Payload),RecordCount:bytes.Count(b.Payload,[]byte{'\n'}),Encoding:"identity",EncodedSHA256:digest,EncodedBytes:len(b.Payload)}
+ p,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{return sensoringest.CustodyReceipt{},e}
+ r,e:=s.PreserveBulk(ctx,bytes.NewReader(b.Payload),p);if e!=nil{return sensoringest.CustodyReceipt{},e};return r[0],nil
 }

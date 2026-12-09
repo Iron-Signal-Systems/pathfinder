@@ -14,7 +14,7 @@ ALTER TABLE pathfinder.sensor_segment ADD CONSTRAINT sensor_segment_stream_check
 ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_stream_check;
 ALTER TABLE pathfinder.sensor_batch ADD CONSTRAINT sensor_batch_stream_check CHECK(stream IN('observations','conntrack','identity','health','wifi','bluetooth_classic','bluetooth_le'));
 ALTER TABLE pathfinder.sensor_batch ADD CONSTRAINT sensor_batch_retained_wire_check CHECK(
- (stream='observations' AND schema_version IN('6','7')) OR
+ (stream='observations' AND schema_version='7') OR
  (stream IN('conntrack','identity','wifi','bluetooth_classic','bluetooth_le') AND schema_version='1') OR
  (stream='health' AND schema_version='2'));
 ALTER TABLE pathfinder.sensor_batch DROP CONSTRAINT sensor_batch_wire_schema_v6_check;

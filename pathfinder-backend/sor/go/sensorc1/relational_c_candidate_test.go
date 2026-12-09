@@ -9,10 +9,9 @@ import (
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
- v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
  "github.com/jackc/pgx/v5"
 )
-func TestRelationalCV6Postgres(t *testing.T){
+func TestRelationalCV7SummaryPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
  // Separate fixture schema partitions, all native PG. Use default leaves
@@ -30,7 +29,7 @@ func TestRelationalCV6Postgres(t *testing.T){
  c,e:=prepareRelationalCStage(ctx,conn);if e!=nil{t.Fatal(e)}
  dir,root,croot:=filepath.Join(t.TempDir(),"ready"),filepath.Join(t.TempDir(),"proof"),filepath.Join(t.TempDir(),"completion")
  for _,p:=range []string{dir,root,croot}{if e=os.Mkdir(p,0750);e!=nil{t.Fatal(e)}}
- custody,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ custody,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
  var contract string
  if e=conn.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{t.Fatal(e)}
  if e=custody.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:root,CRoot:croot,ContractSHA256:contract});e!=nil{t.Fatal(e)}
@@ -42,10 +41,10 @@ func TestRelationalCV6Postgres(t *testing.T){
   o.ObservedAt=time.Unix(1796515200+int64(i),123).UTC()
   if i==2{o.Observed.CapturedLength=100}
   if i==3{o.Observed.DNS.Questions=[]v5.DNSQuestion{{Name:"example.org",Type:"A"}}}
-  raw,x:=v6.Encode(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')
+  raw,x:=retainedFixtureV7(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')
  }
- batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"c-stage-v6",Payload:payload}
- if _,e=custody.Preserve(batch);e!=nil{t.Fatal(e)}
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"c-stage-v7-summary",Payload:payload}
+ if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  opts:=relationalDispatchOptions{ReadyRoot:dir,BRoot:root,CRoot:croot,Contract:contract,MaxRecords:2,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}
  da:=relationalDispatch{role:relationalRoleA,opts:opts,a:a}
@@ -106,11 +105,11 @@ func TestRelationalCV6Postgres(t *testing.T){
   if cursor.At.IsZero(){break}
  }
  var staged,child int
- if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6')),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_id=o.observation_id AND d.observation_at=o.observed_at WHERE o.batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6'))").Scan(&staged,&child);e!=nil||staged!=0||child!=0{t.Fatal(staged,child,e)}
+ if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v7-summary')),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_id=o.observation_id AND d.observation_at=o.observed_at WHERE o.batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v7-summary'))").Scan(&staged,&child);e!=nil||staged!=0||child!=0{t.Fatal(staged,child,e)}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal("B reclaimed replay",e)}
  cleaned,e:=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("retired reclamation replay",cleaned,e)}
  if e=conn.QueryRow(ctx,"SELECT (SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event)").Scan(&total,&events);e!=nil||total!=3||events!=1{t.Fatal("retained C changed",total,events,e)}
  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
- if receipt,e:=custody.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
+ if receipt,e:=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("recreated retired payload",e)}
 }
