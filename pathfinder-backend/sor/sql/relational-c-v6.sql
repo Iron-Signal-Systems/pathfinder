@@ -68,9 +68,9 @@ CREATE TABLE pathfinder_c_retained.batch_completion (
 );
 -- Versioned contract is local to the database's typed binary representation.
 -- A change to eligibility, fact roster or bucket requires a distinct epoch.
-CREATE FUNCTION pathfinder_c_retained.v6_contract() RETURNS text
+CREATE FUNCTION pathfinder_c_retained.retained_contract() RETURNS text
  LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp
- AS $$ SELECT encode(sha256(convert_to('pathfinder-c-v6-udp-exact-300s-v1','UTF8')),'hex') $$;
+ AS $$ SELECT encode(sha256(convert_to('pathfinder-c-v6-udp-300s-v7-individual-v1','UTF8')),'hex') $$;
 
 -- Called once per candidate C connection. Reuse bounded per-original
 -- grouped delta storage, not a permanent per-record contribution ledger.
@@ -97,7 +97,7 @@ BEGIN
  IF b.stream<>'observations' OR b.schema_version<>'6' THEN RAISE EXCEPTION 'unmapped C family'; END IF;
  SELECT * INTO done FROM pathfinder_c_retained.batch_completion WHERE batch_id=p_batch;
  IF FOUND THEN
-  IF done.receipt_proof<>p_pin OR done.contract_sha256<>pathfinder_c_retained.v6_contract() OR done.source_records<>b.record_count THEN RAISE EXCEPTION 'C replay conflict'; END IF;
+  IF done.receipt_proof<>p_pin OR done.contract_sha256<>pathfinder_c_retained.retained_contract() OR done.source_records<>b.record_count THEN RAISE EXCEPTION 'C replay conflict'; END IF;
   RETURN QUERY SELECT done.summarized_records,done.individual_records,true; RETURN;
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion c WHERE c.batch_id=p_batch AND c.receipt_proof=p_pin AND c.source_records=b.record_count)
@@ -145,7 +145,7 @@ BEGIN
  SELECT bucket_start_ns,fact_key,first_ns,last_ns,occurrence_count FROM pg_temp.pf_c_v6_delta ORDER BY bucket_start_ns,fact_key
  ON CONFLICT(bucket_start_ns,fact_key) DO UPDATE SET first_ns=least(v6_summary.first_ns,excluded.first_ns),last_ns=greatest(v6_summary.last_ns,excluded.last_ns),occurrence_count=v6_summary.occurrence_count+excluded.occurrence_count;
  INSERT INTO pathfinder_c_retained.batch_completion(batch_id,receipt_proof,contract_sha256,source_records,summarized_records,individual_records)
- VALUES(p_batch,p_pin,pathfinder_c_retained.v6_contract(),n,grouped,events);
+ VALUES(p_batch,p_pin,pathfinder_c_retained.retained_contract(),n,grouped,events);
  RETURN QUERY SELECT grouped,events,false;
 END $commit$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_c_retained FROM PUBLIC;

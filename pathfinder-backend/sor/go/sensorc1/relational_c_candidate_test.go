@@ -44,10 +44,10 @@ func TestRelationalCV6Postgres(t *testing.T){
  if _,e=custody.Preserve(batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  if _,e=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
- if _,e=c.commitV6(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
+ if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
- got,e:=c.commitV6(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=3||got.Individual!=1||got.Replay{t.Fatal(got,e)}
- again,e:=c.commitV6(ctx,dir,root,key,sensor);if e!=nil||!again.Replay||again.Summarized!=3||again.Individual!=1{t.Fatal(again,e)}
+ got,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=3||got.Individual!=1||got.Replay{t.Fatal(got,e)}
+ again,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||!again.Replay||again.Summarized!=3||again.Individual!=1{t.Fatal(again,e)}
  var facts,groups,total,events,children int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
 }

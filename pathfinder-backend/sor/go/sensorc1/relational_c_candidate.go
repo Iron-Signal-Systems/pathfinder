@@ -22,16 +22,21 @@ func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCSta
  if _,e:=conn.Exec(ctx,"SELECT pathfinder_c_retained.prepare_v6_worker()");e!=nil{return nil,e}
  return &relationalCStage{conn:conn},nil
 }
-func(c *relationalCStage)commitV6(ctx context.Context,dir,broot,key string,sensor LiveSensor)(relationalCResult,error){
+func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor LiveSensor)(relationalCResult,error){
  var result relationalCResult
  if ctx==nil||c==nil||c.conn==nil{return result,errors.New("missing C worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return result,e}
  plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return result,e}
- if plan.Stream!="observations"||plan.SchemaVersion!="6"{return result,errors.New("unmapped C candidate source")}
+ var query string
+ switch {
+ case plan.Stream=="observations"&&plan.SchemaVersion=="6":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)"
+ case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
+ default:return result,errors.New("unmapped C candidate source")
+ }
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}
  tx,e:=c.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return result,e};defer tx.Rollback(context.Background())
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
- if e=tx.QueryRow(ctx,"SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)",plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Replay);e!=nil{return relationalCResult{},e}
+ if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Replay);e!=nil{return relationalCResult{},e}
  if result.Summarized<0||result.Individual<0||result.Individual>int64(meta.RecordCount)||result.Summarized!=int64(meta.RecordCount)-result.Individual{return relationalCResult{},errors.New("C primary count mismatch")}
  if e=tx.Commit(ctx);e!=nil{return relationalCResult{},e};return result,nil
 }
