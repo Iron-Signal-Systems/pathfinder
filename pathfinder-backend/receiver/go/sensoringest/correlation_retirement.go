@@ -10,6 +10,7 @@ import (
 )
 
 const correlationEpoch = "pathfinder-retirement-relational-b-c-v1"
+const CorrelationVerificationSuffix = ".correlation-b-verified"
 const CorrelationCompletionSuffix = ".correlation-committed.json"
 const correlationAuthorizationSuffix = ".correlation-authorized.json"
 
@@ -108,7 +109,7 @@ func(s *ReadyCustody)requireCorrelationCommit(key string,r ReadyReceipt,bProof [
   return true,syncDirectory(root)
  }
  // A proof supplied to RetireVerified is not a trusted B-root file.
- actual,e:=readReadyFile(filepath.Join(c.BRoot,key+VerifiedSuffix),65)
+ actual,e:=readReadyFile(filepath.Join(c.BRoot,key+CorrelationVerificationSuffix),65)
  if errors.Is(e,os.ErrNotExist){return false,nil};if e!=nil{return false,e}
  if !bytes.Equal(actual,bProof){return false,ErrCustodyCorrupt}
  raw,e:=readCanonicalTiered(c.CRoot,key,CorrelationCompletionSuffix,&committed)
@@ -120,4 +121,31 @@ func(s *ReadyCustody)requireCorrelationCommit(key string,r ReadyReceipt,bProof [
   if !bytes.Equal(prior,raw){return false,ErrCustodyCorrupt}
  }
  return true,syncDirectory(root)
+}
+
+// PublishCorrelationVerificationProof is for the independently verified
+// staging epoch only. It cannot be consumed by a legacy B-only reaper.
+// The caller must have just completed independent readback successfully.
+// B root ownership and C/receiver read-only mounts are deployment gates.
+func PublishCorrelationVerificationProof(root,key string,r ReadyReceipt)error{
+ if e:=CheckVerificationRoot(root);e!=nil{return e}
+ expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return ErrInvalidBatch}
+ proof,e:=VerificationProof(r);if e!=nil{return e}
+ path:=filepath.Join(root,key+CorrelationVerificationSuffix)
+ created,e:=readyLink(root,path,proof);if e!=nil{return e}
+ if !created{
+  old,x:=readReadyFile(path,65);if x!=nil{return x};if !bytes.Equal(old,proof){return ErrCustodyCorrupt}
+ }
+ return syncDirectory(root)
+}
+
+// ReadCorrelationVerificationProof is C's trusted read-only B handoff.
+// A caller-supplied digest cannot substitute for the B-owned file.
+func ReadCorrelationVerificationProof(root,key string,r ReadyReceipt)([]byte,error){
+ if e:=CheckVerificationRoot(root);e!=nil{return nil,e}
+ expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return nil,ErrInvalidBatch}
+ proof,e:=readReadyFile(filepath.Join(root,key+CorrelationVerificationSuffix),65);if e!=nil{return nil,e}
+ want,e:=VerificationProof(r);if e!=nil{return nil,e}
+ if !bytes.Equal(proof,want){return nil,ErrCustodyCorrupt}
+ return proof,nil
 }

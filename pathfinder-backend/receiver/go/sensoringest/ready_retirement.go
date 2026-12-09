@@ -173,11 +173,13 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
   entries,err:=f.ReadDir(128)
   for _,entry:=range entries{
    suffix:=""
-   for _,candidate:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{if strings.HasSuffix(entry.Name(),candidate){suffix=candidate;break}}
+   candidates:=[]string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}
+   if s.correlation!=nil{candidates=[]string{CorrelationVerificationSuffix}}
+   for _,candidate:=range candidates{if strings.HasSuffix(entry.Name(),candidate){suffix=candidate;break}}
    if suffix==""{continue}
    key:=strings.TrimSuffix(entry.Name(),suffix)
    if !validRetirementKey(key){return n,ErrCustodyCorrupt}
-   for _,other:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{
+   for _,other:=range candidates{
     if other==suffix{continue}
     if _,e:=os.Lstat(filepath.Join(proofRoot,key+other));e==nil{return n,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return n,e}
    }
@@ -186,7 +188,8 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return n,e}
    already,e:=RetiredComplete(s.directory,key);if e!=nil{return n,e}
    if already{continue}
-   done,e:=s.retireWithProof(key,proof,suffix);if e!=nil{return n,e}
+   kind:=suffix;if kind==CorrelationVerificationSuffix{kind=VerifiedSuffix}
+   done,e:=s.retireWithProof(key,proof,kind);if e!=nil{return n,e}
    if done{n++}
   }
   if err!=nil{if errors.Is(err,io.EOF){return n,nil};return n,err}

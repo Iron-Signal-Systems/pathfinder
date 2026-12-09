@@ -22,8 +22,11 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  r,e:=ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
  proof,e:=VerificationProof(r);if e!=nil{t.Fatal(e)}
  if done,e:=s.RetireVerified(key,proof);done||e!=nil{t.Fatal("untrusted B proof",done,e)}
- if e=PublishVerificationProof(broot,key,r);e!=nil{t.Fatal(e)}
+ if e=PublishCorrelationVerificationProof(broot,key,r);e!=nil{t.Fatal(e)}
  if done,e:=s.RetireVerified(key,proof);done||e!=nil{t.Fatal("B only",done,e)}
+ if n,e:=s.ReapVerified(broot);n!=0||e!=nil{t.Fatal("B-only reaping",n,e)}
+ if got,e:=ReadCorrelationVerificationProof(broot,key,r);e!=nil||string(got)!=string(proof){t.Fatal("handoff",e)}
+ if _,e:=os.Stat(filepath.Join(broot,key+VerifiedSuffix));!errors.Is(e,os.ErrNotExist){t.Fatal("legacy proof emitted",e)}
  if _,_,e=ReadReady(dir,key);e!=nil{t.Fatal(e)}
  c,e:=NewCorrelationCompletion(r,cfg.ContractSHA256,0,1);if e!=nil{t.Fatal(e)}
  path:=filepath.Join(croot,key+CorrelationCompletionSuffix)
@@ -44,7 +47,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  if e=os.Link(filepath.Join(dir,key+".receipt.json"),filepath.Join(dir,RetiredDirectory,key+".receipt.json"));e!=nil{t.Fatal(e)}
  if e=syncDirectory(filepath.Join(dir,RetiredDirectory));e!=nil{t.Fatal(e)}
  if e=os.Remove(path);e!=nil{t.Fatal(e)}
- if e=os.Remove(filepath.Join(broot,key+VerifiedSuffix));e!=nil{t.Fatal(e)}
+ if e=os.Remove(filepath.Join(broot,key+CorrelationVerificationSuffix));e!=nil{t.Fatal(e)}
  old,e:=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
  if e=old.EnableSoRRetirement(broot);e==nil{t.Fatal("B-only downgrade accepted")}
  s,e=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}

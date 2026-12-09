@@ -36,7 +36,11 @@ func TestRelationalAStagePostgres(t *testing.T){
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
  if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  v,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
- if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ root:=filepath.Join(t.TempDir(),"proof");if e=os.Mkdir(root,0750);e!=nil{t.Fatal(e)}
+ if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ receipt,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
+ if _,e=sensoringest.ReadCorrelationVerificationProof(root,key,receipt);e!=nil{t.Fatal(e)}
+ if _,e=os.Stat(filepath.Join(root,key+sensoringest.VerifiedSuffix));!os.IsNotExist(e){t.Fatal("legacy proof created",e)}
  if _,e=bc.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_observation SET interface_name='tampered'");e==nil{t.Fatal("B could mutate")}
  if _,e=conn.Exec(ctx,"UPDATE pathfinder_a_stage.sensor_dns_question SET question_name='tampered.invalid'");e!=nil{t.Fatal(e)}
  if _,e=v.verify(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B accepted changed DNS")}
