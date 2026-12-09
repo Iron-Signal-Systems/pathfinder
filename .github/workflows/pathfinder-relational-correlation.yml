@@ -36,7 +36,13 @@ jobs:
             sleep 1
           done
           pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder;'
-          for version in 0008 0009 0010 0011 0012 0013 0014; do
+          for version in 0008 0009 0010 0011 0012 0013; do
+            set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+            test "$#" -eq 1 && test -f "$1"
+            pg -1 -f - < "$1"
+          done
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence.sql
+          for version in 0015 0016; do
             set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
             test "$#" -eq 1 && test -f "$1"
             pg -1 -f - < "$1"
