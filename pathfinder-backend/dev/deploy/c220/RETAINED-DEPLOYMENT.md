@@ -6,7 +6,7 @@ This is a **fresh-clone-only candidate**, not an upgrade of the currently runnin
 
 From a trusted clean checkout at the full approved commit, invoke `sh build-retained-package.sh EXACT_SHA ABSOLUTE_NEW_DIRECTORY`. Obtain the printed SHA256SUMS digest from the trusted build separately from the transferred package. Verify using a trusted checkout copy of `verify-retained-package.sh PACKAGE EXACT_SHA TRUSTED_MANIFEST_SHA256`. Exact file roster and digests, no symlinks or extras. SHA256 integrity is not a code signature. Keep package root-owned and non-writable by other users before staging.
 
-Three FreeBSD amd64 executables and six disabled startup definitions are included. SQL-ORDER is the exact fresh schema sequence tested in CI. No automatic installer, role activation, secret generation or destructive migration is included.
+Three FreeBSD amd64 executables and six disabled startup definitions are included. SQL-ORDER is the exact fresh schema sequence tested in CI. Additive file staging is included, but no automatic role activation, secret generation or destructive migration is included.
 
 ## Database prerequisite
 
@@ -21,3 +21,17 @@ Receiver owns fresh READY (0750); B owns B proof root (0750); C owns C completio
 ## Gates before activation
 
 Native populated partition movement/expiration; historical partition demand and late-original handling; complete authenticated receiver-to-C runtime test; proof cleanup lifecycle; real FreeBSD startup/stop and peer/mount acceptance; storage headroom and backlog acceptance on C220. Do not enable expiration or deploy against existing evidence until these pass. Configured target retention 7/14/90, initial worker and maintenance budgets are adjustable. No measured throughput for this candidate yet. Target 50k source records/sec with realistic simultaneous capture, indexing and maintenance.
+
+## Additive file staging and mount preflight
+
+On the FreeBSD host, use only dedicated isolated jails named pathfinder-retained-* with canonical roots beneath /fast/jails/roots/pathfinder-retained-*. This deliberately excludes the currently running C220 jail roots. From a trusted checkout run:
+
+    sh stage-retained-files.sh PACKAGE SOURCE_SHA TRUSTED_MANIFEST_SHA256 RECEIVER_JAIL SOR_JAIL I_APPROVE_ISOLATED_RETAINED_FILE_STAGING
+
+The script verifies the package and root-controlled ancestry, rejects existing runtime and service files, and installs only new immutable executables and disabled service definitions. It does not create users, configure mounts, run SQL, enable or start services. Partial staging must be inspected manually; never overwrite or automatically remove evidence.
+
+Provision receiver READY, B proof and C completion sources under distinct /var/db/pathfinder-retained/ paths inside their respective jails. In SoR mount receiver READY at /mnt/pathfinder-retained-ready. In receiver mount B and C at /mnt/pathfinder-retained-b and /mnt/pathfinder-retained-c. All cross-jail mounts are exact read-only nullfs mounts. SoR config must point to its actual B/C source directories (not the receiver's view paths). Align numeric reader group IDs and set primary group so immutable 0440 files are readable to authorized consumers. The read-only preflight checks mode/owner, exact mount topology, effective directory read/write access and private stage-state isolation:
+
+    sh preflight-retained-files.sh RECEIVER_JAIL SOR_JAIL RECEIVER_READY SOR_B_ROOT SOR_C_ROOT
+
+This checks directory permissions, not actual 0440 file readability or write syscall denial. Validate those with disposable fixtures and verify local PostgreSQL peer logins, root-controlled service configs, storage capacity, PKI and listener separation before activation. No automatic live transition.

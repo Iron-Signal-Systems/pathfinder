@@ -104,11 +104,15 @@ jobs:
       - name: Build and verify exact retained package
         run: |
           set -eu
+          sh -n pathfinder-backend/dev/deploy/c220/stage-retained-files.sh
+          sh -n pathfinder-backend/dev/deploy/c220/preflight-retained-files.sh
           pkg="$RUNNER_TEMP/pathfinder-retained"
           sh pathfinder-backend/dev/deploy/c220/build-retained-package.sh "$GITHUB_SHA" "$pkg"
           digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
           echo "TRUSTED_RETAINED_MANIFEST_SHA256=$digest"
           sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-retained-receiver pathfinder-retained-sor INVALID; then exit 1; fi
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-receiver pathfinder-sor I_APPROVE_ISOLATED_RETAINED_FILE_STAGING; then exit 1; fi
           touch "$pkg/unexpected"
           if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
           rm "$pkg/unexpected"
