@@ -22,12 +22,12 @@ func(c *relationalCStage)publishCommitted(ctx context.Context,dir,broot,croot,ke
  if meta.SensorID!=sensor.SensorID||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return errors.New("C publication sensor identity mismatch")}
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return e}
  batch:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
- summary,individual,e:=readCommittedDisposition(ctx,c.conn,meta,key,contract,sensor,strings.TrimSuffix(string(proof),"\n"),batch)
+ disposition,e:=readCommittedDisposition(ctx,c.conn,meta,key,contract,sensor,strings.TrimSuffix(string(proof),"\n"),batch)
  if e!=nil{return e}
  current,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return e}
  if current!=meta{return errors.New("C publication receipt changed")}
  if e=ctx.Err();e!=nil{return e}
- return sensoringest.PublishCorrelationCompletion(croot,meta,contract,summary,individual)
+ return sensoringest.PublishCorrelationCompletion(croot,meta,contract,disposition)
 }
 
 func(c *relationalCStage)commitAndPublish(ctx context.Context,dir,broot,croot,key,contract string,sensor LiveSensor)(relationalCResult,error){
@@ -46,21 +46,23 @@ func(c *relationalCStage)commitAndPublish(ctx context.Context,dir,broot,croot,ke
 
 // Shared committed-coverage query used by C publication and A reclaimer.
 type committedDispositionReader interface{QueryRow(context.Context,string,...any)pgx.Row}
-func readCommittedDisposition(ctx context.Context,q committedDispositionReader,meta sensoringest.ReadyReceipt,key,contract string,sensor LiveSensor,pin,batch string)(int64,int64,error){
- var count,summary,individual int64
+func readCommittedDisposition(ctx context.Context,q committedDispositionReader,meta sensoringest.ReadyReceipt,key,contract string,sensor LiveSensor,pin,batch string)(sensoringest.CorrelationDisposition,error){
+ var count int64
+ var d sensoringest.CorrelationDisposition
  // Both the exact original metadata and the coverage contract must match.
  // No reliance on old C relationship-only coverage or A completion alone.
- e:=q.QueryRow(ctx,`SELECT c.source_records,c.summarized_records,c.individual_records
+ e:=q.QueryRow(ctx,`SELECT c.source_records,c.summarized_records,c.individual_records,c.expired_records,
+ coalesce(w.source_reports,0),coalesce(w.represented_reports,0),coalesce(w.expired_reports,0)
  FROM pathfinder_c_retained.batch_completion c JOIN pathfinder.sensor_batch b USING(batch_id)
+ LEFT JOIN pathfinder_c_retained.wireless_reports w USING(batch_id)
  WHERE c.batch_id=$1::uuid AND c.receipt_proof=$2 AND c.contract_sha256=$3
  AND c.contract_sha256=pathfinder_c_retained.retained_contract()
  AND b.sensor_id=$4::uuid AND b.stream=$5 AND b.schema_version=$6 AND b.wire_batch_id=$7
  AND b.payload_sha256=$8 AND b.payload_bytes=$9 AND b.record_count=c.source_records
  AND b.preserved_at=$10 AND b.custody_reference=$11
- AND (b.stream NOT IN ('wifi','bluetooth_classic','bluetooth_le') OR EXISTS(
- SELECT 1 FROM pathfinder_c_retained.wireless_reports w WHERE w.batch_id=b.batch_id))`,
- batch,pin,contract,sensor.SensorUUID,string(meta.Stream),meta.SchemaVersion,meta.BatchID,meta.SHA256,int64(meta.PayloadBytes),localPGTime(meta.PreservedAt),receiverBatchReference(key)).Scan(&count,&summary,&individual)
- if e!=nil{return 0,0,e}
- if count!=int64(meta.RecordCount)||individual<0||individual>count||summary!=count-individual{return 0,0,errors.New("C publication conservation mismatch")}
- return summary,individual,nil
+ AND ((b.stream IN ('wifi','bluetooth_classic','bluetooth_le'))=(w.batch_id IS NOT NULL))`,
+ batch,pin,contract,sensor.SensorUUID,string(meta.Stream),meta.SchemaVersion,meta.BatchID,meta.SHA256,int64(meta.PayloadBytes),localPGTime(meta.PreservedAt),receiverBatchReference(key)).Scan(&count,&d.SummarizedRecords,&d.IndividualRecords,&d.ExpiredRecords,&d.SourceReports,&d.RetainedReports,&d.ExpiredReports)
+ if e!=nil{return sensoringest.CorrelationDisposition{},e}
+ if count!=int64(meta.RecordCount)||d.Validate(meta)!=nil{return sensoringest.CorrelationDisposition{},errors.New("C publication conservation mismatch")}
+ return d,nil
 }

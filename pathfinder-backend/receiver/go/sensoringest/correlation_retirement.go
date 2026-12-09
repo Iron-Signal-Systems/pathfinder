@@ -9,7 +9,7 @@ import (
  "strings"
 )
 
-const correlationEpoch = "pathfinder-retirement-relational-b-c-v1"
+const correlationEpoch = "pathfinder-retirement-relational-b-c-terminal-v1"
 const CorrelationVerificationSuffix = ".correlation-b-verified"
 const CorrelationCompletionSuffix = ".correlation-committed.json"
 const correlationAuthorizationSuffix = ".correlation-authorized.json"
@@ -23,8 +23,8 @@ type CorrelationRetirementConfig struct {
 
 // CorrelationCompletion binds complete primary disposition, not derived
 // relationship counts, to the exact independently verified original.
-// Candidate supports complete originals only. Mixed/expired originals
-// remain blocked until their separate disposition protocol is implemented.
+// Every source record receives exactly one terminal disposition.
+// Wireless report coverage is independent of primary record coverage.
 type CorrelationCompletion struct {
  Format string `json:"format"`
  Key string `json:"key"`
@@ -32,21 +32,52 @@ type CorrelationCompletion struct {
  BProofSHA256 string `json:"b_proof_sha256"`
  ContractSHA256 string `json:"contract_sha256"`
  SourceRecords int64 `json:"source_records"`
+ CorrelationDisposition
+}
+
+// CorrelationDisposition is shared by C publication and A reclamation.
+// All six counts are serialized, even when zero; there is no older
+// two-count decoding or compatibility representation.
+type CorrelationDisposition struct {
  SummarizedRecords int64 `json:"summarized_records"`
  IndividualRecords int64 `json:"individual_records"`
+ ExpiredRecords int64 `json:"expired_records"`
+ SourceReports int64 `json:"source_reports"`
+ RetainedReports int64 `json:"retained_reports"`
+ ExpiredReports int64 `json:"expired_reports"`
+}
+func(d CorrelationDisposition) Validate(r ReadyReceipt)error{
+ n:=int64(r.RecordCount)
+ if n<1||d.SummarizedRecords<0||d.IndividualRecords<0||d.ExpiredRecords<0||d.ExpiredRecords>n||
+ d.IndividualRecords>n-d.ExpiredRecords||d.SummarizedRecords!=n-d.ExpiredRecords-d.IndividualRecords{return ErrInvalidBatch}
+ switch r.Stream{
+ case "wifi","bluetooth_classic","bluetooth_le":
+  if r.SchemaVersion!="1"||d.SourceReports<n||d.ExpiredReports<d.ExpiredRecords||d.ExpiredReports>d.SourceReports||
+   d.RetainedReports<n-d.ExpiredRecords||d.RetainedReports!=d.SourceReports-d.ExpiredReports||
+   (d.ExpiredRecords==0&&d.ExpiredReports!=0)||(d.ExpiredRecords==n&&d.RetainedReports!=0){return ErrInvalidBatch}
+ case Observations:
+  if r.SchemaVersion!="7"{return ErrUnsupported}
+  fallthrough
+ case Conntrack,Identity,Health:
+  if d.SourceReports!=0||d.RetainedReports!=0||d.ExpiredReports!=0{return ErrInvalidBatch}
+  if r.Stream!=Observations&&d.SummarizedRecords!=0{return ErrInvalidBatch}
+ default:return ErrUnsupported
+ }
+ return nil
 }
 
 // NewCorrelationCompletion is a serialization helper, not proof that a
 // database commit occurred. Only the separately authorized C publisher
 // may write completion files, after reading its durable atomic commit.
-func NewCorrelationCompletion(r ReadyReceipt,contract string,summarized,individual int64)(CorrelationCompletion,error){
+func NewCorrelationCompletion(r ReadyReceipt,contract string,d CorrelationDisposition)(CorrelationCompletion,error){
  var zero CorrelationCompletion
  key,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil{return zero,e}
  if r.Stream==Observations&&r.SchemaVersion!="7"{return zero,ErrUnsupported}
- if r.Format!=ReadyFormat||!validRetirementKey(r.SHA256)||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes||r.RecordCount<1||r.RecordCount>MaxBatchRecords||!validRetirementKey(contract)||summarized<0||individual<0||individual>int64(r.RecordCount)||summarized!=int64(r.RecordCount)-individual{return zero,ErrInvalidBatch}
+ if r.Format!=ReadyFormat||!validRetirementKey(r.SHA256)||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes||r.RecordCount<1||r.RecordCount>MaxBatchRecords||!validRetirementKey(contract){return zero,ErrInvalidBatch}
+ if e=d.Validate(r);e!=nil{return zero,e}
  rb,e:=json.Marshal(r);if e!=nil{return zero,e}
  bp,e:=VerificationProof(r);if e!=nil{return zero,e}
- return CorrelationCompletion{Format:correlationEpoch,Key:key,ReceiptSHA256:tieredSHA(rb),BProofSHA256:tieredSHA(bp),ContractSHA256:contract,SourceRecords:int64(r.RecordCount),SummarizedRecords:summarized,IndividualRecords:individual},nil
+ return CorrelationCompletion{Format:correlationEpoch,Key:key,ReceiptSHA256:tieredSHA(rb),BProofSHA256:tieredSHA(bp),ContractSHA256:contract,SourceRecords:int64(r.RecordCount),CorrelationDisposition:d},nil
 }
 func checkCorrelationRoots(ready string,c CorrelationRetirementConfig)error{
  if !validRetirementKey(c.ContractSHA256){return ErrInvalidBatch}
@@ -99,7 +130,7 @@ func(s *ReadyCustody)requireCorrelationCommit(key string,r ReadyReceipt,bProof [
  path:=filepath.Join(root,key+correlationAuthorizationSuffix)
  var committed CorrelationCompletion
  check:=func()error{
-  expected,e:=NewCorrelationCompletion(r,c.ContractSHA256,committed.SummarizedRecords,committed.IndividualRecords)
+  expected,e:=NewCorrelationCompletion(r,c.ContractSHA256,committed.CorrelationDisposition)
   if e!=nil{return e}
   if committed!=expected||committed.Key!=key||committed.BProofSHA256!=tieredSHA(bProof){return ErrCustodyCorrupt}
   return nil
@@ -161,9 +192,9 @@ func CheckCorrelationPublicationRoots(ready,broot,croot,contract string)error{
 // PublishCorrelationCompletion serializes an already committed C
 // disposition. The caller MUST read durable database coverage first.
 // Publication cannot replace an existing conflicting completion.
-func PublishCorrelationCompletion(root string,r ReadyReceipt,contract string,summarized,individual int64)error{
+func PublishCorrelationCompletion(root string,r ReadyReceipt,contract string,d CorrelationDisposition)error{
  if e:=CheckVerificationRoot(root);e!=nil{return e}
- c,e:=NewCorrelationCompletion(r,contract,summarized,individual);if e!=nil{return e}
+ c,e:=NewCorrelationCompletion(r,contract,d);if e!=nil{return e}
  raw,e:=json.Marshal(c);if e!=nil{return e}
  path:=filepath.Join(root,c.Key+CorrelationCompletionSuffix)
  created,e:=readyLink(root,path,raw);if e!=nil{return e}
@@ -183,7 +214,7 @@ func ReadCorrelationCompletion(root,key string,r ReadyReceipt,contract string)(C
  if e:=CheckVerificationRoot(root);e!=nil{return c,e}
  if !validRetirementKey(key){return c,ErrInvalidBatch}
  if _,e:=readCanonicalTiered(root,key,CorrelationCompletionSuffix,&c);e!=nil{return CorrelationCompletion{},e}
- want,e:=NewCorrelationCompletion(r,contract,c.SummarizedRecords,c.IndividualRecords)
+ want,e:=NewCorrelationCompletion(r,contract,c.CorrelationDisposition)
  if e!=nil{return CorrelationCompletion{},e}
  if c!=want||c.Key!=key{return CorrelationCompletion{},ErrCustodyCorrupt}
  return c,nil
@@ -196,6 +227,6 @@ func ReadCorrelationCompletion(root,key string,r ReadyReceipt,contract string)(C
 func RejectCorrelationCustodyEpoch(directory string)error{
  raw,e:=readReadyFile(filepath.Join(directory,SoRPolicyFile),4096)
  if errors.Is(e,os.ErrNotExist){return nil};if e!=nil{return e}
- if bytes.HasPrefix(raw,[]byte(correlationEpoch+"\n")){return ErrUnsupported}
+ if bytes.HasPrefix(raw,[]byte("pathfinder-retirement-relational-b-c-")){return ErrUnsupported}
  return nil
 }

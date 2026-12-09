@@ -29,7 +29,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  if got,e:=ReadCorrelationVerificationProof(broot,key,r);e!=nil||string(got)!=string(proof){t.Fatal("handoff",e)}
  if _,e:=os.Stat(filepath.Join(broot,key+VerifiedSuffix));!errors.Is(e,os.ErrNotExist){t.Fatal("legacy proof emitted",e)}
  if _,_,e=ReadReady(dir,key);e!=nil{t.Fatal(e)}
- c,e:=NewCorrelationCompletion(r,cfg.ContractSHA256,0,1);if e!=nil{t.Fatal(e)}
+ c,e:=NewCorrelationCompletion(r,cfg.ContractSHA256,CorrelationDisposition{IndividualRecords:1});if e!=nil{t.Fatal(e)}
  path:=filepath.Join(croot,key+CorrelationCompletionSuffix)
  write:=func(v CorrelationCompletion){
   t.Helper();raw,x:=json.Marshal(v);if x!=nil{t.Fatal(x)}
@@ -42,10 +42,10 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  invalid=c;invalid.ContractSHA256=strings.Repeat("b",64);write(invalid)
  if done,e:=s.RetireVerified(key,proof);done||e==nil{t.Fatal("wrong contract accepted",done,e)}
  if e=os.Remove(path);e!=nil{t.Fatal(e)}
- if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,0,1);e!=nil{t.Fatal(e)}
- if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,0,1);e!=nil{t.Fatal("idempotent publication",e)}
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,CorrelationDisposition{IndividualRecords:1});e!=nil{t.Fatal(e)}
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,CorrelationDisposition{IndividualRecords:1});e!=nil{t.Fatal("idempotent publication",e)}
  if got,e:=ReadCorrelationCompletion(croot,key,r,cfg.ContractSHA256);e!=nil||got!=c{t.Fatal(got,e)}
- if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,1,0);e==nil{t.Fatal("conflicting publication accepted")}
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,CorrelationDisposition{ExpiredRecords:1});e==nil{t.Fatal("conflicting publication accepted")}
  // Simulate crash after durable authorization and receipt link, before unlink.
  if ok,e:=s.requireCorrelationCommit(key,r,proof,false);!ok||e!=nil{t.Fatal(ok,e)}
  if e=os.Link(filepath.Join(dir,key+".receipt.json"),filepath.Join(dir,RetiredDirectory,key+".receipt.json"));e!=nil{t.Fatal(e)}
@@ -66,4 +66,22 @@ func TestCorrelationRetirementFreshRootAndCount(t *testing.T){
  s,e:=OpenReadyCustodyV7Wireless(dir);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(filepath.Join(dir,"legacy"),[]byte("old"),0600);e!=nil{t.Fatal(e)}
  if e=s.EnableCorrelationRetirementCandidate(cfg);e==nil{t.Fatal("nonempty root accepted")}
+}
+
+func TestTerminalCorrelationDisposition(t *testing.T){
+ contract:=strings.Repeat("a",64)
+ r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:"test",Stream:"wifi",BatchID:"terminal",SHA256:strings.Repeat("b",64),RecordCount:3},SchemaVersion:"1",PayloadBytes:100}
+ valid:=CorrelationDisposition{SummarizedRecords:1,IndividualRecords:1,ExpiredRecords:1,SourceReports:140,RetainedReports:40,ExpiredReports:100}
+ if _,e:=NewCorrelationCompletion(r,contract,valid);e!=nil{t.Fatal(e)}
+ for _,d:=range []CorrelationDisposition{
+  {SummarizedRecords:1,IndividualRecords:1,SourceReports:140,RetainedReports:40,ExpiredReports:100},
+  {SummarizedRecords:1,IndividualRecords:1,ExpiredRecords:1,SourceReports:140,RetainedReports:41,ExpiredReports:100},
+  {ExpiredRecords:3,SourceReports:140,RetainedReports:1,ExpiredReports:139},
+  {SummarizedRecords:3,SourceReports:140,RetainedReports:139,ExpiredReports:1},
+  {ExpiredRecords:-1,IndividualRecords:4,SourceReports:140,RetainedReports:140},
+ }{if _,e:=NewCorrelationCompletion(r,contract,d);e==nil{t.Fatal("invalid disposition",d)}}
+ r.Stream=Observations;r.SchemaVersion="7"
+ if _,e:=NewCorrelationCompletion(r,contract,valid);e==nil{t.Fatal("wireless coverage on wired original")}
+ if _,e:=NewCorrelationCompletion(r,contract,CorrelationDisposition{SummarizedRecords:1,IndividualRecords:1,ExpiredRecords:1});e!=nil{t.Fatal(e)}
+ if _,e:=NewCorrelationCompletion(r,contract,CorrelationDisposition{ExpiredRecords:3});e!=nil{t.Fatal(e)}
 }

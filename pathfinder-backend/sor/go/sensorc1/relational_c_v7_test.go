@@ -104,7 +104,7 @@ func TestRelationalCV7Postgres(t *testing.T){
    (SELECT count(*) FROM pathfinder_c_retained.sensor_observation_lldp d JOIN pathfinder_c_retained.observation_event o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid),
    (SELECT count(*) FROM pathfinder_c_retained.observation_summary WHERE bucket_start_ns<$2)`,mp.BatchUUID,lateDay.AddDate(0,0,1).UnixNano()).Scan(&kept,&child,&old);x!=nil||kept!=1||child!=1||old!=0{t.Fatal(kept,child,old,x)}
   // Two-count proof readers and reclaimer must refuse the candidate.
-  if _,_,x=readCommittedDisposition(ctx,tx,mm,mk,contract,sensor,pin,mp.BatchUUID);x==nil{t.Fatal("old publication accepted terminal disposition")}
+  if _,x=readCommittedDisposition(ctx,tx,mm,mk,contract,sensor,pin,mp.BatchUUID);x==nil{t.Fatal("old publication accepted terminal disposition")}
   // Roll back candidate coverage until the new proof protocol is ready.
  }
  attempt(true)
