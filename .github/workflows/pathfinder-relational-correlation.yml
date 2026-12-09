@@ -82,6 +82,7 @@ jobs:
           cd pathfinder-backend/sor/go
           go test ./sensorc1 ./wirelesssor ./retention
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
+          sh ../../dev/deploy/c220/test-retained-peer-ci.sh pf-a-stage
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRetainedRolesPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedCohortsPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedSchedulePostgres$'
