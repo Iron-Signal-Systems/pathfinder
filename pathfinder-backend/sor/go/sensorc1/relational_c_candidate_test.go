@@ -4,6 +4,7 @@ import (
  "context"
  "os"
  "path/filepath"
+ "strings"
  "testing"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -61,7 +62,17 @@ func TestRelationalCV6Postgres(t *testing.T){
  if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e!=nil{t.Fatal("publication retry",e)}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
  proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil||proof.SummarizedRecords!=3||proof.IndividualRecords!=1{t.Fatal(proof,e)}
+ reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
+ if _,e=reclaimer.reclaim(ctx,dir,root,croot,key,strings.Repeat("f",64),sensor);e==nil{t.Fatal("wrong contract reclaimed")}
+ cleaned,e:=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=4||cleaned.Replay{t.Fatal(cleaned,e)}
+ var staged,child int
+ if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6')),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_id=o.observation_id AND d.observation_at=o.observed_at WHERE o.batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6'))").Scan(&staged,&child);e!=nil||staged!=0||child!=0{t.Fatal(staged,child,e)}
+ replay,e:=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||replay.ReplayedRecords!=4||replay.CopyCalls!=0{t.Fatal(replay,e)}
+ if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal("B reclaimed replay",e)}
+ again,e=c.commit(ctx,dir,root,key,sensor);if e!=nil||!again.Replay{t.Fatal(again,e)}
  if n,e:=custody.ReapVerified(root);e!=nil||n!=1{t.Fatal("B+C retirement",n,e)}
+ cleaned,e=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("retired reclamation replay",cleaned,e)}
+ if e=conn.QueryRow(ctx,"SELECT (SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event)").Scan(&total,&events);e!=nil||total!=3||events!=1{t.Fatal("retained C changed",total,events,e)}
  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
  if receipt,e:=custody.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("recreated retired payload",e)}

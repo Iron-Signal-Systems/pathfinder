@@ -64,6 +64,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-v7.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-individual.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-c-wireless.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-a-reclaim.sql
           cd pathfinder-backend/sor/go
           go test ./sensorc1 ./wirelesssor ./retention
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalAStagePostgres$'

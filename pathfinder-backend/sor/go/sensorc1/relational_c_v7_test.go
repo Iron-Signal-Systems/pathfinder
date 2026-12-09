@@ -30,8 +30,8 @@ func TestRelationalCV7Postgres(t *testing.T){
  if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  v,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
  c,e:=prepareRelationalCStage(ctx,conn);if e!=nil{t.Fatal(e)}
- ready,root:=filepath.Join(t.TempDir(),"ready"),filepath.Join(t.TempDir(),"proof")
- for _,p:=range []string{ready,root}{if e=os.Mkdir(p,0750);e!=nil{t.Fatal(e)}}
+ ready,root,croot:=filepath.Join(t.TempDir(),"ready"),filepath.Join(t.TempDir(),"proof"),filepath.Join(t.TempDir(),"completion")
+ for _,p:=range []string{ready,root,croot}{if e=os.Mkdir(p,0750);e!=nil{t.Fatal(e)}}
  store,e:=sensoringest.OpenReadyCustodyV7(ready);if e!=nil{t.Fatal(e)}
  day:=time.Date(2026,12,7,12,0,0,0,time.UTC);var raw []byte
  for i:=0;i<3;i++{
@@ -56,4 +56,11 @@ func TestRelationalCV7Postgres(t *testing.T){
   q:="SELECT NOT EXISTS((SELECT d.* FROM pathfinder_a_stage."+name+" d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid EXCEPT ALL SELECT * FROM pathfinder_c_retained."+name+") UNION ALL (SELECT * FROM pathfinder_c_retained."+name+" EXCEPT ALL SELECT d.* FROM pathfinder_a_stage."+name+" d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid))"
   if e=conn.QueryRow(ctx,q,plan.BatchUUID).Scan(&equal);e!=nil||!equal{t.Fatal(name,equal,e)}
  }
+ var contract string
+ if e=conn.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{t.Fatal(e)}
+ if e=c.publishCommitted(ctx,ready,root,croot,key,contract,sensor);e!=nil{t.Fatal(e)}
+ reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
+ cleaned,e:=reclaimer.reclaim(ctx,ready,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=3{t.Fatal(cleaned,e)}
+ if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=0{t.Fatal(n,e)}
+ if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.v6_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
 }
