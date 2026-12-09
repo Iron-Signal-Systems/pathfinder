@@ -103,9 +103,11 @@ func TestRelationalCV7Postgres(t *testing.T){
   if x=tx.QueryRow(ctx,`SELECT (SELECT count(*) FROM pathfinder_c_retained.observation_event WHERE batch_id=$1::uuid),
    (SELECT count(*) FROM pathfinder_c_retained.sensor_observation_lldp d JOIN pathfinder_c_retained.observation_event o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid),
    (SELECT count(*) FROM pathfinder_c_retained.observation_summary WHERE bucket_start_ns<$2)`,mp.BatchUUID,lateDay.AddDate(0,0,1).UnixNano()).Scan(&kept,&child,&old);x!=nil||kept!=1||child!=1||old!=0{t.Fatal(kept,child,old,x)}
-  // Two-count proof readers and reclaimer must refuse the candidate.
-  if _,x=readCommittedDisposition(ctx,tx,mm,mk,contract,sensor,pin,mp.BatchUUID);x==nil{t.Fatal("old publication accepted terminal disposition")}
-  // Roll back candidate coverage until the new proof protocol is ready.
+  // Shared readback now recognizes exact terminal coverage.
+  d,x:=readCommittedDisposition(ctx,tx,mm,mk,contract,sensor,pin,mp.BatchUUID)
+  if x!=nil||d.SummarizedRecords!=1||d.IndividualRecords!=1||d.ExpiredRecords!=2{t.Fatal(d,x)}
+  // Roll back temporary floor and coverage; separate runtime acceptance
+  // exercises durable publication and both reclamation authorities.
  }
  attempt(true)
  provisionObservationFixture(t,ctx,conn,eligibleDay)

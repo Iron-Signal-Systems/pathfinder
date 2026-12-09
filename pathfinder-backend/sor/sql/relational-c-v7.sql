@@ -72,13 +72,13 @@ LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $commit$
 DECLARE b pathfinder.sensor_batch%ROWTYPE; done pathfinder_c_retained.batch_completion%ROWTYPE;
  n bigint; events bigint; grouped bigint; t text;
  expired_count bigint; missing_count bigint; conflict_count bigint; keep_days date[];
- contract text; candidate_contract constant text:=encode(sha256(convert_to('pathfinder-c-terminal-candidate-v1','UTF8')),'hex');
+ contract text;
 BEGIN
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  IF b.stream<>'observations' OR b.schema_version<>'7' THEN RAISE EXCEPTION 'unmapped C family'; END IF;
  SELECT * INTO done FROM pathfinder_c_retained.batch_completion WHERE batch_id=p_batch;
  IF FOUND THEN
-  contract:=CASE WHEN done.expired_records>0 AND current_user='postgres' THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
+  contract:=pathfinder_c_retained.retained_contract();
   IF done.receipt_proof IS DISTINCT FROM p_pin OR done.contract_sha256<>contract OR done.source_records<>b.record_count THEN RAISE EXCEPTION 'C replay conflict'; END IF;
   RETURN QUERY SELECT done.summarized_records,done.individual_records,true,done.expired_records; RETURN;
  END IF;
@@ -135,13 +135,7 @@ BEGIN
  IF conflict_count<>0 THEN RAISE EXCEPTION 'C observation destination conflict'; END IF;
  IF missing_count<>0 THEN RAISE EXCEPTION USING ERRCODE='PFC02',MESSAGE='retained observation destination not provisioned'; END IF;
  IF n<>b.record_count OR grouped<>n-events-expired_count THEN RAISE EXCEPTION 'C primary disposition count mismatch'; END IF;
- -- No operational terminal authorization until receiver and reclaim
- -- share the three-count contract. Only isolated native fixture owner
- -- can exercise the expired case, using this same transaction.
- IF expired_count>0 AND current_user<>'postgres' THEN
-  RAISE EXCEPTION USING ERRCODE='PFC01',MESSAGE='retained original intersects permanently unavailable cohort';
- END IF;
- contract:=CASE WHEN expired_count>0 THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
+ contract:=pathfinder_c_retained.retained_contract();
  -- Retain exact typed child rows of nonmergeable events. FK rejects
  -- any child without its retained event. No child data is summarized.
  INSERT INTO pathfinder_c_retained.observation_dns_question SELECT q.* FROM pathfinder_a_stage.sensor_dns_question q JOIN pathfinder_a_stage.sensor_observation o ON q.observation_at=o.observed_at AND q.observation_id=o.observation_id WHERE o.batch_id=p_batch AND (o.observed_at AT TIME ZONE 'UTC')::date=ANY(keep_days);

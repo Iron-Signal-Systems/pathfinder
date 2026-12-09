@@ -105,7 +105,8 @@ func runWirelessTerminalFixture[T w.Facts](t *testing.T,ctx context.Context,conn
   parent:=map[string]string{"wifi":"sensor_wifi_window","bluetooth_classic":"sensor_bt_classic_window","bluetooth_le":"sensor_ble_window"}[family]
   var rows,records,reports int64
   if x=tx.QueryRow(ctx,"SELECT count(*),coalesce(sum(source_records),0)::bigint,coalesce(sum(report_count),0)::bigint FROM pathfinder_c_retained."+parent+" WHERE cohort_day=$1::date",eligible.Format("2006-01-02")).Scan(&rows,&records,&reports);x!=nil||rows!=1||records!=2||reports!=40{t.Fatal(family,rows,records,reports,x)}
-  if _,x=readCommittedDisposition(ctx,tx,meta,key,contract,sensor,pin,plan.BatchUUID);x==nil{t.Fatal("old proof accepted terminal wireless")}
+  disposition,x:=readCommittedDisposition(ctx,tx,meta,key,contract,sensor,pin,plan.BatchUUID)
+  if x!=nil||disposition.SummarizedRecords!=2||disposition.ExpiredRecords!=1||disposition.SourceReports!=140||disposition.RetainedReports!=40||disposition.ExpiredReports!=100{t.Fatal(disposition,x)}
  }
  attempt(true)
  provisionWirelessTerminalFixture(t,ctx,conn,family,eligible)

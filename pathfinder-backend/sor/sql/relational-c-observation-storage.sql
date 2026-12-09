@@ -71,7 +71,7 @@ CREATE TABLE pathfinder_c_retained.batch_completion (
 -- A change to eligibility, fact roster or bucket requires a distinct epoch.
 CREATE FUNCTION pathfinder_c_retained.retained_contract() RETURNS text
  LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp
- AS $$ SELECT encode(sha256(convert_to('pathfinder-c-v7-udp-300s-wired-individual-wireless-exact-v1','UTF8')),'hex') $$;
+ AS $$ SELECT encode(sha256(convert_to('pathfinder-c-v7-udp-300s-wired-individual-wireless-terminal-v1','UTF8')),'hex') $$;
 
 -- Called once per candidate C connection. Reuse bounded per-original
 -- grouped delta storage, not a permanent per-record contribution ledger.

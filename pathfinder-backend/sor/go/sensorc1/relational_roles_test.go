@@ -28,7 +28,7 @@ func TestRetainedRolesPostgres(t *testing.T){
  }
  for _,role:=range []string{"pf_retained_a","pf_retained_b","pf_retained_c","pf_retained_reclaim"}{
   var terminal bool
-  if e=conn.QueryRow(ctx,"SELECT has_function_privilege($1,'pathfinder_c_retained.commit_individual_terminal_candidate(uuid,text)','EXECUTE')",role).Scan(&terminal);e!=nil||terminal{t.Fatal(role,terminal,e)}
+  if e=conn.QueryRow(ctx,"SELECT has_function_privilege($1,'pathfinder_c_retained.commit_individual(uuid,text)','EXECUTE')",role).Scan(&terminal);e!=nil||terminal!=(role=="pf_retained_c"){t.Fatal(role,terminal,e)}
   var temp bool
   if e=conn.QueryRow(ctx,"SELECT has_database_privilege($1,current_database(),'TEMPORARY')",role).Scan(&temp);e!=nil||temp!=(role=="pf_retained_a"||role=="pf_retained_c"){t.Fatal(role,temp,e)}
   var execute bool

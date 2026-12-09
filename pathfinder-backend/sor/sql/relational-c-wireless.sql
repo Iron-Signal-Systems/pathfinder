@@ -509,13 +509,13 @@ DECLARE b pathfinder.sensor_batch%ROWTYPE; done pathfinder_c_retained.batch_comp
  parent_name text; source_count bigint; source_reports bigint; expired_count bigint; expired_reports bigint;
  keep_days date[]; missing_count bigint; conflict_count bigint; day_counts date[];
  record_counts bigint[]; report_counts bigint[]; contract text;
- candidate_contract constant text:=encode(sha256(convert_to('pathfinder-c-terminal-candidate-v1','UTF8')),'hex');
+
 BEGIN
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  IF b.stream NOT IN ('wifi','bluetooth_classic','bluetooth_le') OR b.schema_version<>'1' THEN RAISE EXCEPTION 'unmapped wireless family'; END IF;
  SELECT * INTO done FROM pathfinder_c_retained.batch_completion WHERE batch_id=p_batch;
  IF FOUND THEN
-  contract:=CASE WHEN done.expired_records>0 AND current_user='postgres' THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
+  contract:=pathfinder_c_retained.retained_contract();
   IF done.receipt_proof IS DISTINCT FROM p_pin OR done.contract_sha256<>contract OR done.source_records<>b.record_count
    OR NOT EXISTS(SELECT 1 FROM pathfinder_c_retained.wireless_reports w WHERE w.batch_id=p_batch AND w.represented_reports>=done.source_records-done.expired_records AND w.expired_reports>=done.expired_records AND (done.expired_records>0 OR w.expired_reports=0))
   THEN RAISE EXCEPTION 'wireless C replay conflict'; END IF;
@@ -539,8 +539,7 @@ BEGIN
  LEFT JOIN pathfinder_c_retained.classify_destination_days(b.stream,parent_name||'_window',day_counts) c ON c.cohort_day=d.day;
  IF conflict_count<>0 THEN RAISE EXCEPTION 'C wireless destination conflict'; END IF;
  IF missing_count<>0 THEN RAISE EXCEPTION USING ERRCODE='PFC02',MESSAGE='retained wireless destination not provisioned'; END IF;
- IF expired_count>0 AND current_user<>'postgres' THEN RAISE EXCEPTION USING ERRCODE='PFC01',MESSAGE='retained original intersects permanently unavailable cohort'; END IF;
- contract:=CASE WHEN expired_count>0 THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
+ contract:=pathfinder_c_retained.retained_contract();
  CASE b.stream
  WHEN 'wifi' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_wifi(p_batch,keep_days) m;
  WHEN 'bluetooth_classic' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_bt_classic(p_batch,keep_days) m;

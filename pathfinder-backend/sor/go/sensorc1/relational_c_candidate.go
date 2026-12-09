@@ -48,7 +48,6 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  tx,e:=c.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return result,e};defer tx.Rollback(context.Background())
  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",retention.RetainedMaintenanceKey);e!=nil{return result,e}
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
- if _,e=tx.Exec(ctx,"SELECT pathfinder_c_retained.check_original_day($1::uuid,$2)",plan.BatchUUID,strings.TrimSuffix(string(proof),"\n"));e!=nil{return result,e}
  if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Expired,&result.Replay);e!=nil{return relationalCResult{},e}
  if result.Summarized<0||result.Individual<0||result.Expired<0||result.Expired>int64(meta.RecordCount)||result.Individual>int64(meta.RecordCount)-result.Expired||result.Summarized!=int64(meta.RecordCount)-result.Individual-result.Expired{return relationalCResult{},errors.New("C primary count mismatch")}
  if e=tx.Commit(ctx);e!=nil{return relationalCResult{},e};return result,nil
