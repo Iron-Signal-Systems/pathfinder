@@ -41,7 +41,10 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  invalid=c;invalid.ContractSHA256=strings.Repeat("b",64);write(invalid)
  if done,e:=s.RetireVerified(key,proof);done||e==nil{t.Fatal("wrong contract accepted",done,e)}
  if e=os.Remove(path);e!=nil{t.Fatal(e)}
- write(c)
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,0,1);e!=nil{t.Fatal(e)}
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,0,1);e!=nil{t.Fatal("idempotent publication",e)}
+ if got,e:=ReadCorrelationCompletion(croot,key,r,cfg.ContractSHA256);e!=nil||got!=c{t.Fatal(got,e)}
+ if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,1,0);e==nil{t.Fatal("conflicting publication accepted")}
  // Simulate crash after durable authorization and receipt link, before unlink.
  if ok,e:=s.requireCorrelationCommit(key,r,proof,false);!ok||e!=nil{t.Fatal(ok,e)}
  if e=os.Link(filepath.Join(dir,key+".receipt.json"),filepath.Join(dir,RetiredDirectory,key+".receipt.json"));e!=nil{t.Fatal(e)}

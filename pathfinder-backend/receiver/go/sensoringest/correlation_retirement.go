@@ -149,3 +149,41 @@ func ReadCorrelationVerificationProof(root,key string,r ReadyReceipt)([]byte,err
  if !bytes.Equal(proof,want){return nil,ErrCustodyCorrupt}
  return proof,nil
 }
+
+// CheckCorrelationPublicationRoots checks the same isolation contract as
+// receiver startup. OS ownership and read-only mounts are provisioned
+// separately; this does not confer database or filesystem authority.
+func CheckCorrelationPublicationRoots(ready,broot,croot,contract string)error{
+ return checkCorrelationRoots(ready,CorrelationRetirementConfig{BRoot:broot,CRoot:croot,ContractSHA256:contract})
+}
+
+// PublishCorrelationCompletion serializes an already committed C
+// disposition. The caller MUST read durable database coverage first.
+// Publication cannot replace an existing conflicting completion.
+func PublishCorrelationCompletion(root string,r ReadyReceipt,contract string,summarized,individual int64)error{
+ if e:=CheckVerificationRoot(root);e!=nil{return e}
+ c,e:=NewCorrelationCompletion(r,contract,summarized,individual);if e!=nil{return e}
+ raw,e:=json.Marshal(c);if e!=nil{return e}
+ path:=filepath.Join(root,c.Key+CorrelationCompletionSuffix)
+ created,e:=readyLink(root,path,raw);if e!=nil{return e}
+ if !created{
+  prior,x:=readReadyFile(path,64<<10);if x!=nil{return x}
+  if !bytes.Equal(prior,raw){return ErrCustodyCorrupt}
+ }
+ return syncDirectory(root)
+}
+
+// ReadCorrelationCompletion validates canonical bytes, exact receipt,
+// contract and count conservation. The root must be C-owned and mounted
+// read-only by consumers. This is not a substitute for SQL commit checks
+// by the C publisher or reclaimer.
+func ReadCorrelationCompletion(root,key string,r ReadyReceipt,contract string)(CorrelationCompletion,error){
+ var c CorrelationCompletion
+ if e:=CheckVerificationRoot(root);e!=nil{return c,e}
+ if !validRetirementKey(key){return c,ErrInvalidBatch}
+ if _,e:=readCanonicalTiered(root,key,CorrelationCompletionSuffix,&c);e!=nil{return CorrelationCompletion{},e}
+ want,e:=NewCorrelationCompletion(r,contract,c.SummarizedRecords,c.IndividualRecords)
+ if e!=nil{return CorrelationCompletion{},e}
+ if c!=want||c.Key!=key{return CorrelationCompletion{},ErrCustodyCorrupt}
+ return c,nil
+}

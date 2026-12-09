@@ -27,9 +27,12 @@ func TestRelationalCV6Postgres(t *testing.T){
  if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  v,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
  c,e:=prepareRelationalCStage(ctx,conn);if e!=nil{t.Fatal(e)}
- dir,root:=filepath.Join(t.TempDir(),"ready"),filepath.Join(t.TempDir(),"proof")
- for _,p:=range []string{dir,root}{if e=os.Mkdir(p,0750);e!=nil{t.Fatal(e)}}
+ dir,root,croot:=filepath.Join(t.TempDir(),"ready"),filepath.Join(t.TempDir(),"proof"),filepath.Join(t.TempDir(),"completion")
+ for _,p:=range []string{dir,root,croot}{if e=os.Mkdir(p,0750);e!=nil{t.Fatal(e)}}
  custody,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ var contract string
+ if e=conn.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{t.Fatal(e)}
+ if e=custody.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:root,CRoot:croot,ContractSHA256:contract});e!=nil{t.Fatal(e)}
  // Repeated UDP tuple plus distinct captured length and a DNS event.
  o:=v5.New();o.SensorID=sensorID;o.Observed.Network.Protocol="udp";o.Observed.Network.Family="ipv4"
  o.Observed.Network.SourceIP="192.0.2.1";o.Observed.Network.DestinationIP="192.0.2.2";o.Observed.Transport.SourcePort=12345;o.Observed.Transport.DestinationPort=12346
@@ -46,8 +49,20 @@ func TestRelationalCV6Postgres(t *testing.T){
  if _,e=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e==nil{t.Fatal("C proof before commit")}
+ if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("B-only retirement",n,e)}
  got,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=3||got.Individual!=1||got.Replay{t.Fatal(got,e)}
  again,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||!again.Replay||again.Summarized!=3||again.Individual!=1{t.Fatal(again,e)}
  var facts,groups,total,events,children int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
+ // Simulate restart after C COMMIT before external proof publication.
+ if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("retired before C publication",n,e)}
+ if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e!=nil{t.Fatal(e)}
+ if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e!=nil{t.Fatal("publication retry",e)}
+ meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
+ proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil||proof.SummarizedRecords!=3||proof.IndividualRecords!=1{t.Fatal(proof,e)}
+ if n,e:=custody.ReapVerified(root);e!=nil||n!=1{t.Fatal("B+C retirement",n,e)}
+ if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
+ if receipt,e:=custody.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
+ if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("recreated retired payload",e)}
 }

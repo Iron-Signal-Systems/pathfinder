@@ -13,7 +13,7 @@ import (
 
 // C owns one connection and reusable per-original grouped delta table.
 // Candidate reads real B proof, not a supplied caller digest or legacy
-// completion. No payload reread, C proof publication or A reclamation.
+// completion. No payload reread or A reclamation.
 type relationalCStage struct{conn *pgx.Conn}
 type relationalCResult struct{Summarized,Individual int64;Replay bool}
 func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCStage,error){
