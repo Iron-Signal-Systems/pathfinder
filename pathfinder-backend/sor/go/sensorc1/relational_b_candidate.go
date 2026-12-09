@@ -36,7 +36,7 @@ func prepareRelationalBStage(ctx context.Context,conn *pgx.Conn)(*relationalBSta
  OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')))`).Scan(&role,&safe);e!=nil{return nil,e}
  if !safe{return nil,errors.New("B staging requires independent read-only authority")}
  order,schema,types,e:=relationalStageCatalog(ctx,conn);if e!=nil{return nil,e}
- tables:=append(append([]string(nil),order...),"batch_completion")
+ tables:=append(append([]string(nil),order...),"batch_completion","sensor_wifi_observation","sensor_wifi_suite","sensor_wifi_ie","sensor_bt_classic_observation","sensor_bt_classic_service","sensor_bt_classic_eir","sensor_ble_observation","sensor_ble_service","sensor_ble_ad","sensor_ble_manufacturer")
  var all bool
  if e=conn.QueryRow(ctx,`SELECT bool_and(has_table_privilege(current_user,'pathfinder_a_stage.'||n,'SELECT'))
  FROM unnest($1::text[]) n`,tables).Scan(&all);e!=nil{return nil,e}

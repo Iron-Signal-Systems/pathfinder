@@ -9,7 +9,7 @@ import (
 
 // This is a separately authored inverse mapping, not A's row roster.
 // It preserves explicit null vs empty, all scalar values and every child.
-func readWiFi(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.WiFiFacts,error){
+func readWiFi(ctx context.Context,tx factReadQuery,ids []int64)(map[int64]w.WiFiFacts,error){
  m:=map[int64]*readFact[w.WiFiFacts]{}
  rows,e:=tx.Query(ctx,`SELECT fact_id,fact_sha256,bssid::text,transmitter::text,receiver::text,source::text,destination::text,station::text,encode(ssid,'hex'),observed_frequency_mhz,advertised_channel,observed_channel_width_mhz,frame_type,frame_subtype,capability_bits,status_code,listen_interval,current_ap::text,rsn_version,rsn_capabilities,encode(group_cipher,'hex'),encode(group_management_cipher,'hex'),pairwise_cipher_count,akm_count,ie_count FROM pathfinder.sensor_wifi_fact WHERE fact_id=ANY($1)`,ids)
  if e!=nil{return nil,e};defer rows.Close()
@@ -31,10 +31,10 @@ func readWiFi(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.WiFiFacts,e
  e=visit(ctx,tx,`SELECT fact_id,ordinal,element_id,extension_id,declared_length,decode_state FROM pathfinder.sensor_wifi_ie WHERE fact_id=ANY($1) ORDER BY fact_id,ordinal LIMIT $2`,ids,func(rows pgx.Rows)error{
   var id int64;var n int32;var x w.IEDescriptor;if e:=rows.Scan(&id,&n,&x.ElementID,&x.ExtensionID,&x.DeclaredLength,&x.DecodeState);e!=nil{return e};f:=m[id];if f==nil{return ErrReadback};return appendChild(&f.value.IEDescriptors,f.counts[2],n,x)
  });if e!=nil{return nil,e}
- return finishFacts(m,func(f *readFact[w.WiFiFacts])bool{return complete(f.value.PairwiseCiphers,f.counts[0])&&complete(f.value.AKMSuites,f.counts[1])&&complete(f.value.IEDescriptors,f.counts[2])})
+ return finishFacts(m,isStageFactReader(tx),func(f *readFact[w.WiFiFacts])bool{return complete(f.value.PairwiseCiphers,f.counts[0])&&complete(f.value.AKMSuites,f.counts[1])&&complete(f.value.IEDescriptors,f.counts[2])})
 }
 
-func readClassic(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.ClassicFacts,error){
+func readClassic(ctx context.Context,tx factReadQuery,ids []int64)(map[int64]w.ClassicFacts,error){
  m:=map[int64]*readFact[w.ClassicFacts]{}
  rows,e:=tx.Query(ctx,`SELECT fact_id,fact_sha256,address_kind,encode(address_value,'hex'),address_namespace,encode(reported_name,'hex'),class_of_device,page_scan_repetition_mode,clock_offset,company_identifier,connection_event,status_code,reason_code,service_count,eir_count FROM pathfinder.sensor_bt_classic_fact WHERE fact_id=ANY($1)`,ids)
  if e!=nil{return nil,e};defer rows.Close()
@@ -51,9 +51,9 @@ func readClassic(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.ClassicF
  if e=rows.Err();e!=nil{return nil,e};rows.Close()
  e=visitServices(ctx,tx,"sensor_bt_classic_service",ids,func(id int64,n int32,x w.ServiceUUID)error{f:=m[id];if f==nil{return ErrReadback};return appendChild(&f.value.Services,f.counts[0],n,x)});if e!=nil{return nil,e}
  e=visitAD(ctx,tx,"sensor_bt_classic_eir",ids,func(id int64,n int32,x w.ADDescriptor)error{f:=m[id];if f==nil{return ErrReadback};return appendChild(&f.value.EIRDescriptors,f.counts[1],n,x)});if e!=nil{return nil,e}
- return finishFacts(m,func(f *readFact[w.ClassicFacts])bool{return complete(f.value.Services,f.counts[0])&&complete(f.value.EIRDescriptors,f.counts[1])})
+ return finishFacts(m,isStageFactReader(tx),func(f *readFact[w.ClassicFacts])bool{return complete(f.value.Services,f.counts[0])&&complete(f.value.EIRDescriptors,f.counts[1])})
 }
-func readLE(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.LEFacts,error){
+func readLE(ctx context.Context,tx factReadQuery,ids []int64)(map[int64]w.LEFacts,error){
  m:=map[int64]*readFact[w.LEFacts]{}
  rows,e:=tx.Query(ctx,`SELECT fact_id,fact_sha256,address_kind,encode(address_value,'hex'),address_namespace,encode(reported_name,'hex'),appearance,flags,event_bits,primary_phy,secondary_phy,advertising_sid,periodic_interval_units,data_status,connection_event,status_code,reason_code,service_count,manufacturer_count,ad_count FROM pathfinder.sensor_ble_fact WHERE fact_id=ANY($1)`,ids)
  if e!=nil{return nil,e};defer rows.Close()
@@ -74,23 +74,23 @@ func readLE(ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]w.LEFacts,error
  e=visit(ctx,tx,`SELECT fact_id,ordinal,company_identifier FROM pathfinder.sensor_ble_manufacturer WHERE fact_id=ANY($1) ORDER BY fact_id,ordinal LIMIT $2`,ids,func(rows pgx.Rows)error{
   var id int64;var n int32;var x uint16;if e:=rows.Scan(&id,&n,&x);e!=nil{return e};f:=m[id];if f==nil{return ErrReadback};return appendChild(&f.value.ManufacturerIDs,f.counts[1],n,x)
  });if e!=nil{return nil,e}
- return finishFacts(m,func(f *readFact[w.LEFacts])bool{return complete(f.value.Services,f.counts[0])&&complete(f.value.ManufacturerIDs,f.counts[1])&&complete(f.value.ADDescriptors,f.counts[2])})
+ return finishFacts(m,isStageFactReader(tx),func(f *readFact[w.LEFacts])bool{return complete(f.value.Services,f.counts[0])&&complete(f.value.ManufacturerIDs,f.counts[1])&&complete(f.value.ADDescriptors,f.counts[2])})
 }
 
 func childBudget(total *int,counts []*int32)error{
  for _,n:=range counts{if n!=nil{if *n<0||*n>w.MaxChildren||int(*n)>MaxChildren-*total{return ErrCapacity};*total+=int(*n)}}
  return nil
 }
-func visit(ctx context.Context,tx pgx.Tx,q string,ids []int64,fn func(pgx.Rows)error)error{
+func visit(ctx context.Context,tx factReadQuery,q string,ids []int64,fn func(pgx.Rows)error)error{
  rows,e:=tx.Query(ctx,q,ids,MaxChildren+1);if e!=nil{return e};defer rows.Close()
  n:=0;for rows.Next(){n++;if n>MaxChildren{return ErrCapacity};if e=fn(rows);e!=nil{return e}};return rows.Err()
 }
-func visitServices(ctx context.Context,tx pgx.Tx,table string,ids []int64,fn func(int64,int32,w.ServiceUUID)error)error{
+func visitServices(ctx context.Context,tx factReadQuery,table string,ids []int64,fn func(int64,int32,w.ServiceUUID)error)error{
  return visit(ctx,tx,"SELECT fact_id,ordinal,uuid_width,encode(uuid_bytes,'hex') FROM pathfinder."+table+" WHERE fact_id=ANY($1) ORDER BY fact_id,ordinal LIMIT $2",ids,func(rows pgx.Rows)error{
   var id int64;var n int32;var x w.ServiceUUID;if e:=rows.Scan(&id,&n,&x.Width,&x.BytesHex);e!=nil{return e};return fn(id,n,x)
  })
 }
-func visitAD(ctx context.Context,tx pgx.Tx,table string,ids []int64,fn func(int64,int32,w.ADDescriptor)error)error{
+func visitAD(ctx context.Context,tx factReadQuery,table string,ids []int64,fn func(int64,int32,w.ADDescriptor)error)error{
  return visit(ctx,tx,"SELECT fact_id,ordinal,ad_type,declared_length,decode_state FROM pathfinder."+table+" WHERE fact_id=ANY($1) ORDER BY fact_id,ordinal LIMIT $2",ids,func(rows pgx.Rows)error{
   var id int64;var n int32;var x w.ADDescriptor;if e:=rows.Scan(&id,&n,&x.ADType,&x.DeclaredLength,&x.DecodeState);e!=nil{return e};return fn(id,n,x)
  })

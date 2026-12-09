@@ -137,7 +137,7 @@ func addr(k,v,ns *string)(*w.Address,error){
  if k==nil{if v!=nil||ns!=nil{return nil,ErrReadback};return nil,nil}
  return &w.Address{Kind:*k,ValueHex:v,Namespace:ns},nil
 }
-func readFacts[T w.Facts](ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]T,error){
+func readFacts[T w.Facts](ctx context.Context,tx factReadQuery,ids []int64)(map[int64]T,error){
  var t T
  out:=map[int64]T{}
  switch any(t).(type){
@@ -151,13 +151,15 @@ func readFacts[T w.Facts](ctx context.Context,tx pgx.Tx,ids []int64)(map[int64]T
  }
  if len(out)!=len(ids){return nil,ErrReadback};return out,nil
 }
-func finishFacts[T w.Facts](m map[int64]*readFact[T],valid func(*readFact[T])bool)(map[int64]T,error){
+func finishFacts[T w.Facts](m map[int64]*readFact[T],staged bool,valid func(*readFact[T])bool)(map[int64]T,error){
  out:=make(map[int64]T,len(m))
  for id,f:=range m{
   if !valid(f){return nil,ErrReadback}
-  raw,e:=json.Marshal(f.value);if e!=nil{return nil,e}
-  h:=sha256.New();h.Write([]byte("pathfinder-wireless-fact-v1\x00"+w.Stream[T]()+"\x00"));h.Write(raw)
-  if !bytes.Equal(h.Sum(nil),f.digest){return nil,ErrReadback}
+  if !staged{
+   raw,e:=json.Marshal(f.value);if e!=nil{return nil,e}
+   h:=sha256.New();h.Write([]byte("pathfinder-wireless-fact-v1\x00"+w.Stream[T]()+"\x00"));h.Write(raw)
+   if !bytes.Equal(h.Sum(nil),f.digest){return nil,ErrReadback}
+  }else if f.digest!=nil{return nil,ErrReadback}
   out[id]=f.value
  }
  return out,nil
