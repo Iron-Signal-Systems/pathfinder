@@ -22,6 +22,12 @@ func TestRetainedCohortsPostgres(t *testing.T){
    moved,e:=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Warm,day.AddDate(0,0,8));if e!=nil||!moved{t.Fatal(moved,e)}
    moved,e=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Warm,day.AddDate(0,0,8));if e!=nil||moved{t.Fatal(moved,e)}
    moved,e=moveRetainedDayAt(ctx,conn,p,spaces,family,day,Cold,day.AddDate(0,0,15));if e!=nil||!moved{t.Fatal(moved,e)}
+   if _,e=expireRetainedDayAt(ctx,conn,p,spaces,family,day,day.AddDate(0,0,90));e==nil{t.Fatal("expired before entire day eligible")}
+   disabled:=p;disabled.ColdExpirationEnabled=false
+   if _,e=expireRetainedDayAt(ctx,conn,disabled,spaces,family,day,day.AddDate(0,0,91));e==nil{t.Fatal("disabled expiration accepted")}
+   expired,e:=expireRetainedDayAt(ctx,conn,p,spaces,family,day,day.AddDate(0,0,91));if e!=nil||!expired{t.Fatal(expired,e)}
+   expired,e=expireRetainedDayAt(ctx,conn,p,spaces,family,day,day.AddDate(0,0,91));if e!=nil||expired{t.Fatal(expired,e)}
+   if _,e=ProvisionRetainedDay(ctx,conn,spaces,family,day);e==nil{t.Fatal("expired day recreated")}
   })
  }
 }

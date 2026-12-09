@@ -127,6 +127,9 @@ func ProvisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  day=day.UTC()
  tx,e:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return false,e};defer tx.Rollback(context.Background())
  if e=retainedSettings(ctx,tx);e!=nil{return false,e}
+ var expired bool
+ if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_c_retained.expired_day WHERE family=$1 AND cohort_day=$2::date)",family,day.Format("2006-01-02")).Scan(&expired);e!=nil{return false,e}
+ if expired{return false,errors.New("expired retained cohort cannot be provisioned")}
  parents:=retainedFamilies[family]
  missing:=0;placement:=""
  for _,p:=range parents{
