@@ -45,8 +45,17 @@ func measurement(m *w.Measurement)[]any{if m==nil{return []any{nil,nil,nil,nil}}
 func project[T w.Facts](facts T)(projectedFact,error){
  raw,e:=json.Marshal(facts);if e!=nil{return projectedFact{},e}
  digest:=sha256.New();digest.Write([]byte("pathfinder-wireless-fact-v1\x00"+w.Stream[T]()+"\x00"));digest.Write(raw)
- out:=projectedFact{canonical:raw,children:make(map[string][][]any)}
+ out:=projectedFact{canonical:raw}
  copy(out.digest[:],digest.Sum(nil))
+ typed,e:=projectTyped(facts);if e!=nil{return projectedFact{},e}
+ out.scalar=typed.scalar;out.children=typed.children
+ return out,nil
+}
+
+// projectTyped is the same typed field conversion without serialization,
+// hashing or dictionary resolution; A staging uses it directly.
+func projectTyped[T w.Facts](facts T)(projectedFact,error){
+ out:=projectedFact{children:make(map[string][][]any)}
  switch f:=any(facts).(type){
  case w.WiFiFacts:
  out.scalar=[]any{mac(f.BSSID),mac(f.Transmitter),mac(f.Receiver),mac(f.Source),mac(f.Destination),mac(f.Station),hexPtr(f.SSIDHex),value(f.ObservedFrequencyMHz),num(f.AdvertisedChannel),value(f.ObservedChannelWidthMHz),num(f.FrameType),num(f.Subtype),num(f.CapabilityBits),num(f.StatusCode),num(f.ListenInterval),mac(f.CurrentAP),num(f.RSNVersion),num(f.RSNCapabilities),hexPtr(f.GroupCipherHex),hexPtr(f.GroupManagementCipherHex),listCount(f.PairwiseCiphers),listCount(f.AKMSuites),listCount(f.IEDescriptors)}

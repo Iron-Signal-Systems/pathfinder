@@ -32,7 +32,13 @@ func prepareRelationalAStage(ctx context.Context,conn *pgx.Conn)(*relationalASta
  schema:=sensorsor.CandidateControlColumns()
  order:=append(append([]string(nil),relationalCopyOrder...),sensorsor.CandidateControlCopyOrder...)
  for _,name:=range relationalCopyOrder{schema[name]=sensorsor.RelationalSchema[name]}
- types,e:=localCatalogTypesIn(ctx,conn,order,schema,true,true,"pathfinder_a_stage");if e!=nil{return nil,e}
+ // The four stream parents have one additional SQL-supplied constant
+ // column, not a source-projector field. Check the entire physical roster.
+ physical:=make(map[string][]string,len(schema))
+ for name,cols:=range schema{physical[name]=append([]string(nil),cols...)}
+ for _,name:=range []string{"sensor_observation","sensor_conntrack_event","sensor_identity_snapshot","sensor_health"}{physical[name]=append(physical[name],"stream")}
+ types,e:=localCatalogTypesIn(ctx,conn,order,physical,true,true,"pathfinder_a_stage");if e!=nil{return nil,e}
+ for name,cols:=range schema{types[name]=types[name][:len(cols)]}
  return &relationalAStage{conn:conn,order:order,schema:schema,types:types},nil
 }
 
