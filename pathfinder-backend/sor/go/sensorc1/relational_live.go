@@ -106,6 +106,24 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
   if actual!=oid{w.close();return nil,errors.New("retained worker database identity changed")}
   return w,nil
  },o.Side)
- first=nil;defer pool.close()
- return runLiveDiscoveryLoop(ctx,o,pool)
+ first=nil
+ gc:=relationalProofGC{};defer func(){pool.close();gc.close()}()
+ if o.Side=="a"{return runLiveDiscoveryLoop(ctx,o,pool)}
+ // Schedule a bounded page only after READY workers drain, using an
+ // existing publisher worker connection. No extra connection or daemon.
+ return runLiveDiscoveryLoop(ctx,o,pool,func()error{
+  result:=make(chan error,1)
+  select{
+  case pool.jobs<-func(worker liveWorker){
+   w,ok:=worker.(*relationalLiveWorker);if !ok{result<-errors.New("invalid proof cleanup worker");return}
+   pass,cancel:=context.WithTimeout(pool.ctx,o.PollInterval);defer cancel()
+   _,e:=gc.pass(pass,w.conn,o,opts,128);result<-e
+  }:
+  case <-pool.ctx.Done():return context.Cause(pool.ctx)
+  }
+  // Once enqueued the worker owns the cursor. Wait for it or for the
+  // pool to drain before releasing directory resources.
+  select{case e:=<-result:if errors.Is(e,context.DeadlineExceeded){return nil};return e
+  case <-pool.ctx.Done():return context.Cause(pool.ctx)}
+ })
 }

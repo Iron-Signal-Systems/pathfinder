@@ -227,7 +227,7 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
 
 // Shared bounded READY discovery loop. Candidate callers deliberately
 // leave VerificationRoot empty: their proofs are published by the stage.
-func runLiveDiscoveryLoop(ctx context.Context,o LiveOptions,pool *livePool)(err error){
+func runLiveDiscoveryLoop(ctx context.Context,o LiveOptions,pool *livePool,afterScan ...func()error)(err error){
  discovery:=liveDiscovery{}
  for{
   if ctx.Err()!=nil{return nil}
@@ -238,6 +238,7 @@ func runLiveDiscoveryLoop(ctx context.Context,o LiveOptions,pool *livePool)(err 
   discovery.deferred=progress.Deferred>progress.RetentionBlocked
   if o.Report!=nil{o.Report(progress)}
   if err!=nil{if ctx.Err()!=nil{return nil};return err}
+  for _,after:=range afterScan{if err=after();err!=nil{if ctx.Err()!=nil{return nil};return err}}
   timer:=time.NewTimer(o.PollInterval)
   select{case <-pool.ctx.Done():timer.Stop();if ctx.Err()!=nil{return nil};return context.Cause(pool.ctx);case <-timer.C:}
  }

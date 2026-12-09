@@ -138,13 +138,28 @@ func TestRelationalTerminalLifecyclePostgres(t *testing.T){
     if in.reports{expected.SourceReports=100;expected.ExpiredReports=100;if !allExpired{expected.SourceReports=140;expected.RetainedReports=40}}
     if proof.CorrelationDisposition!=expected{t.Fatal("terminal proof",proof.CorrelationDisposition,expected)}
     retire:=func(){t.Helper();if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("retirement",n,e)}}
-    if allExpired{retire()}
+    gc:=func(side string,want int){
+     t.Helper()
+     conn,x:=pgx.Connect(ctx,dsn);if x!=nil{t.Fatal(x)};defer conn.Close(context.Background())
+     if _,x=conn.Exec(ctx,"SET ROLE "+pgx.Identifier{"pf_retained_"+side}.Sanitize());x!=nil{t.Fatal(x)}
+     cursor:=relationalProofGC{};defer cursor.close()
+     progress,x:=cursor.pass(ctx,conn,LiveOptions{Side:side,Sensor:sensor},opts,1)
+     if x!=nil||progress.Examined>1||progress.Removed!=want{t.Fatal(side,progress,x)}
+    }
+    gc("b",0);gc("c",0)
+    if allExpired{retire();gc("b",0);gc("c",0)}
     cleaned,e:=reclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=int64(count)||cleaned.Replay{t.Fatal("A reclaim",cleaned,e)}
-    if !allExpired{retire()}
+    if !allExpired{gc("b",0);gc("c",0);retire()}
     cleaned,e=reclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("reclaim replay",cleaned,e)}
     batchUUID:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
     var remaining int64
     if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage."+in.aParent+" WHERE batch_id=$1::uuid",batchUUID).Scan(&remaining);e!=nil||remaining!=0{t.Fatal("A still holds source",remaining,e)}
+    // Both cleanup orders are independent. No external proof is
+    // needed for receiver replay after the owners remove their files.
+    if allExpired{gc("c",1);gc("b",1)}else{gc("b",1);gc("c",1)}
+    gc("b",0);gc("c",0)
+    if _,e=os.Stat(filepath.Join(broot,key+sensoringest.CorrelationVerificationSuffix));!os.IsNotExist(e){t.Fatal("B proof survived",e)}
+    if _,e=os.Stat(filepath.Join(croot,key+sensoringest.CorrelationCompletionSuffix));!os.IsNotExist(e){t.Fatal("C proof survived",e)}
     if !persist(){t.Fatal("retired replay not recognized")}
     if _,e=os.Stat(filepath.Join(ready,key+".ndjson"));!os.IsNotExist(e){t.Fatal("retired payload resurrected",e)}
    })
