@@ -1,0 +1,8 @@
+package sensorc1
+import("strings";"testing")
+func TestParseRetainedStageConfig(t *testing.T){
+ raw:=`{"side":"a","role":"pf_retained_a","ready_dir":"/mnt/pathfinder-retained-ready","state_dir":"/var/db/pathfinder-retained/a","b_proof_dir":"/mnt/pathfinder-retained-b","c_completion_dir":"/mnt/pathfinder-retained-c","socket":"/tmp","contract_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sensors":[{"key":"fixture","uuid":"00000000-0000-0000-0000-000000000001"}],"min_workers":1,"max_workers":4,"poll":"5s","projection_records":4096,"projection_bytes":8388608,"wireless_records":1024,"reclaim_limit":128,"reclaim_timeout":"45s"}`
+ o,e:=ParseRetainedStageConfig([]byte(raw),"a",CloneWriteAuthorization);if e!=nil||o.Live.Side!="a"||o.Live.Role!="pf_retained_a"||o.MaxRecords!=4096{t.Fatal(o,e)}
+ for _,bad:=range []string{strings.Replace(raw,"pf_retained_a","pf_retained_b",1),strings.Replace(raw,"\"min_workers\":1,","",1),strings.Replace(raw,"\"min_workers\":1","\"min_workers\":1,\"min_workers\":2",1),strings.Replace(raw,"\"key\":\"fixture\"","\"key\":\"fixture\",\"key\":\"other\"",1),strings.Replace(raw,"\"/mnt/pathfinder-retained-b\"","\"/mnt/pathfinder-retained-ready\"",1),raw+"{}",strings.Replace(raw,"\"projection_records\"","\"unknown\"",1)}{if _,e=ParseRetainedStageConfig([]byte(bad),"a",CloneWriteAuthorization);e==nil{t.Fatal("invalid config accepted",bad)}}
+ if _,e=ParseRetainedStageConfig([]byte(raw),"b",CloneWriteAuthorization);e==nil{t.Fatal("wrong service side")}
+}

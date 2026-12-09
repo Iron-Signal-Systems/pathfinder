@@ -1,0 +1,24 @@
+{
+  "side": "b",
+  "role": "pf_retained_b",
+  "ready_dir": "/mnt/pathfinder-retained-ready",
+  "state_dir": "/var/db/pathfinder-retained/b",
+  "b_proof_dir": "/mnt/pathfinder-retained-b",
+  "c_completion_dir": "/mnt/pathfinder-retained-c",
+  "socket": "/tmp",
+  "contract_sha256": "REPLACE_WITH_APPROVED_CONTRACT_SHA256",
+  "sensors": [
+    {
+      "key": "REPLACE_WITH_REGISTERED_SENSOR_KEY",
+      "uuid": "REPLACE_WITH_REGISTERED_SENSOR_UUID"
+    }
+  ],
+  "min_workers": 1,
+  "max_workers": 4,
+  "poll": "5s",
+  "projection_records": 4096,
+  "projection_bytes": 8388608,
+  "wireless_records": 1024,
+  "reclaim_limit": 128,
+  "reclaim_timeout": "45s"
+}

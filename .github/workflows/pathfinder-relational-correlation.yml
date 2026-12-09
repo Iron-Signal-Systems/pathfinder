@@ -73,7 +73,7 @@ jobs:
           pg -c "CREATE TABLESPACE pf_fixture_warm LOCATION '/pf-warm'"
           pg -c "CREATE TABLESPACE pf_fixture_cold LOCATION '/pf-cold'"
           pg -c 'GRANT CREATE ON TABLESPACE pg_default,pf_fixture_warm,pf_fixture_cold TO pf_retained_maintenance'
-          sh -n pathfinder-backend/sor/deploy/rc.d/pathfinder_retained_maintenance
+          for service in pathfinder-backend/sor/deploy/rc.d/pathfinder_retained_*; do sh -n "$service"; done
           cd pathfinder-backend/sor/go
           go test ./sensorc1 ./wirelesssor ./retention
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...

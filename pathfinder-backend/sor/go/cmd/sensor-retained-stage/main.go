@@ -2,6 +2,9 @@ package main
 
 import(
  "context"
+ "errors"
+ "io"
+ "path/filepath"
  "flag"
  "fmt"
  "os"
@@ -11,8 +14,21 @@ import(
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorc1"
 )
+func configBytes(path string)([]byte,error){
+ if !filepath.IsAbs(path)||filepath.Clean(path)!=path{return nil,errors.New("absolute canonical config path required")}
+ resolved,e:=filepath.EvalSymlinks(path);if e!=nil||resolved!=path{return nil,errors.New("config path must not contain symlinks")}
+ f,e:=os.Open(path);if e!=nil{return nil,e};defer f.Close()
+ i,e:=f.Stat();if e!=nil{return nil,e}
+ st,ok:=i.Sys().(*syscall.Stat_t)
+ if !ok||st.Uid!=0||!i.Mode().IsRegular()||i.Mode().Perm()&0022!=0||i.Size()<1||i.Size()>16384{return nil,errors.New("root-controlled regular configuration required")}
+ b,e:=io.ReadAll(io.LimitReader(f,16385));if e!=nil{return nil,e}
+ if len(b)>16384{return nil,errors.New("oversize maintenance config")}
+ return b,nil
+}
+
 func main(){
  var o sensorc1.RetainedStageOptions
+ file:=flag.String("config","","absolute root-controlled stage JSON; exclusive with operational flags")
  l:=&o.Live
  l.Relational=true;l.V7Admission=true;l.WirelessAdmission=true
  flag.StringVar(&l.Side,"side","","a, b, c or reclaim")
@@ -37,6 +53,13 @@ func main(){
   l.Sensors=append(l.Sensors,sensorc1.LiveSensor{SensorID:key,SensorUUID:id});return nil
  })
  flag.Parse()
+ if *file!=""{
+  allowed:=true
+  flag.Visit(func(f *flag.Flag){if f.Name!="config"&&f.Name!="side"&&f.Name!="authorization"{allowed=false}})
+  if !allowed{fmt.Fprintln(os.Stderr,"config cannot be combined with operational flags");os.Exit(2)}
+  raw,e:=configBytes(*file);if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(2)}
+  o,e=sensorc1.ParseRetainedStageConfig(raw,l.Side,l.Authorization);if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(2)}
+ }
  if flag.NArg()!=0||len(l.Sensors)==0{fmt.Fprintln(os.Stderr,"explicit sensor roster required; no positional arguments");os.Exit(2)}
  l.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_RETAINED side=%s completed=%d records=%d deferred=%d\n",p.Side,p.Completed,p.Records,p.Deferred)}
  o.ReportReclaim=func(a,b,c,d,e int64){fmt.Printf("PATHFINDER_RETAINED_RECLAIM examined=%d deferred=%d completed=%d records=%d replayed=%d\n",a,b,c,d,e)}
