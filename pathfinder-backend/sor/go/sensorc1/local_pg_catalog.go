@@ -50,12 +50,17 @@ func localCatalogTypes(ctx context.Context,conn *pgx.Conn,mode ...bool)(map[stri
 // Candidate callers require the exact physical column roster for their
 // new tables, not a permissive subset of the actual catalog.
 func localCatalogTypesFor(ctx context.Context,conn *pgx.Conn,order []string,schema map[string][]string,relational,exact bool)(map[string][]uint32,error){
+    return localCatalogTypesIn(ctx,conn,order,schema,relational,exact,"pathfinder")
+}
+
+func localCatalogTypesIn(ctx context.Context,conn *pgx.Conn,order []string,schema map[string][]string,relational,exact bool,target string)(map[string][]uint32,error){
+    if target!="pathfinder"&&target!="pathfinder_a_stage"{return nil,fmt.Errorf("invalid catalog schema")}
     rows,err:=conn.Query(ctx,`
         SELECT c.relname,a.attname,a.atttypid
         FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
         JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='pathfinder' AND c.relname::text=ANY($1::text[])
-          AND a.attnum>0 AND NOT a.attisdropped`,order)
+        WHERE n.nspname=$2 AND c.relname::text=ANY($1::text[])
+          AND a.attnum>0 AND NOT a.attisdropped`,order,target)
     if err!=nil{return nil,err}
     defer rows.Close()
     catalog:=make(map[string]map[string]uint32,len(order))

@@ -154,6 +154,11 @@ func(w *LocalPGWriter) copyLiveProjection(ctx context.Context,tx pgx.Tx,evidence
 // Reuse the same bounded binary COPY implementation for the candidate
 // protocol roster; callers select and validate the roster before COPY.
 func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32)error{
+ return copyProjectionTablesInto(ctx,tx,evidence,result,order,types,"pathfinder")
+}
+
+func copyProjectionTablesInto(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32,target string)error{
+ if target!="pathfinder"&&target!="pathfinder_a_stage"{return errors.New("invalid COPY schema")}
  cache:=make(localValueCache)
  for _,name:=range order{
   table:=evidence.Tables[name];if table==nil{continue}
@@ -162,7 +167,7 @@ func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evid
    end,size,err:=localCopyChunkEnd(table,start);if err!=nil{return err}
    if end<=start{return errors.New("C1 live: empty COPY unit")}
    began:=time.Now()
-   n,err:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder",name},table.Names,pgx.CopyFromSlice(end-start,func(i int)([]any,error){
+   n,err:=tx.CopyFrom(ctx,pgx.Identifier{target,name},table.Names,pgx.CopyFromSlice(end-start,func(i int)([]any,error){
     row:=table.NativeRows[start+i]
     if len(row)!=len(oids){return nil,errors.New("C1 live: native row width mismatch")}
     for j,cell:=range row{
