@@ -47,6 +47,10 @@ func run() error {
  allowV7:=flag.Bool("development-v7",false,"explicit isolated V7 streaming bulk admission; requires V6 gate and SoR retirement")
  wireless:=flag.Bool("development-wireless",false,"explicit mixed wireless backend admission; requires matched schema, A/B and maintenance")
  verificationRoot:=flag.String("verified-dir","","read-only B verification proof directory for relational custody retirement")
+ correlationRetirement:=flag.Bool("correlation-retirement",false,"explicit isolated retained B+C retirement epoch; fresh READY only")
+ correlationRoot:=flag.String("correlation-completion-dir","","read-only C completion directory")
+ correlationContract:=flag.String("correlation-contract-sha256","","approved retained representation digest")
+ correlationAuth:=flag.String("correlation-authorization","","explicit isolated retained receiver authorization")
  sorRetirement:=flag.Bool("sor-retirement",false,"explicit isolated transition to SoR B-only retirement; reconcile old archive retirement first")
  archiveCompletion:=flag.String("archive-completion-dir","","read-only writer completion root")
  archiveProof:=flag.String("archive-proof-dir","","read-only independent archive verification root")
@@ -64,8 +68,12 @@ func run() error {
 		return fmt.Errorf("server-cert, server-key, client-ca, identities and exactly one of ready-dir or legacy custody-dir are required")
 	}
 	if *bulkBytes!=0&&(!*allowV6||*readyDir==""||*bulkTimeout<time.Minute||*bulkTimeout>30*time.Minute){return fmt.Errorf("bulk requires isolated V6 READY and bounded timeout")}
- if *allowV7&&(!*allowV6||*bulkBytes==0||!*sorRetirement){return fmt.Errorf("development-v7 requires bulk, V6 and SoR retirement gates")}
- if *wireless&&(!*allowV7||*verificationRoot==""){return fmt.Errorf("wireless requires V7 and B-only retirement proof root")}
+ if err:=validateCorrelationMode(*correlationRetirement,*sorRetirement,*allowV6,*allowV7,*wireless,*bulkBytes,*readyDir,*verificationRoot,*correlationRoot,*correlationContract,*correlationAuth,*archiveCompletion,*archiveProof,*catalogAck);err!=nil{return err}
+ if *readyDir!=""&&! *correlationRetirement{
+  if err:=sensoringest.RejectCorrelationCustodyEpoch(*readyDir);err!=nil{return err}
+ }
+ if *allowV7&&(!*allowV6||*bulkBytes==0||(!*sorRetirement&&!*correlationRetirement)){return fmt.Errorf("development-v7 requires bulk, V6 and explicit retirement gate")}
+ if *wireless&&(!*allowV7||*verificationRoot==""){return fmt.Errorf("wireless requires V7 and independent B proof root")}
  if *allowV6 && *readyDir=="" {return fmt.Errorf("development-v6 requires ready-dir")}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() {
@@ -102,6 +110,8 @@ func run() error {
   retirement=custody.(*sensoringest.ReadyCustody)
   if tiered{
    err=retirement.EnableTieredRetirement(sensoringest.TieredRetirementConfig{BRoot:*verificationRoot,CompletionRoot:*archiveCompletion,ArchiveProofRoot:*archiveProof,CatalogAckRoot:*catalogAck})
+  }else if *correlationRetirement{
+   err=retirement.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:*verificationRoot,CRoot:*correlationRoot,ContractSHA256:*correlationContract})
   }else if *sorRetirement{err=retirement.EnableSoRRetirement(*verificationRoot)}else{err=retirement.EnableRetirement()}
   if err!=nil{return err}
  }

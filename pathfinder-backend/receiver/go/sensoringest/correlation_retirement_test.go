@@ -14,8 +14,9 @@ func correlationRoot(t *testing.T)string{
 func TestCorrelationRetirementCandidate(t *testing.T){
  dir:=correlationRoot(t);broot:=correlationRoot(t);croot:=correlationRoot(t)
  cfg:=CorrelationRetirementConfig{BRoot:broot,CRoot:croot,ContractSHA256:strings.Repeat("a",64)}
- s,e:=OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ s,e:=OpenReadyCustodyV7Wireless(dir);if e!=nil{t.Fatal(e)}
  if e=s.EnableCorrelationRetirementCandidate(cfg);e!=nil{t.Fatal(e)}
+ if e=RejectCorrelationCustodyEpoch(dir);!errors.Is(e,ErrUnsupported){t.Fatal("legacy runtime accepted retained root",e)}
  batch:=Batch{SensorID:"test",Stream:Conntrack,SchemaVersion:"1",BatchID:"c-gate",Payload:[]byte("{\"record_type\":\"conntrack_event\",\"schema_version\":\"1\",\"observed_at\":\"2026-11-20T10:00:00Z\",\"event_type\":\"new\",\"original\":{},\"reply\":{},\"original_counters\":{},\"reply_counters\":{}}\n")}
  if _,e=s.Preserve(batch);e!=nil{t.Fatal(e)}
  key,_:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID)

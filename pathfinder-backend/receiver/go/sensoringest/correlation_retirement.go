@@ -67,7 +67,7 @@ func checkCorrelationRoots(ready string,c CorrelationRetirementConfig)error{
 // Reuses the existing SoR policy filename with a distinct epoch so older
 // binaries reject it rather than silently reverting to B-only retirement.
 // Root ownership/read-only mount separation is an external deployment gate.
-// No command-line activation or live transition is supplied here.
+// Explicit runtime mode may invoke this gate; no live transition is supplied.
 func(s *ReadyCustody)EnableCorrelationRetirementCandidate(c CorrelationRetirementConfig)error{
  if s==nil||s.retirement||!s.allowV6||s.wirelessCandidate{return ErrInvalidBatch}
  if e:=checkCorrelationRoots(s.directory,c);e!=nil{return e}
@@ -186,4 +186,15 @@ func ReadCorrelationCompletion(root,key string,r ReadyReceipt,contract string)(C
  if e!=nil{return CorrelationCompletion{},e}
  if c!=want||c.Key!=key{return CorrelationCompletion{},ErrCustodyCorrupt}
  return c,nil
+}
+
+// RejectCorrelationCustodyEpoch prevents ordinary receiver CLI modes
+// (including preservation-only mode) from opening a retained custody
+// root without its pinned B+C retirement contract. Existing SoR and
+// tiered epochs are unchanged.
+func RejectCorrelationCustodyEpoch(directory string)error{
+ raw,e:=readReadyFile(filepath.Join(directory,SoRPolicyFile),4096)
+ if errors.Is(e,os.ErrNotExist){return nil};if e!=nil{return e}
+ if bytes.HasPrefix(raw,[]byte(correlationEpoch+"\n")){return ErrUnsupported}
+ return nil
 }
