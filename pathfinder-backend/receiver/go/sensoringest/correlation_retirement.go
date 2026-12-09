@@ -13,6 +13,7 @@ const correlationEpoch = "pathfinder-retirement-relational-b-c-terminal-v1"
 const CorrelationVerificationSuffix = ".correlation-b-verified"
 const CorrelationCompletionSuffix = ".correlation-committed.json"
 const correlationAuthorizationSuffix = ".correlation-authorized.json"
+const correlationRetiredSuffix = ".correlation-retired.json"
 
 type CorrelationRetirementConfig struct {
  BRoot string
@@ -229,4 +230,42 @@ func RejectCorrelationCustodyEpoch(directory string)error{
  if errors.Is(e,os.ErrNotExist){return nil};if e!=nil{return e}
  if bytes.HasPrefix(raw,[]byte("pathfinder-retirement-relational-b-c-")){return ErrUnsupported}
  return nil
+}
+
+// ReadCorrelationRetired validates the receiver-owned final retirement
+// marker against its immutable authorization and retired receipt. Missing
+// final marker means cleanup is not yet authorized. No external B/C
+// proof file is needed to recover a completed receiver retirement.
+func ReadCorrelationRetired(directory,key,contract string)(ReadyReceipt,CorrelationCompletion,bool,error){
+ var r ReadyReceipt;var c CorrelationCompletion
+ if !validRetirementKey(key)||!validRetirementKey(contract){return r,c,false,ErrInvalidBatch}
+ root:=filepath.Join(directory,RetiredDirectory)
+ raw,e:=readCanonicalTiered(root,key,correlationRetiredSuffix,&c)
+ if errors.Is(e,os.ErrNotExist){return r,c,false,nil};if e!=nil{return r,c,false,e}
+ r,e=ReadRetiredReceipt(directory,key);if e!=nil{return r,c,false,e}
+ want,e:=NewCorrelationCompletion(r,contract,c.CorrelationDisposition);if e!=nil{return r,c,false,e}
+ if c!=want||c.Key!=key{return r,c,false,ErrCustodyCorrupt}
+ authorization,e:=readReadyFile(filepath.Join(root,key+correlationAuthorizationSuffix),64<<10);if e!=nil{return r,c,false,e}
+ if !bytes.Equal(raw,authorization){return r,c,false,ErrCustodyCorrupt}
+ // Final marker is published only after the READY directory barrier.
+ // Any surviving temporary source name is an integrity violation.
+ done,e:=RetiredComplete(directory,key);if e!=nil{return r,c,false,e}
+ if !done{return r,c,false,ErrCustodyCorrupt}
+ return r,c,true,nil
+}
+
+// The source unlink and READY directory fsync have already completed.
+// A durable, receiver-owned copy of the exact C authorization allows
+// B and C to validate the receiver cleanup independently of each other.
+func(s *ReadyCustody)publishCorrelationRetired(key string,r ReadyReceipt)error{
+ if s.correlation==nil||!validRetirementKey(key){return ErrInvalidBatch}
+ root:=filepath.Join(s.directory,RetiredDirectory)
+ var c CorrelationCompletion
+ raw,e:=readCanonicalTiered(root,key,correlationAuthorizationSuffix,&c);if e!=nil{return e}
+ want,e:=NewCorrelationCompletion(r,s.correlation.ContractSHA256,c.CorrelationDisposition);if e!=nil{return e}
+ if c!=want||c.Key!=key{return ErrCustodyCorrupt}
+ path:=filepath.Join(root,key+correlationRetiredSuffix)
+ created,e:=readyLink(root,path,raw);if e!=nil{return e}
+ if !created{prior,x:=readReadyFile(path,64<<10);if x!=nil{return x};if !bytes.Equal(prior,raw){return ErrCustodyCorrupt}}
+ return syncDirectory(root)
 }

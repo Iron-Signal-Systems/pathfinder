@@ -42,6 +42,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  invalid=c;invalid.ContractSHA256=strings.Repeat("b",64);write(invalid)
  if done,e:=s.RetireVerified(key,proof);done||e==nil{t.Fatal("wrong contract accepted",done,e)}
  if e=os.Remove(path);e!=nil{t.Fatal(e)}
+ if _,_,ok,x:=ReadCorrelationRetired(dir,key,cfg.ContractSHA256);x!=nil||ok{t.Fatal("early retirement marker",ok,x)}
  if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,CorrelationDisposition{IndividualRecords:1});e!=nil{t.Fatal(e)}
  if e=PublishCorrelationCompletion(croot,r,cfg.ContractSHA256,CorrelationDisposition{IndividualRecords:1});e!=nil{t.Fatal("idempotent publication",e)}
  if got,e:=ReadCorrelationCompletion(croot,key,r,cfg.ContractSHA256);e!=nil||got!=c{t.Fatal(got,e)}
@@ -57,6 +58,7 @@ func TestCorrelationRetirementCandidate(t *testing.T){
  s,e=OpenReadyCustodyV7Wireless(dir);if e!=nil{t.Fatal(e)}
  if e=s.EnableCorrelationRetirementCandidate(cfg);e!=nil{t.Fatal(e)}
  if ok,e:=RetiredComplete(dir,key);!ok||e!=nil{t.Fatal(ok,e)}
+ if rr,cc,ok,x:=ReadCorrelationRetired(dir,key,cfg.ContractSHA256);x!=nil||!ok||rr!=r||cc!=c{t.Fatal("final retirement marker",rr,cc,ok,x)}
  if receipt,e:=s.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!errors.Is(e,os.ErrNotExist){t.Fatal("replay recreated payload",e)}
 }

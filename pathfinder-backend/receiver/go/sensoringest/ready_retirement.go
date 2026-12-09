@@ -151,6 +151,9 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
   if e=os.Remove(filepath.Join(s.directory,key+suffix));e!=nil&&!errors.Is(e,os.ErrNotExist){return false,e}
  }
  if e=syncDirectory(s.directory);e!=nil{return false,e}
+ if s.correlation!=nil{
+  if e=s.publishCorrelationRetired(key,r);e!=nil{return false,e}
+ }
  if s.tiered!=nil{
   if e=s.publishTieredCompletion(key,r);e!=nil{return false,e}
   if e=s.endTieredRecovery(key);e!=nil{return false,e}
@@ -187,7 +190,13 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
    proof,e:=readReadyFile(filepath.Join(proofRoot,entry.Name()),max)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return n,e}
    already,e:=RetiredComplete(s.directory,key);if e!=nil{return n,e}
-   if already{continue}
+   if already{
+    if s.correlation==nil{continue}
+    // Crash after READY fsync but before final retirement publication:
+    // re-enter the idempotent receiver-owned authorization path.
+    _,_,final,x:=ReadCorrelationRetired(s.directory,key,s.correlation.ContractSHA256)
+    if x!=nil{return n,x};if final{continue}
+   }
    kind:=suffix;if kind==CorrelationVerificationSuffix{kind=VerifiedSuffix}
    done,e:=s.retireWithProof(key,proof,kind);if e!=nil{return n,e}
    if done{n++}
