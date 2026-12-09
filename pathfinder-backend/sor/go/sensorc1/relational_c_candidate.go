@@ -1,0 +1,37 @@
+package sensorc1
+
+import (
+ "context"
+ "errors"
+ "strings"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/jackc/pgx/v5"
+)
+
+// C owns one connection and reusable per-original grouped delta table.
+// Candidate reads real B proof, not a supplied caller digest or legacy
+// completion. No payload reread, C proof publication or A reclamation.
+type relationalCStage struct{conn *pgx.Conn}
+type relationalCResult struct{Summarized,Individual int64;Replay bool}
+func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCStage,error){
+ if ctx==nil||conn==nil{return nil,errors.New("missing C worker")}
+ var safe bool
+ if e:=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('synchronous_commit')='on'").Scan(&safe);e!=nil{return nil,e};if !safe{return nil,errors.New("isolated durable C required")}
+ if _,e:=conn.Exec(ctx,"SELECT pathfinder_c_retained.prepare_v6_worker()");e!=nil{return nil,e}
+ return &relationalCStage{conn:conn},nil
+}
+func(c *relationalCStage)commitV6(ctx context.Context,dir,broot,key string,sensor LiveSensor)(relationalCResult,error){
+ var result relationalCResult
+ if ctx==nil||c==nil||c.conn==nil{return result,errors.New("missing C worker")}
+ meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return result,e}
+ plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return result,e}
+ if plan.Stream!="observations"||plan.SchemaVersion!="6"{return result,errors.New("unmapped C candidate source")}
+ proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}
+ tx,e:=c.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return result,e};defer tx.Rollback(context.Background())
+ if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
+ if e=tx.QueryRow(ctx,"SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)",plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Replay);e!=nil{return relationalCResult{},e}
+ if result.Summarized<0||result.Individual<0||result.Individual>int64(meta.RecordCount)||result.Summarized!=int64(meta.RecordCount)-result.Individual{return relationalCResult{},errors.New("C primary count mismatch")}
+ if e=tx.Commit(ctx);e!=nil{return relationalCResult{},e};return result,nil
+}
