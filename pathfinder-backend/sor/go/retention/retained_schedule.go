@@ -130,7 +130,9 @@ func RunRetainedSchedule(ctx context.Context,conn *pgx.Conn,o RetainedScheduleOp
  demand:=retainedDemandCursor{}
  for i:=0;ctx.Err()==nil;i=(i+1)%len(retainedMaintenanceFamilies){
   pass,cancel:=context.WithTimeout(ctx,o.PassTimeout)
-  result,e:=retainedSchedulePass(pass,conn,o,retainedMaintenanceFamilies[i],time.Time{})
+  result:=RetainedScheduleProgress{Family:retainedMaintenanceFamilies[i]}
+  e:=advanceRetainedCreationFloor(pass,conn,o.Policy,time.Time{})
+  if e==nil{result,e=retainedSchedulePass(pass,conn,o,retainedMaintenanceFamilies[i],time.Time{})}
   if e==nil&&o.DemandCandidates>0{
    var p retainedDemandProgress
    p,e=retainedDemandPass(pass,conn,o,&demand,time.Time{})

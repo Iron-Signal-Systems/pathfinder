@@ -61,7 +61,7 @@ func main(){
   o,e=sensorc1.ParseRetainedStageConfig(raw,l.Side,l.Authorization);if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(2)}
  }
  if flag.NArg()!=0||len(l.Sensors)==0{fmt.Fprintln(os.Stderr,"explicit sensor roster required; no positional arguments");os.Exit(2)}
- l.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_RETAINED side=%s completed=%d records=%d deferred=%d\n",p.Side,p.Completed,p.Records,p.Deferred)}
+ l.Report=func(p sensorc1.LiveProgress){fmt.Printf("PATHFINDER_RETAINED side=%s completed=%d records=%d deferred=%d retention_blocked=%d\n",p.Side,p.Completed,p.Records,p.Deferred,p.RetentionBlocked)}
  o.ReportReclaim=func(a,b,c,d,e int64){fmt.Printf("PATHFINDER_RETAINED_RECLAIM examined=%d deferred=%d completed=%d records=%d replayed=%d\n",a,b,c,d,e)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
  if e:=sensorc1.RunRetainedStage(ctx,o);e!=nil{fmt.Fprintln(os.Stderr,"PATHFINDER_RETAINED_FAILED:",e);os.Exit(1)}

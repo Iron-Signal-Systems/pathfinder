@@ -147,6 +147,9 @@ func provisionRetainedDay(ctx context.Context,conn *pgx.Conn,spaces map[string]T
  }
  if missing==0{return false,tx.Commit(ctx)}
  if missing!=len(parents){return false,errors.New("partial retained cohort")}
+ var belowFloor bool
+ if e=tx.QueryRow(ctx,"SELECT $1::date<first_day FROM pathfinder_c_retained.creation_floor WHERE singleton",day.Format("2006-01-02")).Scan(&belowFloor);e!=nil{return false,e}
+ if belowFloor{return false,errRetainedDayExpired}
  target:=Fast
  if policy!=nil{
   var now time.Time

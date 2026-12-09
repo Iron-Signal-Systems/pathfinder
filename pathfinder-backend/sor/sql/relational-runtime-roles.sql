@@ -23,7 +23,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA pathfinder_a_stage TO pf_retained_b,pf_reta
 GRANT SELECT ON pathfinder_a_stage.batch_completion TO pf_retained_reclaim;
 -- C can create evidence but cannot delete it or change expiry metadata.
 GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA pathfinder_c_retained TO pf_retained_c;
-REVOKE INSERT ON pathfinder_c_retained.expired_day,pathfinder_c_retained.dictionary_gc_cursor FROM pf_retained_c;
+REVOKE INSERT ON pathfinder_c_retained.expired_day,pathfinder_c_retained.dictionary_gc_cursor,pathfinder_c_retained.creation_floor FROM pf_retained_c;
 GRANT UPDATE ON pathfinder_c_retained.v6_summary,pathfinder_c_retained.sensor_wifi_window,pathfinder_c_retained.sensor_bt_classic_window,pathfinder_c_retained.sensor_ble_window TO pf_retained_c;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pathfinder_c_retained TO pf_retained_c;
 -- The reclaimer invokes the exact checked operation, not arbitrary
