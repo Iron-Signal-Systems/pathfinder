@@ -7,7 +7,7 @@ fail(){ echo "OPTIC_UPGRADE_FAILED: $*" >&2; exit 1; }
 [ "$#" = 4 ] || fail "usage: upgrade-existing.sh plan|apply EXPECTED_SHA EXPECTED_INSTALLED_REVISION NEW_BACKUP_DIR"
 action=$1; sha=$2; expected=$3; backup=$4
 case "$action" in plan|apply) ;; *) fail "plan or apply required";; esac
-case "$expected" in 12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27) ;; *) fail "unsupported installed revision";; esac
+case "$expected" in 12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28) ;; *) fail "unsupported installed revision";; esac
 [ "$(uname -s)" = FreeBSD ] && [ "$(uname -m)" = amd64 ] && [ "$(id -u)" = 0 ] && [ "$(sysctl -n security.jail.jailed)" = 1 ] && [ "$(hostname)" = pathfinder-optic ] || fail "dedicated FreeBSD OPTIC jail root required"
 cd "$(dirname "$0")"; pkg=$(pwd -P)
 sh verify-package.sh "$sha"
@@ -37,7 +37,7 @@ revision=$(query 'SELECT max(revision) FROM optic_runtime.schema_revision')
 active=$(query 'SELECT count(*) FROM optic_runtime.acquisition_schedule WHERE active_attempt_id IS NOT NULL')
 dispatch=$(query 'SELECT count(*) FROM optic_runtime.processing_dispatch WHERE terminal IS NULL')
 clients=$(query "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'")
-echo "OPTIC_UPGRADE_PLAN source=$sha installed_revision=$revision target_revision=27 active_acquisitions=$active active_dispatches=$dispatch other_clients=$clients"
+echo "OPTIC_UPGRADE_PLAN source=$sha installed_revision=$revision target_revision=28 active_acquisitions=$active active_dispatches=$dispatch other_clients=$clients"
 query "SELECT 'provider='||provider_key||'/'||collection_key||' ready='||ready||' approved='||approved FROM optic_runtime.provider_status ORDER BY provider_key,collection_key"
 query "SELECT 'database_bytes='||pg_database_size(current_database())"
 df -k "$parent" "$data"
@@ -77,7 +77,7 @@ for f in "$pkg"/sql/[0-9][0-9][0-9][0-9]-*.sql; do
  revision=$(query 'SELECT max(revision) FROM optic_runtime.schema_revision')
  [ "$revision" = "$number" ] || fail "migration revision mismatch"
 done
-[ "$revision" = 27 ] || fail "incomplete upgrade"
+[ "$revision" = 28 ] || fail "incomplete upgrade"
 pg < "$pkg/sql/runtime-grants.sql"
 # Stage and rename each approved executable in its own directory. Existing
 # configuration and service enablement are preserved.
@@ -95,5 +95,5 @@ for n in pathfinder_optic pathfinder_optic_db; do
 done
 su -m pathfinder_optic -c "/usr/local/bin/pathfinder-optic -foundation $conf/foundation.json -runtime $conf/runtime.json -check-config"
 actual=$(su -m pathfinder_optic -c "/usr/local/bin/psql -XqAt -v ON_ERROR_STOP=1 -h $sock -p 5432 -d pathfinder_optic -c 'SELECT optic_runtime.runtime_revision()'")
-[ "$actual" = 27 ] || fail "runtime revision verification failed"
-echo "OPTIC_UPGRADE_PASS revision=27 backup=$backup runtime_started=false"
+[ "$actual" = 28 ] || fail "runtime revision verification failed"
+echo "OPTIC_UPGRADE_PASS revision=28 backup=$backup runtime_started=false"

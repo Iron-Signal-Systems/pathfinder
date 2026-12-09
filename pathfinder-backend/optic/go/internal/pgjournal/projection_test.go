@@ -18,7 +18,7 @@ func TestProjectionSocketIntegration(t *testing.T){
  dir:=os.Getenv("OPTIC_TEST_SOCKET_DIR")
  if dir==""{t.Skip("requires disposable PostgreSQL 18 projection fixture")}
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
- db,e:=Connect(ctx,dir,5432,2,5*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
+ db,e:=connectRevision(ctx,dir,5432,2,5*time.Second,27);if e!=nil{t.Fatal(e)};defer db.Close()
  seed,e:=hex.DecodeString("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");if e!=nil{t.Fatal(e)}
  key:=ed25519.NewKeyFromSeed(seed)
  j:=ProjectionJournal{DB:db}

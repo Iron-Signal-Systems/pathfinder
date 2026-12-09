@@ -1,5 +1,7 @@
 # OPTIC FreeBSD installation package
 
+**Current threat-only revision 28:** publisher install, projection enrollment and correlation instructions below are historical and must not be executed. Stop the retired publisher, disable all projection bindings, disconnect its mounts and clients, and take a consistent backup before applying the upgrade. Existing experimental rows remain preserved. The supported package contains only provider acquisition, maintenance, host sampler, operator approval and dedicated database services. No SoR changes or activation are authorized by this package.
+
 Development-only, no deployment by build or file installation. Build from a clean pinned commit:
 ```sh
 sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$(git rev-parse HEAD)" /absolute/new/optic-stage

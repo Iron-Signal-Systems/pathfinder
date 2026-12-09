@@ -32,7 +32,7 @@ func TestPublisherEndToEndSocketIntegration(t *testing.T){
  retired,pending,acks,completed:=mkdir("retired"),mkdir("pending"),mkdir("acks"),mkdir("completed")
  cfg:=publisher.ServiceConfig{Version:1,Authority:b.Authority,Scope:b.Scope,Epoch:b.Epoch,Database:"pathfinder_publisher_ci",SocketDir:dir,SocketPort:5432,SeedFile:filepath.Join(root,"seed"),AckPublicKey:hex.EncodeToString(ack.Public().(ed25519.PublicKey)),RetiredDir:retired,PendingDir:pending,AckDir:acks,CompletedDir:completed,MaxRecords:1,ScanLimit:16,MaxSequence:100,PollSeconds:1,TimeoutSeconds:5}
  source,e:=cfg.ConnectService(ctx);if e!=nil{t.Fatal(e)};defer source.Close()
- optic,e:=Connect(ctx,dir,5432,1,5*time.Second);if e!=nil{t.Fatal(e)};defer optic.Close()
+ optic,e:=connectRevision(ctx,dir,5432,1,5*time.Second,27);if e!=nil{t.Fatal(e)};defer optic.Close()
  exporter:=publisher.Exporter{DB:source,DatabaseName:cfg.Database,Role:publisher.LoginName,Key:key}
  sup:=publisher.Supervisor{Dir:pending,Binding:projection.Binding{Authority:b.Authority,Scope:b.Scope,Epoch:b.Epoch,PublicKey:key.Public().(ed25519.PublicKey)},AckKey:ack.Public().(ed25519.PublicKey)}
  if e=sup.Initialize();e!=nil{t.Fatal(e)}

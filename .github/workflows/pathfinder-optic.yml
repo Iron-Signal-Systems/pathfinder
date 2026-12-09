@@ -118,7 +118,7 @@ jobs:
         run: |
           set -eu
           docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'CREATE ROLE pathfinder_optic LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
-          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0027-runtime-grants.sql
       - uses: actions/setup-go@v6
         with:
           go-version-file: pathfinder-backend/optic/go/go.mod
@@ -175,6 +175,25 @@ jobs:
           go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestPublisherEndToEndSocketIntegration$'
       - name: Verify end-to-end database coverage
         run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/publisher/testdata/end-to-end-proof.sql
+      - name: Upgrade existing disposable database to threat-only revision
+        run: |
+          set -eu
+          pg() { docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic "$@"; }
+          pg -c 'UPDATE optic_correlation.projection_binding SET enabled=false'
+          pg < pathfinder-backend/optic/go/internal/migrations/0028-threat-only.sql
+          pg < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0028-threat-only-proof.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0012-provider-proof.sql
+          pg < pathfinder-backend/optic/go/internal/migrations/tests/0027-observable-reclamation-proof.sql
+      - name: Verify current threat-only runtime socket
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_THREAT_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestThreatOnlySocketIntegration
+        if: always()
+        run: docker rm -fv optic-pg18 || true
+
       - name: Destroy disposable database
         if: always()
         run: docker rm -fv optic-pg18 || true

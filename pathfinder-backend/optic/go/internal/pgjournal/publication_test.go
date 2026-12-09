@@ -24,7 +24,7 @@ func(s corruptSink)Stage(ctx context.Context,b processing.Batch)error{
 func TestPublicationSocketIntegration(t *testing.T){
  dir:=os.Getenv("OPTIC_TEST_SOCKET_DIR");if dir==""{t.Skip("requires disposable PostgreSQL publication fixtures")}
  ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
- db,e:=Connect(ctx,dir,5432,2,20*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
+ db,e:=connectRevision(ctx,dir,5432,2,20*time.Second,27);if e!=nil{t.Fatal(e)};defer db.Close()
  raw:="ip\nnetwork\nendpoint\ndomain\nurl\nhash\ncertificate\ncve\nasn\nemail\ndomain\ndomain-revised\n"
  parse:=func(line []byte)(processing.Parsed,error){
   name:=string(line);key:=name;classification:="TEST_ASSERTION"
