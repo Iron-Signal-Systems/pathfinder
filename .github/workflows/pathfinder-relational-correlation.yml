@@ -95,6 +95,7 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalTerminalLifecyclePostgres$'
+          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedPopulatedPostgres$'
 
   retained-package:
     needs: [receiver, staging-postgres18]
