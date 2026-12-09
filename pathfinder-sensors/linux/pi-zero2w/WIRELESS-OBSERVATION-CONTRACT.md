@@ -1,6 +1,6 @@
 # Wireless and mixed-interface observation development contract
 
-Status: development design, not implemented or accepted. Initial native target: Pi Zero 2 W (Linux ARM64). No change to deployed V7 capture, receiver, SoR, OPTIC or correlation runtime is authorized by this document.
+**Historical design notes — superseded for implementation.** Initial native five-stream Pi delivery and C220 relational admission passed on 2026-12-09. The actual contract is [canonical wireless V1](../../../docs/WIRELESS-OBSERVATION-CONTRACT.md); see [native results](../../../docs/WIRELESS-INTEGRATION-20261209.md). Proposed raw fields, scan timing and deployment gates below are historical context, not the deployed wire roster. No OPTIC or correlation redesign is authorized.
 
 ## Scope
 

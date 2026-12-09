@@ -1,10 +1,10 @@
 # Pathfinder backend architecture
 
-**Current development deployment:** C220, FreeBSD 15.1, PostgreSQL 18.6, isolated `pathfinder_c1_clone`. No production release or sensor acceptance implied.
+**Current development deployment:** C220, FreeBSD 15.1, PostgreSQL 18.6, isolated `pathfinder_c1_clone`. No production release. The matched five-stream Pi lab deployment passed initial delivery and ingestion on 2026-12-09; see [native integration evidence](../../docs/WIRELESS-INTEGRATION-20261209.md).
 
 ## Deployed development architecture
 
-The C220 development deployment uses the shared V7 receiver and one PostgreSQL SoR with A/B verification, local relationship correlation and automated tiered retention. OPTIC is independent. No general release or complete hardware acceptance is implied.
+The C220 development deployment uses the shared V7 receiver and one PostgreSQL SoR with A/B verification and automated tiered retention. The previous correlation engine is not an accepted current runtime; its redesign is separate. OPTIC is independent. No general release or complete hardware acceptance is implied.
 
 ```mermaid
 flowchart TD
@@ -14,7 +14,7 @@ flowchart TD
   R --> B["B: independent source verification"]
   D --> B
   B --> C["Exact proof / custody reclamation"]
-  D --> M["Scheduled correlation and retention"]
+  D --> M["Retention maintenance"]
   M --> T["FAST → WARM → COLD → expiry"]
 ```
 
@@ -32,6 +32,11 @@ B owns independent persistent read-only connections. Each original is independen
 | conntrack | 1 | sensor_conntrack_event |
 | identity | 1 | sensor_identity_snapshot, sensor_identity_endpoint |
 | health | 2 | sensor_health, sensor_health_interface, sensor_health_storage, sensor_health_lifecycle |
+| wifi | 1 | sensor_wifi_observation, sensor_wifi_fact, sensor_wifi_suite, sensor_wifi_ie |
+| bluetooth_classic | 1 | sensor_bt_classic_observation, sensor_bt_classic_fact, sensor_bt_classic_service, sensor_bt_classic_eir |
+| bluetooth_le | 1 | sensor_ble_observation, sensor_ble_fact, sensor_ble_service, sensor_ble_manufacturer, sensor_ble_ad |
+
+Wireless A resolves immutable exact facts in bounded transaction-local staging (A requires database TEMPORARY). B uses independent typed readback under the existing read-only role. Canonical Wi-Fi cache_read evidence is not RF observation time and is excluded from staged RF extraction. See [wireless data map](../../docs/WIRELESS-DATA-MAP.md).
 
 All families use sensor, sensor_batch and sensor_batch_index_completion identities; segment reference is optional. Preserve source-provided names, timestamps, multiplicity, null/empty distinctions and unsigned counters. No raw JSONB payload columns in active sensor evidence. Observations and conntrack use daily range partitions; V7 control descendants use sparse dependency-aware cohorts. Derived correlation resides in pathfinder_correlation within the same database. See [data map](../../docs/SENSOR-DATA-MAP.md) and [retention](OBSERVATION-RETENTION.md). Original batch count 1–1,000,000; raw safety limit 1 GiB and container wire limit 4 GiB. See [dictionary](../sor/docs/DB-DATA-DICTIONARY.md).
 

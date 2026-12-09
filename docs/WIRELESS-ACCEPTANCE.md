@@ -1,6 +1,6 @@
 # Wireless acceptance gates
 
-Design-stage acceptance only. No production release, hardware capture capability or deployed schema is claimed.
+Initial native Pi acceptance evidence is in [the integration record](WIRELESS-INTEGRATION-20261209.md). The matched lab deployment passed installation, five-stream delivery, relational ingestion, an aggregate independent B recovery cycle, boot configuration and normal reboot recovery through receiver settlement. Post-reboot SoR verification, stress, outage, per-batch retirement audit and full retention/correlation acceptance remain separate. No production release. The following design gates and historical candidate checkpoints are not current deployment status.
 
 | Gate | Required proof |
 | --- | --- |
@@ -35,11 +35,11 @@ Design-stage acceptance only. No production release, hardware capture capability
 
 Implementation must turn these into executable Go and PostgreSQL tests with independently authored expected values. No gate is marked passed merely because the design exists.
 
-## Consolidated candidate lifecycle gate
+## Historical consolidated candidate lifecycle gate
 
 The disposable PostgreSQL whole-original test extends the A/B fixture through the isolated receiver's real immutable proof and tombstone publication, retired replay, bounded maintenance correlation, four-member day expiration, exact floor advancement and dictionary cleanup. The existing sensor-retention command accepts an explicit -wireless-candidate profile on a permanently marked isolated root; this is not the deployed mixed-stream scheduler. The branch is not approved for native installation. Required remaining gates: least-privilege A/B and receiver deployment roles; mixed-stream live admission and dispatch; historical/late source disposition; native M2, Windows, FreeBSD and Linux radio adapters with actual hardware capture and loss telemetry; sustained mixed-stream target and physical populated-cohort movement/reboot acceptance. No fabricated RF reports, inferred identities or simulated benchmark may substitute for these gates.
 
-## Shared runtime integration (not approved for installation)
+## Historical shared runtime integration checkpoints
 
 Explicit development-wireless flags now connect the existing receiver bulk admission slots and A/B adaptive worker dispatch to the typed wireless path. Defaults remain unchanged. The staged runtime-admission SQL requires the existing validated V7 constraint, explicit authorization and distinct non-owner roles. A pins immutable dictionary keys via a narrow security-definer helper instead of UPDATE grants. B uses the existing read-only preflight. Shared proof publication retains the exact receipt format. Late wireless originals remain held; mixed/expired disposition, shared maintenance budget coordination, role-native acceptance and rollback packaging remain blockers. No flag or SQL activation has been applied to the running backend.
 

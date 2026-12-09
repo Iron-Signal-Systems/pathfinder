@@ -1,6 +1,6 @@
 # Pathfinder Raspberry Pi Zero 2 W sensor
 
-Linux ARM64 low-resource five-stream managed sensor. Initial native cutover on 2026-12-09 used Pi source 1a9fa0c9a2791826188ceee7ef8c99c8594462f0 and matched C220 base 3763742d1870fa0d0c9837c2833f7252900e1704 plus the explicit cache-read validator/SQL extension. Persistent startup passed; reboot recovery is not yet recorded.
+Linux ARM64 low-resource five-stream managed sensor. Initial native cutover on 2026-12-09 used Pi source 1a9fa0c9a2791826188ceee7ef8c99c8594462f0 and matched C220 base 3763742d1870fa0d0c9837c2833f7252900e1704 plus the explicit cache-read validator/SQL extension. Persistent startup and native reboot recovery through receiver settlement passed on 2026-12-09. Post-reboot SoR settlement remains to be checked.
 
 ```mermaid
 flowchart TD
@@ -31,4 +31,4 @@ No configured conntrack or identity lane. Wi-Fi cache reads are not RF sightings
 - [Five-stream producer and sender examples](deploy/producer-wireless.example.json)
 - [Sender example](deploy/sender-wireless.example.json)
 
-The older V7 two-stream profile remains a preserved recovery configuration. No general release, reboot recovery, outage or sustained stress acceptance is claimed.
+The older V7 two-stream profile remains a preserved recovery configuration. No general release, crash/power-loss recovery, extended outage or sustained stress acceptance is claimed.

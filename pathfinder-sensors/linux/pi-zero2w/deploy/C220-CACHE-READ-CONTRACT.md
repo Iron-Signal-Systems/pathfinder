@@ -1,4 +1,4 @@
-# Explicit Wi-Fi cache-read extension (candidate only)
+# Explicit Wi-Fi cache-read extension
 The native Pi adapter reports the exact nl80211 cache read time. It never
 asserts that a cache entry was freshly seen, derives an RF time from age
 or boot-clock readings, or guesses frame roles. The unchanged WiFiFacts
@@ -14,13 +14,11 @@ cache samples, not RF observations. Ordinary scan_result remains fenced
 from cache retrieval time. Correlation RF claim extraction must exclude
 cache_read; existing exact SoR rows preserve the source/time distinction.
 The deployed backend must be upgraded using the matching validator and
-additive SQL constraints before sender admission. The current Pi
-candidate remains blocked until that matched migration is accepted.
+additive SQL constraints before sender admission. The matching validator and SQL were deployed and initial Pi cache-read relational ingestion passed on 2026-12-09. Do not rerun the migration on that activated database.
 
 The matching additive candidate SQL and independent readback fixture are
 `c220-cache-read-admission.sql` and `c220_cache_read_postgres_test.go.txt`.
-They are tested on an isolated worktree of the pinned authoritative C220
-revision, not against the alternate diagnostic schema on this branch.
+They were initially tested against the pinned authoritative C220 revision. On the combined integration branch, the canonical SQL lives in pathfinder-backend/sor/sql/wireless-v1-cache-read-admission.sql and CI exercises the combined source.
 The migration changes only the canonical Wi-Fi kind/time checks and fences
 cache reads out of the staged RF extractor; it does not enable correlation,
 modify retention policy or alter existing custody. Upgrade the matching
@@ -40,8 +38,7 @@ and indexed counts (21 batches, 38,148 records).
 The file c220-wireless-runtime-admission.sql is the pinned authoritative
 runtime-admission SQL with the narrow writer-only TEMP grant added.
 Use it for a fresh isolated wireless admission, not as a rerunnable
-migration against the already activated database. Port that change into
-the authoritative backend branch during reconciliation. For an existing
+migration against the already activated database. The combined integration branch includes the correction in its authoritative backend SQL; the original development branch is retained unchanged. For an existing
 installation, apply only the explicit writer grant after validating the
 configured writer identity. No Pi rebuild or service restart is required
 for a database whose grant has already been corrected.

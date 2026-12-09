@@ -1,4 +1,8 @@
 # Pi-to-C220 wireless contract reconciliation
+
+Current status: initial native deployment accepted for the matched pinned Pi and C220 combination on December 9, 2026. Source and branch reconciliation are tracked in [the integration record](../../../../docs/WIRELESS-INTEGRATION-20261209.md). Persistent startup and native reboot delivery passed; post-reboot SoR settlement remains to be checked. The following checkpoints record earlier rejected or incomplete stages and must not be used as current cutover instructions.
+
+## Historical checkpoints (superseded)
 Backend reference: a49214d8126b550e70c6858ea48e30b3f56e135d
 Staged Pi runtime: 3c86e484fdb9dfc82eb01f5216b86dd67e753fac.
 **BLOCKED: do not activate the staged Pi wireless sender against this backend.**

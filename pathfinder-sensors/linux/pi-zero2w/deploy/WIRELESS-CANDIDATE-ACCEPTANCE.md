@@ -1,6 +1,6 @@
 # Wireless candidate acceptance
 
-Branch-only, no existing Pi, receiver or C220 configuration is modified.
+The matched pinned Pi/C220 lab deployment passed initial five-stream delivery and relational ingestion, boot activation, and native reboot recovery through receiver settlement on 2026-12-09. See [native evidence](../../../../docs/WIRELESS-INTEGRATION-20261209.md). These procedures are for a new staging/cutover or explicitly approved recovery; do not rerun them on the active installation.
 
 ## Canonical deployment contract
 
@@ -115,5 +115,4 @@ the next delivery attempt requires a fresh exact tuple acknowledgement.
 The immutable container is retained until a valid receiver settlement.
 Late teardown packets and the short interval before disconnect detection
 may be retained as ordinary evidence; ambiguous traffic is never broadly
-excluded. Native hotplug and actual restart recovery still require Pi
-acceptance.
+excluded. Delayed native Ethernet enumeration and normal reboot recovery through receiver settlement passed on the Pi. Crash recovery and physical hot-unplug/replug under sustained load remain separate tests.
