@@ -222,6 +222,12 @@ func RunLive(ctx context.Context,o LiveOptions)(err error){
  },o.Side)
  first=nil
  defer pool.close()
+ return runLiveDiscoveryLoop(ctx,o,pool)
+}
+
+// Shared bounded READY discovery loop. Candidate callers deliberately
+// leave VerificationRoot empty: their proofs are published by the stage.
+func runLiveDiscoveryLoop(ctx context.Context,o LiveOptions,pool *livePool)(err error){
  discovery:=liveDiscovery{}
  for{
   if ctx.Err()!=nil{return nil}

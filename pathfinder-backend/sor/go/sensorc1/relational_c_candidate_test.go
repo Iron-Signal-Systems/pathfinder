@@ -49,13 +49,16 @@ func TestRelationalCV6Postgres(t *testing.T){
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  opts:=relationalDispatchOptions{ReadyRoot:dir,BRoot:root,CRoot:croot,Contract:contract,MaxRecords:2,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}
  da:=relationalDispatch{role:relationalRoleA,opts:opts,a:a}
- db:=relationalDispatch{role:relationalRoleB,opts:opts,b:v}
  dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c}
  if _,e=dc.process(ctx,key,sensor);e==nil{t.Fatal("C dispatch accepted before A/B")}
- if result,e:=da.process(ctx,key,sensor);e!=nil||result.Records!=4||result.Replay{t.Fatal(result,e)}
+ astate,bstate,cstate:=t.TempDir(),t.TempDir(),t.TempDir()
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleB,sensor,bstate);p.Deferred!=1||p.Completed!=0{t.Fatal("B before A",p)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Deferred!=1||p.Completed!=0{t.Fatal("C before B",p)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleA,sensor,astate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleA,sensor,astate);p.Completed!=0||p.Records!=0{t.Fatal("A repeated scheduling",p)}
  if result,e:=da.process(ctx,key,sensor);e!=nil||!result.Replay{t.Fatal(result,e)}
  if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
- if result,e:=db.process(ctx,key,sensor);e!=nil||result.Records!=4{t.Fatal(result,e)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleB,sensor,bstate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
  if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e==nil{t.Fatal("C proof before commit")}
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("B-only retirement",n,e)}
  got,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=3||got.Individual!=1||got.Replay{t.Fatal(got,e)}
@@ -64,7 +67,8 @@ func TestRelationalCV6Postgres(t *testing.T){
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
  // Simulate restart after C COMMIT before external proof publication.
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("retired before C publication",n,e)}
- if result,e:=dc.process(ctx,key,sensor);e!=nil||!result.Replay||result.Records!=4{t.Fatal(result,e)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
+ if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=0||p.Records!=0{t.Fatal("C repeated scheduling",p)}
  if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e!=nil{t.Fatal("publication retry",e)}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
  proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil||proof.SummarizedRecords!=3||proof.IndividualRecords!=1{t.Fatal(proof,e)}
