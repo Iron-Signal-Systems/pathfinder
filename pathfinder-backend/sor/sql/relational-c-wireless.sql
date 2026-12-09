@@ -92,7 +92,7 @@ BEGIN
   tx_count bigint,tx_min integer,tx_max integer,tx_sum bigint
  ) ON COMMIT DELETE ROWS;
 END $prepare$;
-CREATE FUNCTION pathfinder_c_retained.merge_sensor_wifi(p_batch uuid)
+CREATE FUNCTION pathfinder_c_retained.merge_sensor_wifi(p_batch uuid,p_days date[])
 RETURNS TABLE(summarized bigint,individual bigint,reports bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $merge$
 BEGIN
@@ -139,7 +139,7 @@ BEGIN
     o.ie_count,
     ARRAY(SELECT ROW(d.kind,d.ordinal,d.selector)::pathfinder_c_retained.sensor_wifi_suite_tuple FROM pathfinder_a_stage.sensor_wifi_suite d WHERE d.observation_id=o.observation_id ORDER BY d.kind,d.ordinal),
     ARRAY(SELECT ROW(d.ordinal,d.element_id,d.extension_id,d.declared_length,d.decode_state)::pathfinder_c_retained.sensor_wifi_ie_tuple FROM pathfinder_a_stage.sensor_wifi_ie d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal))::pathfinder_c_retained.sensor_wifi_tuple AS fact
-  FROM pathfinder_a_stage.sensor_wifi_observation o WHERE o.batch_id=p_batch
+  FROM pathfinder_a_stage.sensor_wifi_observation o WHERE o.batch_id=p_batch AND o.cohort_day=ANY(p_days)
  ), keyed AS (
   SELECT *,sha256(record_send(fact)) AS fact_key FROM src
  )
@@ -253,7 +253,7 @@ BEGIN
   tx_count bigint,tx_min integer,tx_max integer,tx_sum bigint
  ) ON COMMIT DELETE ROWS;
 END $prepare$;
-CREATE FUNCTION pathfinder_c_retained.merge_sensor_bt_classic(p_batch uuid)
+CREATE FUNCTION pathfinder_c_retained.merge_sensor_bt_classic(p_batch uuid,p_days date[])
 RETURNS TABLE(summarized bigint,individual bigint,reports bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $merge$
 BEGIN
@@ -290,7 +290,7 @@ BEGIN
     o.eir_count,
     ARRAY(SELECT ROW(d.ordinal,d.uuid_width,d.uuid_bytes)::pathfinder_c_retained.sensor_bt_classic_service_tuple FROM pathfinder_a_stage.sensor_bt_classic_service d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal),
     ARRAY(SELECT ROW(d.ordinal,d.ad_type,d.declared_length,d.decode_state)::pathfinder_c_retained.sensor_bt_classic_eir_tuple FROM pathfinder_a_stage.sensor_bt_classic_eir d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal))::pathfinder_c_retained.sensor_bt_classic_tuple AS fact
-  FROM pathfinder_a_stage.sensor_bt_classic_observation o WHERE o.batch_id=p_batch
+  FROM pathfinder_a_stage.sensor_bt_classic_observation o WHERE o.batch_id=p_batch AND o.cohort_day=ANY(p_days)
  ), keyed AS (
   SELECT *,sha256(record_send(fact)) AS fact_key FROM src
  )
@@ -412,7 +412,7 @@ BEGIN
   tx_count bigint,tx_min integer,tx_max integer,tx_sum bigint
  ) ON COMMIT DELETE ROWS;
 END $prepare$;
-CREATE FUNCTION pathfinder_c_retained.merge_sensor_ble(p_batch uuid)
+CREATE FUNCTION pathfinder_c_retained.merge_sensor_ble(p_batch uuid,p_days date[])
 RETURNS TABLE(summarized bigint,individual bigint,reports bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $merge$
 BEGIN
@@ -455,7 +455,7 @@ BEGIN
     ARRAY(SELECT ROW(d.ordinal,d.uuid_width,d.uuid_bytes)::pathfinder_c_retained.sensor_ble_service_tuple FROM pathfinder_a_stage.sensor_ble_service d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal),
     ARRAY(SELECT ROW(d.ordinal,d.ad_type,d.declared_length,d.decode_state)::pathfinder_c_retained.sensor_ble_ad_tuple FROM pathfinder_a_stage.sensor_ble_ad d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal),
     ARRAY(SELECT ROW(d.ordinal,d.company_identifier)::pathfinder_c_retained.sensor_ble_manufacturer_tuple FROM pathfinder_a_stage.sensor_ble_manufacturer d WHERE d.observation_id=o.observation_id ORDER BY d.ordinal))::pathfinder_c_retained.sensor_ble_tuple AS fact
-  FROM pathfinder_a_stage.sensor_ble_observation o WHERE o.batch_id=p_batch
+  FROM pathfinder_a_stage.sensor_ble_observation o WHERE o.batch_id=p_batch AND o.cohort_day=ANY(p_days)
  ), keyed AS (
   SELECT *,sha256(record_send(fact)) AS fact_key FROM src
  )
@@ -498,31 +498,61 @@ END $merge$;
 -- Report counts are separate from source record conservation.
 CREATE TABLE pathfinder_c_retained.wireless_reports (
  batch_id uuid PRIMARY KEY REFERENCES pathfinder_c_retained.batch_completion ON DELETE RESTRICT,
- represented_reports bigint NOT NULL CHECK(represented_reports>0)
+ source_reports bigint NOT NULL CHECK(source_reports>0),
+ represented_reports bigint NOT NULL CHECK(represented_reports>=0 AND represented_reports<=source_reports),
+ expired_reports bigint NOT NULL CHECK(expired_reports>=0 AND expired_reports=source_reports-represented_reports)
 );
 CREATE FUNCTION pathfinder_c_retained.commit_wireless(p_batch uuid,p_pin text)
-RETURNS TABLE(summarized bigint,individual bigint,replay boolean)
+RETURNS TABLE(summarized bigint,individual bigint,replay boolean,expired bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $commit$
 DECLARE b pathfinder.sensor_batch%ROWTYPE; done pathfinder_c_retained.batch_completion%ROWTYPE; n bigint; i bigint; reports bigint;
+ parent_name text; source_count bigint; source_reports bigint; expired_count bigint; expired_reports bigint;
+ keep_days date[]; missing_count bigint; conflict_count bigint; day_counts date[];
+ record_counts bigint[]; report_counts bigint[]; contract text;
+ candidate_contract constant text:=encode(sha256(convert_to('pathfinder-c-terminal-candidate-v1','UTF8')),'hex');
 BEGIN
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  IF b.stream NOT IN ('wifi','bluetooth_classic','bluetooth_le') OR b.schema_version<>'1' THEN RAISE EXCEPTION 'unmapped wireless family'; END IF;
  SELECT * INTO done FROM pathfinder_c_retained.batch_completion WHERE batch_id=p_batch;
  IF FOUND THEN
-  IF done.receipt_proof<>p_pin OR done.contract_sha256<>pathfinder_c_retained.retained_contract() OR done.source_records<>b.record_count OR NOT EXISTS(SELECT 1 FROM pathfinder_c_retained.wireless_reports WHERE batch_id=p_batch) THEN RAISE EXCEPTION 'wireless C replay conflict'; END IF;
-  RETURN QUERY SELECT done.summarized_records,done.individual_records,true; RETURN;
+  contract:=CASE WHEN done.expired_records>0 AND current_user='postgres' THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
+  IF done.receipt_proof IS DISTINCT FROM p_pin OR done.contract_sha256<>contract OR done.source_records<>b.record_count
+   OR NOT EXISTS(SELECT 1 FROM pathfinder_c_retained.wireless_reports w WHERE w.batch_id=p_batch AND w.represented_reports>=done.source_records-done.expired_records AND w.expired_reports>=done.expired_records AND (done.expired_records>0 OR w.expired_reports=0))
+  THEN RAISE EXCEPTION 'wireless C replay conflict'; END IF;
+  RETURN QUERY SELECT done.summarized_records,done.individual_records,true,done.expired_records; RETURN;
  END IF;
- IF NOT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion c WHERE c.batch_id=p_batch AND c.receipt_proof=p_pin AND c.source_records=b.record_count) THEN RAISE EXCEPTION 'C requires exact A completion and B receipt pin'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion c WHERE c.batch_id=p_batch AND c.receipt_proof=p_pin AND c.source_records=b.record_count AND c.reclaimed_at IS NULL) THEN RAISE EXCEPTION 'C requires exact A completion and B receipt pin'; END IF;
+ -- Group the original by the actual native wireless window day before
+ -- reading child facts or computing dictionary hashes. No per-record
+ -- catalog probes; expired evidence never enters a retained delta.
+ parent_name:=CASE b.stream WHEN 'wifi' THEN 'sensor_wifi' WHEN 'bluetooth_classic' THEN 'sensor_bt_classic' WHEN 'bluetooth_le' THEN 'sensor_ble' END;
+ EXECUTE format('SELECT array_agg(d ORDER BY d),array_agg(n ORDER BY d),array_agg(r ORDER BY d),coalesce(sum(n),0)::bigint,coalesce(sum(r),0)::bigint FROM (SELECT cohort_day d,count(*) n,sum(report_count)::bigint r FROM pathfinder_a_stage.%I WHERE batch_id=$1 GROUP BY cohort_day) s',parent_name||'_observation')
+ INTO day_counts,record_counts,report_counts,source_count,source_reports USING p_batch;
+ IF source_count<>b.record_count OR source_reports<source_count OR day_counts IS NULL THEN RAISE EXCEPTION 'wireless source conservation failed'; END IF;
+ SELECT coalesce(array_agg(c.cohort_day) FILTER(WHERE c.disposition='retained'),ARRAY[]::date[]),
+  coalesce(sum(d.n) FILTER(WHERE c.disposition='expired'),0)::bigint,
+  coalesce(sum(d.r) FILTER(WHERE c.disposition='expired'),0)::bigint,
+  count(*) FILTER(WHERE c.disposition='missing'),
+  count(*) FILTER(WHERE c.disposition IS NULL OR c.disposition NOT IN('retained','expired','missing'))
+ INTO keep_days,expired_count,expired_reports,missing_count,conflict_count
+ FROM unnest(day_counts,record_counts,report_counts) d(day,n,r)
+ LEFT JOIN pathfinder_c_retained.classify_destination_days(b.stream,parent_name||'_window',day_counts) c ON c.cohort_day=d.day;
+ IF conflict_count<>0 THEN RAISE EXCEPTION 'C wireless destination conflict'; END IF;
+ IF missing_count<>0 THEN RAISE EXCEPTION USING ERRCODE='PFC02',MESSAGE='retained wireless destination not provisioned'; END IF;
+ IF expired_count>0 AND current_user<>'postgres' THEN RAISE EXCEPTION USING ERRCODE='PFC01',MESSAGE='retained original intersects permanently unavailable cohort'; END IF;
+ contract:=CASE WHEN expired_count>0 THEN candidate_contract ELSE pathfinder_c_retained.retained_contract() END;
  CASE b.stream
- WHEN 'wifi' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_wifi(p_batch) m;
- WHEN 'bluetooth_classic' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_bt_classic(p_batch) m;
- WHEN 'bluetooth_le' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_ble(p_batch) m;
+ WHEN 'wifi' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_wifi(p_batch,keep_days) m;
+ WHEN 'bluetooth_classic' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_bt_classic(p_batch,keep_days) m;
+ WHEN 'bluetooth_le' THEN SELECT m.summarized,m.individual,m.reports INTO STRICT n,i,reports FROM pathfinder_c_retained.merge_sensor_ble(p_batch,keep_days) m;
  END CASE;
- IF i>b.record_count OR n<>b.record_count-i OR reports<b.record_count THEN RAISE EXCEPTION 'wireless C conservation failed'; END IF;
- INSERT INTO pathfinder_c_retained.batch_completion(batch_id,receipt_proof,contract_sha256,source_records,summarized_records,individual_records)
- VALUES(p_batch,p_pin,pathfinder_c_retained.retained_contract(),b.record_count,n,i);
- INSERT INTO pathfinder_c_retained.wireless_reports VALUES(p_batch,reports);
- RETURN QUERY SELECT n,i,false;
+ IF i<0 OR n<0 OR expired_count<0 OR i>source_count-expired_count OR n<>source_count-i-expired_count
+ OR expired_reports<expired_count OR reports<source_count-expired_count OR reports<>source_reports-expired_reports
+ THEN RAISE EXCEPTION 'wireless C conservation failed'; END IF;
+ INSERT INTO pathfinder_c_retained.batch_completion(batch_id,receipt_proof,contract_sha256,source_records,summarized_records,individual_records,expired_records)
+ VALUES(p_batch,p_pin,contract,source_count,n,i,expired_count);
+ INSERT INTO pathfinder_c_retained.wireless_reports(batch_id,source_reports,represented_reports,expired_reports) VALUES(p_batch,source_reports,reports,expired_reports);
+ RETURN QUERY SELECT n,i,false,expired_count;
 END $commit$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_c_retained FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_c_retained FROM PUBLIC;

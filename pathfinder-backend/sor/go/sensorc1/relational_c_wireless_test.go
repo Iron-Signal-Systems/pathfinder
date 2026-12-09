@@ -1,6 +1,14 @@
 package sensorc1
 import(
  "context"
+ "bytes"
+ "crypto/sha256"
+ "encoding/hex"
+ "strings"
+ "time"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "os"
  "testing"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -10,7 +18,7 @@ import(
 func TestRelationalCWirelessPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
- for _,name:=range []string{"sensor_wifi_window","sensor_bt_classic_window","sensor_ble_window"}{if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_c_retained."+name+"_fixture PARTITION OF pathfinder_c_retained."+name+" DEFAULT");e!=nil{t.Fatal(e)}}
+ provisionWirelessTerminalFixture(t,ctx,conn,"wifi",time.Unix(0,0).UTC())
  a,e:=prepareRelationalAStage(ctx,conn);if e!=nil{t.Fatal(e)}
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
  if _,e=bc.Exec(ctx,"SET ROLE pf_stage_test_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
@@ -37,4 +45,69 @@ func TestRelationalCWirelessPostgres(t *testing.T){
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
  _,plan,e:=wirelessOriginalPlan[w.WiFiFacts](dir,key,sensor);if e!=nil{t.Fatal(e)}
  if e=conn.QueryRow(ctx,"SELECT represented_reports FROM pathfinder_c_retained.wireless_reports WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&reports);e!=nil||reports!=3008||meta.RecordCount!=3{t.Fatal(reports,e)}
+ // Exercise each current wireless family through real retained receiver
+ // admission, typed A and independent B, then the same C merge.
+ eligible:=time.Date(2026,12,8,12,0,0,0,time.UTC)
+ expired:=time.Date(2026,9,1,12,0,0,0,time.UTC)
+ r.Kind="beacon"
+ runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"wifi",r,eligible,expired)
+ address:="001122334455"
+ classic:=w.ClassicRecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"active_discovery",TimestampSource:"api_report",Kind:"inquiry_result",DecodeState:"complete",WindowSeconds:300,Facts:w.ClassicFacts{Address:&w.Address{Kind:"classic_bdaddr",ValueHex:&address}}}
+ runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"bluetooth_classic",classic,eligible,expired)
+ le:=w.LERecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"passive_report",TimestampSource:"api_report",Kind:"advertisement",DecodeState:"complete",WindowSeconds:300,Facts:w.LEFacts{Address:&w.Address{Kind:"public",ValueHex:&address},Services:[]w.ServiceUUID{{16,"180f"},{16,"180f"}}}}
+ runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"bluetooth_le",le,eligible,expired)
+
+}
+
+func provisionWirelessTerminalFixture(t *testing.T,ctx context.Context,conn *pgx.Conn,family string,day time.Time){
+ t.Helper();bounded,cancel:=context.WithTimeout(ctx,90*time.Second);defer cancel()
+ spaces:=map[string]retention.Tier{"pg_default":retention.Fast,"pf_fixture_warm":retention.Warm,"pf_fixture_cold":retention.Cold}
+ if _,e:=retention.ProvisionRetainedDay(bounded,conn,spaces,family,day.UTC().Truncate(24*time.Hour));e!=nil{t.Fatal(e)}
+}
+func runWirelessTerminalFixture[T w.Facts](t *testing.T,ctx context.Context,conn *pgx.Conn,a *relationalAStage,v *relationalBStage,sensor LiveSensor,family string,r w.Record[T],eligible,expired time.Time){
+ t.Helper()
+ ready,root,croot:=t.TempDir(),t.TempDir(),t.TempDir()
+ for _,p:=range []string{ready,root,croot}{if e:=os.Chmod(p,0750);e!=nil{t.Fatal(e)}}
+ store,e:=sensoringest.OpenReadyCustodyV7Wireless(ready);if e!=nil{t.Fatal(e)}
+ var contract string
+ if e=conn.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{t.Fatal(e)}
+ if e=store.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:root,CRoot:croot,ContractSHA256:contract});e!=nil{t.Fatal(e)}
+ var payload []byte
+ for j,at:=range []time.Time{expired,eligible,eligible}{
+  r.WindowStartNS=at.UnixNano();r.FirstNS=r.WindowStartNS+int64(j+1);r.LastNS=r.FirstNS+1
+  r.Count=[]int64{100,17,23}[j]
+  raw,x:=w.Encode(r);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')
+ }
+ digest:=sha256.Sum256(payload);h:=hex.EncodeToString(digest[:])
+ d:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:family,SchemaVersion:"1",BatchID:"terminal-"+family,PayloadSHA256:h,PayloadBytes:len(payload),RecordCount:3,Encoding:"identity",EncodedSHA256:h,EncodedBytes:len(payload)}
+ p,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
+ if _,e=store.PreserveBulk(ctx,bytes.NewReader(payload),p);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Stream(family),d.BatchID);if e!=nil{t.Fatal(e)}
+ if _,e=commitRelationalAWireless[T](ctx,a,ready,key,sensor,1);e!=nil{t.Fatal(e)}
+ if e=verifyAndPublishStageWireless[T](ctx,v,ready,root,key,sensor,1);e!=nil{t.Fatal(e)}
+ meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
+ _,plan,e:=wirelessOriginalPlan[T](ready,key,sensor);if e!=nil{t.Fatal(e)}
+ bproof,e:=sensoringest.ReadCorrelationVerificationProof(root,key,meta);if e!=nil{t.Fatal(e)}
+ pin:=strings.TrimSuffix(string(bproof),"\n")
+ attempt:=func(missing bool){
+  t.Helper();tx,x:=conn.Begin(ctx);if x!=nil{t.Fatal(x)};defer tx.Rollback(ctx)
+  if _,x=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",retention.RetainedMaintenanceKey);x!=nil{t.Fatal(x)}
+  if x=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});x!=nil{t.Fatal(x)}
+  if _,x=tx.Exec(ctx,"UPDATE pathfinder_c_retained.creation_floor SET first_day='2026-09-10'");x!=nil{t.Fatal(x)}
+  q:="SELECT summarized,individual,expired,replay FROM pathfinder_c_retained.commit_wireless($1::uuid,$2)"
+  var summary,individual,expiredN int64;var replay bool
+  x=tx.QueryRow(ctx,q,plan.BatchUUID,pin).Scan(&summary,&individual,&expiredN,&replay)
+  if missing{if !retention.IsRetainedPartitionMissing(x){t.Fatal("missing day not deferred",x)};return}
+  if x!=nil||summary!=2||individual!=0||expiredN!=1||replay{t.Fatal(family,summary,individual,expiredN,replay,x)}
+  if x=tx.QueryRow(ctx,q,plan.BatchUUID,pin).Scan(&summary,&individual,&expiredN,&replay);x!=nil||summary!=2||individual!=0||expiredN!=1||!replay{t.Fatal(family,summary,individual,expiredN,replay,x)}
+  var source,kept,expiredReports int64
+  if x=tx.QueryRow(ctx,"SELECT source_reports,represented_reports,expired_reports FROM pathfinder_c_retained.wireless_reports WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&source,&kept,&expiredReports);x!=nil||source!=140||kept!=40||expiredReports!=100{t.Fatal(family,source,kept,expiredReports,x)}
+  parent:=map[string]string{"wifi":"sensor_wifi_window","bluetooth_classic":"sensor_bt_classic_window","bluetooth_le":"sensor_ble_window"}[family]
+  var rows,records,reports int64
+  if x=tx.QueryRow(ctx,"SELECT count(*),coalesce(sum(source_records),0)::bigint,coalesce(sum(report_count),0)::bigint FROM pathfinder_c_retained."+parent+" WHERE cohort_day=$1::date",eligible.Format("2006-01-02")).Scan(&rows,&records,&reports);x!=nil||rows!=1||records!=2||reports!=40{t.Fatal(family,rows,records,reports,x)}
+  if _,_,x=readCommittedDisposition(ctx,tx,meta,key,contract,sensor,pin,plan.BatchUUID);x==nil{t.Fatal("old proof accepted terminal wireless")}
+ }
+ attempt(true)
+ provisionWirelessTerminalFixture(t,ctx,conn,family,eligible)
+ attempt(false)
 }

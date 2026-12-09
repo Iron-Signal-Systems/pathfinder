@@ -19,7 +19,7 @@ type retainedDemandProgress struct{Examined,Provisioned,Deferred int}
 func IsRetainedPartitionMissing(e error)bool{
  var x *pgconn.PgError
  if !errors.As(e,&x){return false}
- if x.Code=="PFC02"&&x.Message=="retained observation destination not provisioned"{return true}
+ if x.Code=="PFC02"&&(x.Message=="retained observation destination not provisioned"||x.Message=="retained wireless destination not provisioned"){return true}
  if x.Code!="23514"||x.SchemaName!=retainedSchema{return false}
  for _,parents:=range retainedFamilies{for _,p:=range parents{
   if x.TableName==p.name&&strings.HasPrefix(x.Message,"no partition of relation \""+p.name+"\" found for row"){return true}
