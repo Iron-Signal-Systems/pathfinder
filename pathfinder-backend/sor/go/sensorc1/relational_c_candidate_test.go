@@ -67,23 +67,46 @@ func TestRelationalCV6Postgres(t *testing.T){
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
  // Simulate restart after C COMMIT before external proof publication.
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("retired before C publication",n,e)}
+ reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
+ reclaimOpts:=LiveOptions{Side:"reclaim",Relational:true,Sensor:sensor}
+ reclaimCtx,cancelReclaim:=context.WithTimeout(ctx,30*time.Second);defer cancelReclaim()
+ cursor:=relationalReclaimCursor{}
+ // Earlier fixture originals have no C coverage. A bounded page must
+ // defer them and eventually reach this committed but unpublished C.
+ var deferred int64
+ for i:=0;i<100;i++{
+  p,x:=reclaimer.reclaimPass(reclaimCtx,reclaimOpts,opts,&cursor,1);if x!=nil||p.Examined>1||p.Completed!=0{t.Fatal(p,x)}
+  deferred+=p.Deferred
+  if cursor.At.IsZero(){break}
+ }
+ if deferred==0{t.Fatal("unpublished C was not deferred")}
+
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=0||p.Records!=0{t.Fatal("C repeated scheduling",p)}
  if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e!=nil{t.Fatal("publication retry",e)}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
  proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil||proof.SummarizedRecords!=3||proof.IndividualRecords!=1{t.Fatal(proof,e)}
- reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
  if _,e=reclaimer.reclaim(ctx,dir,root,croot,key,strings.Repeat("f",64),sensor);e==nil{t.Fatal("wrong contract reclaimed")}
- dr:=relationalDispatch{role:relationalRoleReclaim,opts:opts,reclaim:reclaimer}
- if result,e:=dr.process(ctx,key,sensor);e!=nil||result.Records!=4||result.Replay{t.Fatal(result,e)}
- var cleaned relationalAReclaimResult
+ // Receiver retires first; SQL discovery must still find and reclaim A.
+ if n,e:=custody.ReapVerified(root);e!=nil||n!=1{t.Fatal("B+C retirement",n,e)}
+ cursor=relationalReclaimCursor{}
+ var removed int64
+ for i:=0;i<100;i++{
+  p,x:=reclaimer.reclaimPass(reclaimCtx,reclaimOpts,opts,&cursor,1);if x!=nil||p.Examined>1{t.Fatal(p,x)}
+  removed+=p.Records
+  if cursor.At.IsZero(){break}
+ }
+ if removed!=4{t.Fatal("retired original not reclaimed",removed)}
+ // A repeat sweep must never schedule the reclaimed original again.
+ cursor=relationalReclaimCursor{}
+ for i:=0;i<100;i++{
+  p,x:=reclaimer.reclaimPass(reclaimCtx,reclaimOpts,opts,&cursor,1);if x!=nil||p.Completed!=0||p.Records!=0{t.Fatal(p,x)}
+  if cursor.At.IsZero(){break}
+ }
  var staged,child int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6')),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_id=o.observation_id AND d.observation_at=o.observed_at WHERE o.batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v6'))").Scan(&staged,&child);e!=nil||staged!=0||child!=0{t.Fatal(staged,child,e)}
- replay,e:=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||replay.ReplayedRecords!=4||replay.CopyCalls!=0{t.Fatal(replay,e)}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal("B reclaimed replay",e)}
- again,e=c.commit(ctx,dir,root,key,sensor);if e!=nil||!again.Replay{t.Fatal(again,e)}
- if n,e:=custody.ReapVerified(root);e!=nil||n!=1{t.Fatal("B+C retirement",n,e)}
- cleaned,e=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("retired reclamation replay",cleaned,e)}
+ cleaned,e:=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("retired reclamation replay",cleaned,e)}
  if e=conn.QueryRow(ctx,"SELECT (SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event)").Scan(&total,&events);e!=nil||total!=3||events!=1{t.Fatal("retained C changed",total,events,e)}
  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
  if receipt,e:=custody.Preserve(batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
