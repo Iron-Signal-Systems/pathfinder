@@ -31,6 +31,7 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  switch {
  case plan.Stream=="observations"&&plan.SchemaVersion=="6":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v6($1::text::uuid,$2)"
  case plan.Stream=="observations"&&plan.SchemaVersion=="7":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_v7($1::text::uuid,$2)"
+ case plan.Stream=="conntrack"&&plan.SchemaVersion=="1",plan.Stream=="identity"&&plan.SchemaVersion=="1",plan.Stream=="health"&&plan.SchemaVersion=="2":query="SELECT summarized,individual,replay FROM pathfinder_c_retained.commit_individual($1::text::uuid,$2)"
  default:return result,errors.New("unmapped C candidate source")
  }
  proof,e:=sensoringest.ReadCorrelationVerificationProof(broot,key,meta);if e!=nil{return result,e}

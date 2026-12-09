@@ -30,8 +30,9 @@ func prepareRelationalBStage(ctx context.Context,conn *pgx.Conn)(*relationalBSta
  AND NOT (SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls FROM pg_roles WHERE rolname=current_user)
  AND NOT has_schema_privilege(current_user,'pathfinder','CREATE')
  AND NOT has_schema_privilege(current_user,'pathfinder_a_stage','CREATE')
+ AND NOT has_schema_privilege(current_user,'pathfinder_c_retained','CREATE')
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname IN ('pathfinder','pathfinder_a_stage','pathfinder_correlation') AND c.relkind IN ('r','p','v','m','f')
+ WHERE n.nspname IN ('pathfinder','pathfinder_a_stage','pathfinder_correlation','pathfinder_c_retained') AND c.relkind IN ('r','p','v','m','f')
  AND (has_table_privilege(current_user,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
  OR has_any_column_privilege(current_user,c.oid,'INSERT,UPDATE,REFERENCES')))`).Scan(&role,&safe);e!=nil{return nil,e}
  if !safe{return nil,errors.New("B staging requires independent read-only authority")}
