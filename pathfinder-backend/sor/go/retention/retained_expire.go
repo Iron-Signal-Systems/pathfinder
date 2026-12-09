@@ -10,8 +10,8 @@ import(
 
 // ExpireRetainedDay drops a single fully eligible C day. Unlike legacy
 // expiration, only retained C partitions are affected. Tombstone and
-// physical reclamation are atomic. Late/mixed originals stay blocked
-// for explicit disposition; they never receive fabricated completion.
+// physical reclamation are atomic. Later originals use the terminal
+// destination-day classifier; expired days cannot be recreated.
 func ExpireRetainedDay(ctx context.Context,conn *pgx.Conn,p Policy,spaces map[string]Tier,family string,day time.Time)(bool,error){
  return expireRetainedDayAt(ctx,conn,p,spaces,family,day,time.Time{})
 }

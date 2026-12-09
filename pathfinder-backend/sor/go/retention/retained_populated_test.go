@@ -23,7 +23,8 @@ func TestRetainedPopulatedPostgres(t *testing.T) {
   t.Run(family,func(t *testing.T){
    snapshot:=func()map[string]fingerprint{
     t.Helper()
-    // Owner read is fixture-only; maintenance must not gain evidence SELECT.
+    // Administrator fingerprint is fixture-only. Maintenance owns C
+    // partitions for DDL; do not grant it access to staged A payloads.
     if _,e:=conn.Exec(ctx,"RESET ROLE");e!=nil{t.Fatal(e)}
     out:=map[string]fingerprint{}
     for _,p:=range retainedFamilies[family]{
@@ -37,6 +38,11 @@ func TestRetainedPopulatedPostgres(t *testing.T) {
    }
    initial:=snapshot()
    if initial[retainedFamilies[family][0].name].rows==0{t.Fatal("missing populated terminal fixture",family)}
+   for _,p:=range retainedFamilies[family]{
+    var owner string
+    leaf:=pgx.Identifier{retainedSchema,p.name+"_"+day.Format("20060102")}.Sanitize()
+    if e:=conn.QueryRow(ctx,"SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid=$1::regclass",leaf).Scan(&owner);e!=nil||owner!="pf_retained_maintenance"{t.Fatal("incorrect fixture leaf authority",p.name,owner,e)}
+   }
    for _,step:=range []struct{tier Tier;days int}{{Warm,8},{Cold,15}}{
     moved,e:=moveRetainedDayAt(ctx,conn,policy,spaces,family,day,step.tier,day.AddDate(0,0,step.days));if e!=nil||!moved{t.Fatal(step,moved,e)}
     for name,f:=range snapshot(){if f!=initial[name]{t.Fatal("evidence changed",step,name,f,initial[name])}}

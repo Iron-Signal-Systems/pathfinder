@@ -249,3 +249,7 @@ Unified terminal SQL and proof contract passed all three gates at f6478fa. Add n
 ### Terminal lifecycle acceptance and obsolete C hold removal
 
 All 14 restricted-role mixed/all-expired lifecycle cases passed in native PostgreSQL run 48403193156. Remove obsolete whole-original C range gate, PFC01 classification helper and C scheduler hold reads/writes. Actual destination-day classification remains authoritative, with bounded missing-partition deferral and hard failure for conflicts. Existing non-retained A admission fence behavior remains unchanged. CI pending on cleanup; no live changes.
+
+### Populated cohort fixture authority correction
+
+Run 48418212946 passed all 14 restricted terminal scenarios and receiver tests but failed the new populated movement gate for all seven families with SQLSTATE 42501: fixture-created daily leaves were owned by postgres rather than pf_retained_maintenance. Use a separate actual maintenance-role connection for provisioning in the terminal fixture; assert every populated test leaf has that owner before the first move. Do not expand runtime grants, transfer ownership as a workaround, skip fingerprint checks, or change production maintenance behavior. Retain 7/14/90 policy and all seven movement/expiration cases. CI pending. C220 unchanged.

@@ -44,6 +44,10 @@ func TestRelationalTerminalLifecyclePostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx,cancel:=context.WithTimeout(context.Background(),180*time.Second);defer cancel()
  admin,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer admin.Close(context.Background())
+ // Match deployed ownership: native partitions are created by the
+ // maintenance identity, not by the disposable database administrator.
+ maintenance,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer maintenance.Close(context.Background())
+ if _,e=maintenance.Exec(ctx,"SET ROLE pf_retained_maintenance");e!=nil{t.Fatal(e)}
  old:=time.Date(2026,9,2,12,0,0,0,time.UTC)
  current:=time.Date(2026,12,9,12,0,0,0,time.UTC)
  wired:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
@@ -122,7 +126,7 @@ func TestRelationalTerminalLifecyclePostgres(t *testing.T){
     if !allExpired{
      if p:=scan(relationalRoleC);p.Completed!=0||p.Deferred!=1{t.Fatal("missing partition",p)}
      spaces:=map[string]retention.Tier{"pg_default":retention.Fast,"pf_fixture_warm":retention.Warm,"pf_fixture_cold":retention.Cold}
-     if _,e=retention.ProvisionRetainedDay(ctx,admin,spaces,string(in.stream),current.UTC().Truncate(24*time.Hour));e!=nil{t.Fatal(e)}
+     if _,e=retention.ProvisionRetainedDay(ctx,maintenance,spaces,string(in.stream),current.UTC().Truncate(24*time.Hour));e!=nil{t.Fatal(e)}
     }
     if p:=scan(relationalRoleC);p.Completed!=1||p.Records!=int64(count){t.Fatal("C",p)}
     if p:=scan(relationalRoleC);p.Completed!=0||p.Records!=0{t.Fatal("C repeated work",p)}
