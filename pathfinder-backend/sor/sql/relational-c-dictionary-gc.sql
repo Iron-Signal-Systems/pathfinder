@@ -7,7 +7,7 @@ DO $guard$ BEGIN
  OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
  THEN RAISE EXCEPTION 'empty isolated dictionary GC candidate required'; END IF;
 END $guard$;
-CREATE INDEX v6_summary_fact_ref_idx ON pathfinder_c_retained.v6_summary(fact_key);
+CREATE INDEX observation_summary_fact_ref_idx ON pathfinder_c_retained.observation_summary(fact_key);
 CREATE INDEX sensor_wifi_window_fact_ref_idx ON pathfinder_c_retained.sensor_wifi_window(fact_key);
 CREATE INDEX sensor_bt_classic_window_fact_ref_idx ON pathfinder_c_retained.sensor_bt_classic_window(fact_key);
 CREATE INDEX sensor_ble_window_fact_ref_idx ON pathfinder_c_retained.sensor_ble_window(fact_key);

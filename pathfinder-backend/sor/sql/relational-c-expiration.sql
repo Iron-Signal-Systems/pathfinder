@@ -42,7 +42,7 @@ BEGIN
  -- Already provisioned old days may drain pending A originals before
  -- expiration. Missing days below the creation floor cannot be recreated.
  IF lo<floor_day THEN
-  parent_name:=CASE b.stream WHEN 'observations' THEN 'v6_event' WHEN 'conntrack' THEN 'sensor_conntrack_event' WHEN 'identity' THEN 'sensor_identity_snapshot' WHEN 'health' THEN 'sensor_health' WHEN 'wifi' THEN 'sensor_wifi_window' WHEN 'bluetooth_classic' THEN 'sensor_bt_classic_window' WHEN 'bluetooth_le' THEN 'sensor_ble_window' END;
+  parent_name:=CASE b.stream WHEN 'observations' THEN 'observation_event' WHEN 'conntrack' THEN 'sensor_conntrack_event' WHEN 'identity' THEN 'sensor_identity_snapshot' WHEN 'health' THEN 'sensor_health' WHEN 'wifi' THEN 'sensor_wifi_window' WHEN 'bluetooth_classic' THEN 'sensor_bt_classic_window' WHEN 'bluetooth_le' THEN 'sensor_ble_window' END;
   IF parent_name IS NULL THEN RAISE EXCEPTION 'unknown retained family'; END IF;
   hi:=least(hi,floor_day-1);
   expected:=hi-lo+1;
@@ -70,7 +70,7 @@ BEGIN
  IF p_family IS NULL OR p_parent IS NULL OR p_days IS NULL OR cardinality(p_days)>366
  OR EXISTS(SELECT 1 FROM unnest(p_days) d WHERE d IS NULL OR NOT isfinite(d) OR d<'1970-01-01'::date)
  OR NOT (CASE p_family
- WHEN 'observations' THEN p_parent IN ('v6_summary','v6_event')
+ WHEN 'observations' THEN p_parent IN ('observation_summary','observation_event')
  WHEN 'conntrack' THEN p_parent='sensor_conntrack_event'
  WHEN 'identity' THEN p_parent='sensor_identity_snapshot'
  WHEN 'health' THEN p_parent='sensor_health'

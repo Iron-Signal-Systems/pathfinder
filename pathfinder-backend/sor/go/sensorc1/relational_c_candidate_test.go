@@ -16,7 +16,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
  // Separate fixture schema partitions, all native PG. Use default leaves
  // only for disposable acceptance; explicit daily cohort DDL is pending.
- for _,table:=range []string{"v6_summary","v6_event","v6_dns_question","v6_dns_record","v6_enrichment_name"}{
+ for _,table:=range []string{"observation_summary","observation_event","observation_dns_question","observation_dns_record","observation_enrichment_name"}{
   if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_c_retained."+table+"_fixture PARTITION OF pathfinder_c_retained."+table+" DEFAULT");e!=nil{t.Fatal(e)}
  }
  // Earlier wireless fixture drops old batch constraints and disables its
@@ -66,7 +66,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  got,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=3||got.Individual!=1||got.Replay{t.Fatal(got,e)}
  again,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||!again.Replay||again.Summarized!=3||again.Individual!=1{t.Fatal(again,e)}
  var facts,groups,total,events,children int
- if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.v6_fact),(SELECT count(*) FROM pathfinder_c_retained.v6_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event),(SELECT count(*) FROM pathfinder_c_retained.v6_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
+ if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_c_retained.observation_fact),(SELECT count(*) FROM pathfinder_c_retained.observation_summary),(SELECT sum(occurrence_count) FROM pathfinder_c_retained.observation_summary),(SELECT count(*) FROM pathfinder_c_retained.observation_event),(SELECT count(*) FROM pathfinder_c_retained.observation_dns_question)").Scan(&facts,&groups,&total,&events,&children);e!=nil||facts!=2||groups!=2||total!=3||events!=1||children!=1{t.Fatal(facts,groups,total,events,children,e)}
  // Simulate restart after C COMMIT before external proof publication.
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("retired before C publication",n,e)}
  rc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer rc.Close(ctx)
@@ -111,7 +111,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v7-summary')),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_id=o.observation_id AND d.observation_at=o.observed_at WHERE o.batch_id=(SELECT batch_id FROM pathfinder.sensor_batch WHERE wire_batch_id='c-stage-v7-summary'))").Scan(&staged,&child);e!=nil||staged!=0||child!=0{t.Fatal(staged,child,e)}
  if e=v.verifyAndPublish(ctx,dir,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal("B reclaimed replay",e)}
  cleaned,e:=reclaimer.reclaim(ctx,dir,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("retired reclamation replay",cleaned,e)}
- if e=conn.QueryRow(ctx,"SELECT (SELECT sum(occurrence_count) FROM pathfinder_c_retained.v6_summary),(SELECT count(*) FROM pathfinder_c_retained.v6_event)").Scan(&total,&events);e!=nil||total!=3||events!=1{t.Fatal("retained C changed",total,events,e)}
+ if e=conn.QueryRow(ctx,"SELECT (SELECT sum(occurrence_count) FROM pathfinder_c_retained.observation_summary),(SELECT count(*) FROM pathfinder_c_retained.observation_event)").Scan(&total,&events);e!=nil||total!=3||events!=1{t.Fatal("retained C changed",total,events,e)}
  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
  if receipt,e:=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("recreated retired payload",e)}

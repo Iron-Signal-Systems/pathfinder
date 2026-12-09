@@ -51,7 +51,7 @@ func TestRelationalCV7Postgres(t *testing.T){
  meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{t.Fatal(e)}
  var n int;var equal bool
- if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.v6_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
+ if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.observation_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
  for _,name:=range names{
   q:="SELECT NOT EXISTS((SELECT d.* FROM pathfinder_a_stage."+name+" d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid EXCEPT ALL SELECT * FROM pathfinder_c_retained."+name+") UNION ALL (SELECT * FROM pathfinder_c_retained."+name+" EXCEPT ALL SELECT d.* FROM pathfinder_a_stage."+name+" d JOIN pathfinder_a_stage.sensor_observation o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid))"
   if e=conn.QueryRow(ctx,q,plan.BatchUUID).Scan(&equal);e!=nil||!equal{t.Fatal(name,equal,e)}
@@ -62,5 +62,5 @@ func TestRelationalCV7Postgres(t *testing.T){
  reclaimer,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{t.Fatal(e)}
  cleaned,e:=reclaimer.reclaim(ctx,ready,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=3{t.Fatal(cleaned,e)}
  if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=0{t.Fatal(n,e)}
- if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.v6_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
+ if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.observation_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
 }

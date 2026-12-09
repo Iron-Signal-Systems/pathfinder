@@ -9,7 +9,7 @@ import(
 )
 type retainedDictionary struct{fact,reference string}
 var retainedDictionaries=map[string]retainedDictionary{
- "observations":{"v6_fact","v6_summary"},
+ "observations":{"observation_fact","observation_summary"},
  "wifi":{"sensor_wifi_fact","sensor_wifi_window"},
  "bluetooth_classic":{"sensor_bt_classic_fact","sensor_bt_classic_window"},
  "bluetooth_le":{"sensor_ble_fact","sensor_ble_window"},

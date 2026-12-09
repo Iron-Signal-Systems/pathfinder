@@ -21,7 +21,7 @@ func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCSta
  if ctx==nil||conn==nil{return nil,errors.New("missing C worker")}
  var safe bool
  if e:=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('synchronous_commit')='on'").Scan(&safe);e!=nil{return nil,e};if !safe{return nil,errors.New("isolated durable C required")}
- if _,e:=conn.Exec(ctx,"SELECT pathfinder_c_retained.prepare_v6_worker()");e!=nil{return nil,e}
+ if _,e:=conn.Exec(ctx,"SELECT pathfinder_c_retained.prepare_observation_worker()");e!=nil{return nil,e}
  for _,q:=range []string{"SELECT pathfinder_c_retained.prepare_sensor_wifi_worker()","SELECT pathfinder_c_retained.prepare_sensor_bt_classic_worker()","SELECT pathfinder_c_retained.prepare_sensor_ble_worker()"}{if _,e:=conn.Exec(ctx,q);e!=nil{return nil,e}}
  return &relationalCStage{conn:conn},nil
 }

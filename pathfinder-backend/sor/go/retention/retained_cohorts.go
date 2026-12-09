@@ -15,7 +15,7 @@ const retainedSchema="pathfinder_c_retained"
 const RetainedMaintenanceKey="pathfinder-retained-c-maintenance-v1"
 type retainedParent struct{name,kind string}
 var retainedFamilies=map[string][]retainedParent{
- "observations":{{"v6_summary","ns"},{"v6_event","time"},{"v6_dns_question","time"},{"v6_dns_record","time"},{"v6_enrichment_name","time"},
+ "observations":{{"observation_summary","ns"},{"observation_event","time"},{"observation_dns_question","time"},{"observation_dns_record","time"},{"observation_enrichment_name","time"},
  {"sensor_observation_control","time"},
  {"sensor_observation_vlan_tag","time"},
  {"sensor_observation_fragment","time"},

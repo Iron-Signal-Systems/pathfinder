@@ -9,7 +9,7 @@ import(
  "github.com/jackc/pgx/v5/pgconn"
 )
 func TestRetainedMissingPartitionClassification(t *testing.T){
- e:=&pgconn.PgError{Code:"23514",SchemaName:retainedSchema,TableName:"v6_event",Message:"no partition of relation \"v6_event\" found for row"}
+ e:=&pgconn.PgError{Code:"23514",SchemaName:retainedSchema,TableName:"observation_event",Message:"no partition of relation \"observation_event\" found for row"}
  if !IsRetainedPartitionMissing(e){t.Fatal("missing partition not deferred")}
  e.Message="check constraint violated";if IsRetainedPartitionMissing(e){t.Fatal("constraint corruption deferred")}
 }
