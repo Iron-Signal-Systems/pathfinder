@@ -12,6 +12,8 @@ func TestRetainedMissingPartitionClassification(t *testing.T){
  e:=&pgconn.PgError{Code:"23514",SchemaName:retainedSchema,TableName:"observation_event",Message:"no partition of relation \"observation_event\" found for row"}
  if !IsRetainedPartitionMissing(e){t.Fatal("missing partition not deferred")}
  e.Message="check constraint violated";if IsRetainedPartitionMissing(e){t.Fatal("constraint corruption deferred")}
+ e.Code="PFC02";e.Message="retained observation destination not provisioned";if !IsRetainedPartitionMissing(e){t.Fatal("exact classified missing destination not deferred")}
+ e.Message="C observation destination conflict";if IsRetainedPartitionMissing(e){t.Fatal("conflict deferred")}
 }
 func TestRetainedDemandPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}

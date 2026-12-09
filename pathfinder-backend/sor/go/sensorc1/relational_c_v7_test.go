@@ -6,6 +6,9 @@ import(
  "encoding/hex"
  "os"
  "path/filepath"
+ "strings"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "testing"
  "time"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -21,9 +24,7 @@ func TestRelationalCV7Postgres(t *testing.T){
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
  var names []string
  if e=conn.QueryRow(ctx,"SELECT pathfinder_c_retained.v7_children()").Scan(&names);e!=nil{t.Fatal(e)}
- for _,name:=range names{
-  if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_c_retained."+name+"_fixture PARTITION OF pathfinder_c_retained."+name+" DEFAULT");e!=nil{t.Fatal(name,e)}
- }
+ provisionObservationFixture(t,ctx,conn,time.Date(2026,12,7,0,0,0,0,time.UTC))
  sensor:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
  a,e:=prepareRelationalAStage(ctx,conn);if e!=nil{t.Fatal(e)}
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
@@ -63,4 +64,51 @@ func TestRelationalCV7Postgres(t *testing.T){
  cleaned,e:=reclaimer.reclaim(ctx,ready,root,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=3{t.Fatal(cleaned,e)}
  if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=0{t.Fatal(n,e)}
  if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_c_retained.observation_event WHERE batch_id=$1::uuid",plan.BatchUUID).Scan(&n);e!=nil||n!=3{t.Fatal(n,e)}
+ // Mixed original: exact childless UDP and typed LLDP each contribute
+ // one eligible and one expired primary record. Keep the real B proof.
+ lateDay:=time.Date(2026,9,1,12,0,0,0,time.UTC)
+ eligibleDay:=time.Date(2026,12,8,12,0,0,0,time.UTC)
+ var mixed []byte
+ for _,at:=range []time.Time{lateDay,eligibleDay}{
+  o:=v5.New();o.SensorID=sensor.SensorID;o.ObservedAt=at
+  o.Observed.Network.Protocol="udp";o.Observed.Network.Family="ipv4"
+  o.Observed.Network.SourceIP="192.0.2.1";o.Observed.Network.DestinationIP="192.0.2.2"
+  o.Observed.Transport.SourcePort=12345;o.Observed.Transport.DestinationPort=12346
+  line,x:=retainedFixtureV7(o);if x!=nil{t.Fatal(x)};mixed=append(mixed,line...);mixed=append(mixed,'\n')
+  rec:=v6.Record{SchemaVersion:v6.Version,SensorID:sensor.SensorID,Kind:"other_l2",Ethernet:v5.Ethernet{EtherType:"lldp"}}
+  line,x=v7.AppendNative(nil,&rec,protocol.FrameProtocols{State:protocol.Complete,LLDP:&protocol.LLDP{State:protocol.Truncated,TLVs:[]protocol.LLDPTLV{}}},at.Add(time.Second));if x!=nil{t.Fatal(x)}
+  mixed=append(mixed,line...);mixed=append(mixed,'\n')
+ }
+ mb:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"c-v7-terminal-mixed",Payload:mixed}
+ if _,e=preserveRetainedObservationFixture(ctx,store,mb);e!=nil{t.Fatal(e)}
+ mk,e:=sensoringest.ReadyKey(sensor.SensorID,mb.Stream,mb.BatchID);if e!=nil{t.Fatal(e)}
+ if _,e=a.commit(ctx,ready,mk,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if e=v.verifyAndPublish(ctx,ready,root,mk,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ mm,e:=sensoringest.ReadReadyReceipt(ready,mk);if e!=nil{t.Fatal(e)}
+ mp,e:=liveOriginalPlan(mm,mk,sensor);if e!=nil{t.Fatal(e)}
+ bp2,e:=sensoringest.ReadCorrelationVerificationProof(root,mk,mm);if e!=nil{t.Fatal(e)}
+ pin:=strings.TrimSuffix(string(bp2),"\n")
+ attempt:=func(missing bool){
+  t.Helper();tx,x:=conn.Begin(ctx);if x!=nil{t.Fatal(x)};defer tx.Rollback(ctx)
+  if _,x=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",retention.RetainedMaintenanceKey);x!=nil{t.Fatal(x)}
+  if x=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{mp});x!=nil{t.Fatal(x)}
+  if _,x=tx.Exec(ctx,"UPDATE pathfinder_c_retained.creation_floor SET first_day='2026-09-10'");x!=nil{t.Fatal(x)}
+  q:="SELECT summarized,individual,expired,replay FROM pathfinder_c_retained.commit_v7($1::uuid,$2)"
+  var summary,individual,expired int64;var replay bool
+  x=tx.QueryRow(ctx,q,mp.BatchUUID,pin).Scan(&summary,&individual,&expired,&replay)
+  if missing{if !retention.IsRetainedPartitionMissing(x){t.Fatal("missing day not deferred",x)};return}
+  if x!=nil||summary!=1||individual!=1||expired!=2||replay{t.Fatal(summary,individual,expired,replay,x)}
+  if x=tx.QueryRow(ctx,q,mp.BatchUUID,pin).Scan(&summary,&individual,&expired,&replay);x!=nil||summary!=1||individual!=1||expired!=2||!replay{t.Fatal(summary,individual,expired,replay,x)}
+  var kept,child,old int64
+  if x=tx.QueryRow(ctx,`SELECT (SELECT count(*) FROM pathfinder_c_retained.observation_event WHERE batch_id=$1::uuid),
+   (SELECT count(*) FROM pathfinder_c_retained.sensor_observation_lldp d JOIN pathfinder_c_retained.observation_event o ON d.observation_at=o.observed_at AND d.observation_id=o.observation_id WHERE o.batch_id=$1::uuid),
+   (SELECT count(*) FROM pathfinder_c_retained.observation_summary WHERE bucket_start_ns<$2)`,mp.BatchUUID,lateDay.AddDate(0,0,1).UnixNano()).Scan(&kept,&child,&old);x!=nil||kept!=1||child!=1||old!=0{t.Fatal(kept,child,old,x)}
+  // Two-count proof readers and reclaimer must refuse the candidate.
+  if _,_,x=readCommittedDisposition(ctx,tx,mm,mk,contract,sensor,pin,mp.BatchUUID);x==nil{t.Fatal("old publication accepted terminal disposition")}
+  // Roll back candidate coverage until the new proof protocol is ready.
+ }
+ attempt(true)
+ provisionObservationFixture(t,ctx,conn,eligibleDay)
+ attempt(false)
+
 }

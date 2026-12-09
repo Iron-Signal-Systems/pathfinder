@@ -10,15 +10,12 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
 )
 func TestRelationalCV7SummaryPostgres(t *testing.T){
  dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable fixture required")}
  ctx:=context.Background();conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
- // Separate fixture schema partitions, all native PG. Use default leaves
- // only for disposable acceptance; explicit daily cohort DDL is pending.
- for _,table:=range []string{"observation_summary","observation_event","observation_dns_question","observation_dns_record","observation_enrichment_name"}{
-  if _,e=conn.Exec(ctx,"CREATE TABLE pathfinder_c_retained."+table+"_fixture PARTITION OF pathfinder_c_retained."+table+" DEFAULT");e!=nil{t.Fatal(e)}
- }
+ provisionObservationFixture(t,ctx,conn,time.Date(2026,12,6,0,0,0,0,time.UTC))
  // Earlier wireless fixture drops old batch constraints and disables its
  // floor only in disposable CI. New fixture uses registered wired sensor.
  sensor:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
@@ -115,4 +112,11 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  if ok,e:=sensoringest.RetiredComplete(dir,key);e!=nil||!ok{t.Fatal(ok,e)}
  if receipt,e:=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil||!receipt.AlreadyPreserved{t.Fatal(receipt,e)}
  if _,e=os.Stat(filepath.Join(dir,key+".ndjson"));!os.IsNotExist(e){t.Fatal("recreated retired payload",e)}
+}
+
+func provisionObservationFixture(t *testing.T,ctx context.Context,conn *pgx.Conn,day time.Time){
+ t.Helper()
+ bounded,cancel:=context.WithTimeout(ctx,90*time.Second);defer cancel()
+ spaces:=map[string]retention.Tier{"pg_default":retention.Fast,"pf_fixture_warm":retention.Warm,"pf_fixture_cold":retention.Cold}
+ if _,e:=retention.ProvisionRetainedDay(bounded,conn,spaces,"observations",day.UTC().Truncate(24*time.Hour));e!=nil{t.Fatal(e)}
 }
