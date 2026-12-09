@@ -193,6 +193,8 @@ jobs:
           pg < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
           pg < pathfinder-backend/optic/go/internal/migrations/tests/0029-empty-snapshot-proof.sql
           pg < pathfinder-backend/optic/go/internal/migrations/tests/0012-provider-proof.sql
+      - name: Verify read-only retired custody inventory
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/deploy/sql/retired-custody-inventory.sql
       - name: Verify current threat-only runtime socket
         working-directory: pathfinder-backend/optic/go
         run: |

@@ -25,3 +25,5 @@ Run the packaged report-threat-status.sh as root inside pathfinder-optic. It is 
 No new provider activation, external integration, production acceptance or main merge until explicit evidence and review. The three-commit-behind status must be reconciled against main before a merge; resolve conflicts on a reviewed branch and rerun all gates.
 
 Revision 29 rejects empty snapshots when a collection already has listed intelligence. The scheduler records a durable collection-local proof block; prior membership remains intact. A zero-record initial snapshot alone is not adequate for live acceptance. Inspect any block and verify provider custody before an owner-authorized recovery; do not automatically clear it.
+
+Before physical retirement, follow [retired custody archival gates](RETIRED-CUSTODY-ARCHIVE.md). Run the read-only inventory from the verified package; retain its output with the upgrade backup and restore proof.
