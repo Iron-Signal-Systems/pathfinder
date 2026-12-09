@@ -180,6 +180,13 @@ jobs:
             pg -1 -f - < "pathfinder-backend/sor/sql/$sql.sql"
           done
           pg -1 -f - < "$here/c220-cache-read-admission.sql"
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-runtime-admission-test.sql
+          pg -c 'REVOKE TEMPORARY ON DATABASE pathfinder_c1_clone FROM PUBLIC'
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_a',current_database(),'TEMPORARY')" | grep -qx f
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_b',current_database(),'TEMPORARY')" | grep -qx f
+          pg -1 -v authorization=I_APPROVE_WIRELESS_RELATIONAL_ADMISSION -v writer_role=pf_wireless_test_a -v verifier_role=pf_wireless_test_b -f - < "$here/c220-wireless-runtime-admission.sql"
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_a',current_database(),'TEMPORARY')" | grep -qx t
+          pg -Atc "SELECT has_database_privilege('pf_wireless_test_b',current_database(),'TEMPORARY')" | grep -qx f
           cp "$here/c220_cache_read_postgres_test.go.txt" pathfinder-backend/sor/go/wirelesssor/cache_read_candidate_test.go
           cd pathfinder-backend/sor/go
           PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable GOWORK=off go test -count=1 -v ./wirelesssor -run '^TestPostgresCacheReadIndependentReadback$'
