@@ -34,6 +34,10 @@ func(p *KEVParser)Parse(raw []byte)(out processing.Parsed,err error){
   if !slices.Equal(row,kevHeader){return out,errors.New("unexpected KEV CSV schema")}
   p.header=true;return processing.Parsed{Disposition:processing.Metadata},nil
  }
+ return p.parseFields(row)
+}
+// Both catalog formats share the same assertion identity and semantic mapping.
+func(p *KEVParser)parseFields(row []string)(out processing.Parsed,err error){
  if p.meta.Records>=100000{return out,errors.New("KEV record limit exceeded")}
  v,e:=observable.NormalizeCVE(row[0]);if e!=nil||v.Canonical()!=row[0]{return out,errors.New("invalid KEV CVE identity")}
  if _,ok:=p.seen[row[0]];ok{return out,errors.New("duplicate KEV CVE")}
