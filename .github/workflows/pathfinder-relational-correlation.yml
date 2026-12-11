@@ -119,8 +119,8 @@ jobs:
           digest=$(sha256sum "$pkg/SHA256SUMS" | cut -d ' ' -f 1)
           echo "TRUSTED_RETAINED_MANIFEST_SHA256=$digest"
           sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"
-          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-retained-receiver pathfinder-retained-sor INVALID; then exit 1; fi
-          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-receiver pathfinder-sor I_APPROVE_ISOLATED_RETAINED_FILE_STAGING; then exit 1; fi
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-receiver pathfinder-sor INVALID; then exit 1; fi
+          if sh pathfinder-backend/dev/deploy/c220/stage-retained-files.sh "$pkg" "$GITHUB_SHA" "$digest" pathfinder-retained-receiver pathfinder-retained-sor I_APPROVE_EXISTING_PATHFINDER_FILE_STAGING; then exit 1; fi
           touch "$pkg/unexpected"
           if sh pathfinder-backend/dev/deploy/c220/verify-retained-package.sh "$pkg" "$GITHUB_SHA" "$digest"; then exit 1; fi
           rm "$pkg/unexpected"

@@ -3,8 +3,8 @@
   "role": "pf_retained_a",
   "ready_dir": "/mnt/pathfinder-retained-ready",
   "state_dir": "/var/db/pathfinder-retained/a",
-  "b_proof_dir": "/mnt/pathfinder-retained-b",
-  "c_completion_dir": "/mnt/pathfinder-retained-c",
+  "b_proof_dir": "/var/db/pathfinder-retained/b",
+  "c_completion_dir": "/var/db/pathfinder-retained/c",
   "socket": "/tmp",
   "contract_sha256": "REPLACE_WITH_APPROVED_CONTRACT_SHA256",
   "sensors": [

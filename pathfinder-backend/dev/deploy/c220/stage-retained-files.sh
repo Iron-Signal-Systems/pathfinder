@@ -1,18 +1,15 @@
 #!/bin/sh
-# Additive staging only in expressly named isolated jails. No DB, config,
+# Additive staging in the existing C220 Pathfinder development jails. No DB, config,
 # mount, ownership of existing files, service enablement or activation.
 set -eu
 umask 022
 fail(){ echo "PATHFINDER_RETAINED_STAGE_FAILED: $*" >&2; exit 1; }
-[ "$#" = 6 ] || fail "usage: stage-retained-files.sh PACKAGE SOURCE_SHA TRUSTED_MANIFEST_SHA256 RECEIVER_JAIL SOR_JAIL I_APPROVE_ISOLATED_RETAINED_FILE_STAGING"
+[ "$#" = 6 ] || fail "usage: stage-retained-files.sh PACKAGE SOURCE_SHA TRUSTED_MANIFEST_SHA256 RECEIVER_JAIL SOR_JAIL I_APPROVE_EXISTING_PATHFINDER_FILE_STAGING"
 pkg=$1; source=$2; digest=$3; receiver=$4; sor=$5
-[ "$6" = I_APPROVE_ISOLATED_RETAINED_FILE_STAGING ] || fail "explicit approval required"
+[ "$6" = I_APPROVE_EXISTING_PATHFINDER_FILE_STAGING ] || fail "explicit approval required"
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
-for jail in "$receiver" "$sor"; do
- case "$jail" in pathfinder-retained-*) ;; *) fail "dedicated retained jail name required";; esac
- case "$jail" in *[!a-zA-Z0-9_-]*) fail "invalid jail name";; esac
-done
-[ "$receiver" != "$sor" ] || fail "separate jail identities required"
+[ "$(hostname -s)" = c220 ] || fail "C220 development host required"
+[ "$receiver" = pathfinder-receiver ] && [ "$sor" = pathfinder-sor ] || fail "exact existing Pathfinder jail pair required"
 trusted=$(dirname "$(realpath "$0")")
 sh "$trusted/verify-retained-package.sh" "$pkg" "$source" "$digest"
 # Require trusted ownership of the entire canonical package ancestry.
@@ -26,9 +23,9 @@ while :; do checkroot "$parent"; [ "$parent" != / ] || break; parent=$(dirname "
 find "$pkg" -print | while IFS= read -r entry; do checkroot "$entry"; done
 ing=$(jls -j "$receiver" -h path | awk 'NR==2{print $1}')
 store=$(jls -j "$sor" -h path | awk 'NR==2{print $1}')
-# Explicitly prohibit legacy roots even under renamed jail identities.
+# Only the exact existing development jail roots are authorized.
+[ "$ing" = /fast/jails/roots/pathfinder-receiver ] && [ "$store" = /fast/jails/roots/pathfinder-sor ] || fail "exact existing Pathfinder jail roots required"
 for root in "$ing" "$store"; do
- case "$root" in /fast/jails/roots/pathfinder-retained-*) ;; *) fail "dedicated retained jail root required";; esac
  case "$root" in *[!a-zA-Z0-9_./-]*) fail "invalid jail root";; esac
  [ "$(realpath "$root")" = "$root" ] || fail "noncanonical jail root"
  for parent in "$root" "$root/usr" "$root/usr/local" "$root/usr/local/libexec" "$root/usr/local/etc" "$root/usr/local/etc/rc.d"; do

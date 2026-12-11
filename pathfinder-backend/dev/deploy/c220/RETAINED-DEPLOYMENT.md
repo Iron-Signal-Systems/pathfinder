@@ -1,6 +1,6 @@
-# Retained backend — isolated acceptance package
+# Retained backend — existing C220 development cutover
 
-This is a **fresh-clone-only candidate**, not an upgrade of the currently running C220. Do not reset the existing database, reuse existing READY, retire old evidence, change live firewall/PKI, or start services from this package. The existing runtime and custody remain intact. The build never installs or enables anything.
+Use the existing pathfinder-receiver and pathfinder-sor jails on C220, with their existing addresses, PostgreSQL instance and storage pools. No additional jails or clusters. The retained schema requires an empty target database and fresh READY epoch; it is not an in-place migration of old tables. Stop superseded services and establish a verified rollback point before switching. Do not discard unprocessed custody, alter PKI/firewall policy, or remove previous data without explicit approval. The build never installs or enables anything.
 
 ## Build and verify
 
@@ -10,7 +10,7 @@ Three FreeBSD amd64 executables and six disabled startup definitions are include
 
 ## Database prerequisite
 
-Require a separately authorized empty PostgreSQL 18 instance/database named pathfinder_c1_clone. Never use the existing populated clone or a second database with that name in the same instance. A separately isolated PostgreSQL cluster is required if the existing clone remains running. Explicitly provision pathfinder_app NOLOGIN and the empty pathfinder schema, and pathfinder_correlation schema (compatibility namespace). Run each listed SQL file transactionally with psql -X -1 -v ON_ERROR_STOP=1 against the empty candidate only. Immediately before relational-runtime-roles.sql, revoke TEMPORARY on the isolated pathfinder_c1_clone database from PUBLIC; only the explicit A/C grants should remain. Do not change privileges on an existing cluster. Stop on the first error. Run retained-preflight.sql after schema application and before enabling logins. Register actual sensor roster separately. Keep the seven-family admission trigger enabled. Do not apply old wireless runtime grants or relax metadata constraints.
+Use the existing PostgreSQL 18 instance. Require an empty target database named pathfinder_c1_clone, not a separate instance. If that name is occupied, stop old users and preserve the old database under a verified rollback name before creating the fresh target. Never drop or overwrite an occupied database. Inventory database roles and ACLs first: retained runtime must not have CONNECT to the old pathfinder database. Preserve legitimate existing consumers when narrowing PUBLIC grants; no blanket cluster-wide privilege changes. Explicitly provision pathfinder_app NOLOGIN and the empty pathfinder schema, and pathfinder_correlation schema (compatibility namespace). Run each listed SQL file transactionally with psql -X -1 -v ON_ERROR_STOP=1 against the empty candidate only. Immediately before relational-runtime-roles.sql, revoke TEMPORARY on the isolated pathfinder_c1_clone database from PUBLIC; only the explicit A/C grants should remain. Restrict this change to the fresh target database. Stop on the first error. Run retained-preflight.sql after schema application and before enabling logins. Register actual sensor roster separately. Keep the seven-family admission trigger enabled. Do not apply old wireless runtime grants or relax metadata constraints.
 
 ## Required filesystem and identity acceptance
 
@@ -24,13 +24,13 @@ Native populated partition movement/expiration; historical partition demand and 
 
 ## Additive file staging and mount preflight
 
-On the FreeBSD host, use only dedicated isolated jails named pathfinder-retained-* with canonical roots beneath /fast/jails/roots/pathfinder-retained-*. This deliberately excludes the currently running C220 jail roots. From a trusted checkout run:
+On C220 use only the exact existing pathfinder-receiver and pathfinder-sor jails with canonical roots /fast/jails/roots/pathfinder-receiver and /fast/jails/roots/pathfinder-sor. From a trusted checkout run:
 
-    sh stage-retained-files.sh PACKAGE SOURCE_SHA TRUSTED_MANIFEST_SHA256 RECEIVER_JAIL SOR_JAIL I_APPROVE_ISOLATED_RETAINED_FILE_STAGING
+    sh stage-retained-files.sh PACKAGE SOURCE_SHA TRUSTED_MANIFEST_SHA256 pathfinder-receiver pathfinder-sor I_APPROVE_EXISTING_PATHFINDER_FILE_STAGING
 
 The script verifies the package and root-controlled ancestry, rejects existing runtime and service files, and installs only new immutable executables and disabled service definitions. It does not create users, configure mounts, run SQL, enable or start services. Partial staging must be inspected manually; never overwrite or automatically remove evidence.
 
-Provision receiver READY, B proof and C completion sources under distinct /var/db/pathfinder-retained/ paths inside their respective jails. In SoR mount receiver READY at /mnt/pathfinder-retained-ready. In receiver mount B and C at /mnt/pathfinder-retained-b and /mnt/pathfinder-retained-c. All cross-jail mounts are exact read-only nullfs mounts. SoR config must point to its actual B/C source directories (not the receiver's view paths). Align numeric reader group IDs and set primary group so immutable 0440 files are readable to authorized consumers. The read-only preflight checks mode/owner, exact mount topology, effective directory read/write access and private stage-state isolation:
+Provision fresh receiver READY at /var/db/pathfinder-retained/ready, B proof at /var/db/pathfinder-retained/b and C completion at /var/db/pathfinder-retained/c inside their respective existing jails. Preserve existing pgdata, pgwal, warm and cold mounts; use fresh PostgreSQL relations and validate actual tablespace names/permissions rather than creating duplicate storage pools. In SoR mount receiver READY at /mnt/pathfinder-retained-ready. In receiver mount B and C at /mnt/pathfinder-retained-b and /mnt/pathfinder-retained-c. All cross-jail mounts are exact read-only nullfs mounts. SoR config must point to its actual B/C source directories (not the receiver's view paths). Align numeric reader group IDs and set primary group so immutable 0440 files are readable to authorized consumers. The read-only preflight checks mode/owner, exact mount topology, effective directory read/write access and private stage-state isolation:
 
     sh preflight-retained-files.sh RECEIVER_JAIL SOR_JAIL RECEIVER_READY SOR_B_ROOT SOR_C_ROOT
 
@@ -49,3 +49,7 @@ After fresh schema preflight, dedicated account creation, explicit local peer-on
 Use the actual configured Unix socket directory (the runtime uses port 5432). This checks all five identities through real OS-user sessions, common database OID, PostgreSQL 18, local transport, read-only B, durable commit settings, restricted role attributes and denial of live database access. All twenty cross-role login attempts must fail. It does not provision or alter HBA rules, users, mounts or services. The package now includes this gate and checks its hash and shell syntax. Linux peer-runtime CI passed run 48426280291; target FreeBSD checks must still run on C220. The policy values 7/14/90 are editable in the maintenance JSON, and expiration can be disabled.
 
 The peer preflight explicitly disables libpq password and service files as well as interactive prompts, and the authenticated retained bulk test is individually visible in CI output. The prior complete candidate passed all three gates (run 48426928145). This preflight/logging hardening does not change the processing runtime. Actual FreeBSD deployment, mounted-file access and hardware throughput remain unverified.
+
+## Existing-jail cutover decision
+
+The operator rejected additional jail environments. This package targets the existing development jail pair and preserves disabled additive staging, exact source hashes, fresh custody/SQL epoch, distinct OS/SQL authorities and read-only nullfs checks. Actual stopping, rollback backup, database admission and activation are explicit operator steps following inventory. No current service or host data was changed by this repository update. CI pending.

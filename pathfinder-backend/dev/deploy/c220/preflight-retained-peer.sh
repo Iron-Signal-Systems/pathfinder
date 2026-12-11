@@ -6,10 +6,10 @@ fail(){ echo "PATHFINDER_RETAINED_PEER_PREFLIGHT_FAILED: $*" >&2; exit 1; }
 [ "$#" = 2 ] || fail "usage: preflight-retained-peer.sh SOR_JAIL UNIX_SOCKET_DIRECTORY"
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
 jail=$1; socket=$2
-case "$jail" in pathfinder-retained-*) ;; *) fail "dedicated retained jail required";; esac
+[ "$(hostname -s)" = c220 ] && [ "$jail" = pathfinder-sor ] || fail "exact C220 Pathfinder SoR required"
 case "$jail" in *[!a-zA-Z0-9_-]*) fail "invalid jail";; esac
 root=$(jls -j "$jail" -h path | awk 'NR==2{print $1}')
-case "$root" in /fast/jails/roots/pathfinder-retained-*) ;; *) fail "dedicated retained root required";; esac
+[ "$root" = /fast/jails/roots/pathfinder-sor ] || fail "exact existing Pathfinder SoR root required"
 [ "$(realpath "$root")" = "$root" ] || fail "noncanonical jail root"
 case "$socket" in /*) ;; *) fail "absolute Unix socket directory required";; esac
 case "$socket" in *[!a-zA-Z0-9_./-]*) fail "invalid socket path";; esac

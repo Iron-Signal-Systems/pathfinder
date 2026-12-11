@@ -6,15 +6,12 @@ fail(){ echo "PATHFINDER_RETAINED_FILES_PREFLIGHT_FAILED: $*" >&2; exit 1; }
 [ "$#" = 5 ] || fail "usage: preflight-retained-files.sh RECEIVER_JAIL SOR_JAIL RECEIVER_READY SOR_B_ROOT SOR_C_ROOT"
 receiver=$1; sor=$2; ready=$3; broot=$4; croot=$5
 [ "$(uname -s)" = FreeBSD ] && [ "$(id -u)" = 0 ] || fail "FreeBSD host root required"
-for jail in "$receiver" "$sor"; do
- case "$jail" in pathfinder-retained-*) ;; *) fail "dedicated retained jail required";; esac
- case "$jail" in *[!a-zA-Z0-9_-]*) fail "invalid jail";; esac
-done
-[ "$receiver" != "$sor" ] || fail "separate jails required"
+[ "$(hostname -s)" = c220 ] || fail "C220 development host required"
+[ "$receiver" = pathfinder-receiver ] && [ "$sor" = pathfinder-sor ] || fail "exact existing Pathfinder jail pair required"
 ing=$(jls -j "$receiver" -h path | awk 'NR==2{print $1}')
 store=$(jls -j "$sor" -h path | awk 'NR==2{print $1}')
+[ "$ing" = /fast/jails/roots/pathfinder-receiver ] && [ "$store" = /fast/jails/roots/pathfinder-sor ] || fail "exact existing Pathfinder jail roots required"
 for root in "$ing" "$store"; do
- case "$root" in /fast/jails/roots/pathfinder-retained-*) ;; *) fail "dedicated retained jail root required";; esac
  [ "$(realpath "$root")" = "$root" ] || fail "noncanonical jail root"
 done
 [ "$ing" != "$store" ] || fail "aliased jails"
