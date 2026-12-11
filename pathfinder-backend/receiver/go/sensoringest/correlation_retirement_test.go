@@ -7,6 +7,8 @@ import(
  "path/filepath"
  "strings"
  "testing"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 func correlationRoot(t *testing.T)string{
  t.Helper();p:=t.TempDir();if e:=os.Chmod(p,0750);e!=nil{t.Fatal(e)};return p
@@ -86,4 +88,27 @@ func TestTerminalCorrelationDisposition(t *testing.T){
  if _,e:=NewCorrelationCompletion(r,contract,valid);e==nil{t.Fatal("wireless coverage on wired original")}
  if _,e:=NewCorrelationCompletion(r,contract,CorrelationDisposition{SummarizedRecords:1,IndividualRecords:1,ExpiredRecords:1});e!=nil{t.Fatal(e)}
  if _,e:=NewCorrelationCompletion(r,contract,CorrelationDisposition{ExpiredRecords:3});e!=nil{t.Fatal(e)}
+}
+
+func TestCorrelationRetirementStreamingMemberLimits(t *testing.T) {
+ contract:=strings.Repeat("a",64)
+ for _,tc:=range []struct{name string; records,bytes int; valid bool}{
+  {"above-buffer-records",MaxBatchRecords+1,MaxBatchBytes,true},
+  {"above-buffer-bytes",MaxBatchRecords,MaxBatchBytes+1,true},
+  {"streaming-limit",bulk.MaxMemberRecords,bulk.MaxMemberBytes,true},
+  {"too-many-records",bulk.MaxMemberRecords+1,bulk.MaxMemberBytes,false},
+  {"too-many-bytes",bulk.MaxMemberRecords,bulk.MaxMemberBytes+1,false},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   r:=ReadyReceipt{Format:ReadyFormat,CustodyReceipt:CustodyReceipt{SensorID:"test",Stream:Observations,BatchID:"streaming-original",SHA256:strings.Repeat("b",64),RecordCount:tc.records},SchemaVersion:"7",PayloadBytes:tc.bytes}
+   d:=CorrelationDisposition{IndividualRecords:int64(tc.records)}
+   key,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil{t.Fatal(e)}
+   root:=correlationRoot(t)
+   c,e:=NewCorrelationCompletion(r,contract,d)
+   if !tc.valid{if !errors.Is(e,ErrInvalidBatch){t.Fatalf("out-of-envelope accepted: %v",e)};if e=PublishCorrelationCompletion(root,r,contract,d);!errors.Is(e,ErrInvalidBatch){t.Fatal(e)};return}
+   if e!=nil{t.Fatal(e)}
+   if e=PublishCorrelationCompletion(root,r,contract,d);e!=nil{t.Fatal(e)}
+   got,e:=ReadCorrelationCompletion(root,key,r,contract);if e!=nil||got!=c{t.Fatal(got,e)}
+  })
+ }
 }

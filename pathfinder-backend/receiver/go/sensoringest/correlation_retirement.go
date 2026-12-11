@@ -7,6 +7,8 @@ import (
  "os"
  "path/filepath"
  "strings"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 
 const correlationEpoch = "pathfinder-retirement-relational-b-c-terminal-v1"
@@ -74,7 +76,10 @@ func NewCorrelationCompletion(r ReadyReceipt,contract string,d CorrelationDispos
  var zero CorrelationCompletion
  key,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil{return zero,e}
  if r.Stream==Observations&&r.SchemaVersion!="7"{return zero,ErrUnsupported}
- if r.Format!=ReadyFormat||!validRetirementKey(r.SHA256)||r.PayloadBytes<1||r.PayloadBytes>MaxBatchBytes||r.RecordCount<1||r.RecordCount>MaxBatchRecords||!validRetirementKey(contract){return zero,ErrInvalidBatch}
+ // READY streaming members use the bulk envelope limits, not the smaller
+ // buffered ReadReady limits. The receiver, C publisher and retirement
+ // reader must accept exactly the same admitted original dimensions.
+ if r.Format!=ReadyFormat||!validRetirementKey(r.SHA256)||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||!validRetirementKey(contract){return zero,ErrInvalidBatch}
  if e=d.Validate(r);e!=nil{return zero,e}
  rb,e:=json.Marshal(r);if e!=nil{return zero,e}
  bp,e:=VerificationProof(r);if e!=nil{return zero,e}

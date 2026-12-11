@@ -3,6 +3,7 @@ package sensorc1
 import(
  "context"
  "errors"
+ "fmt"
  "strings"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -41,7 +42,8 @@ func(c *relationalCStage)commitAndPublish(ctx context.Context,dir,broot,croot,ke
  result,e:=c.commit(ctx,dir,broot,key,sensor);if e!=nil{return result,e}
  // Failure here leaves durable C data and original custody intact.
  // Retry publication against committed coverage.
- return result,c.publishCommitted(ctx,dir,broot,croot,key,contract,sensor)
+ if e=c.publishCommitted(ctx,dir,broot,croot,key,contract,sensor);e!=nil{return result,fmt.Errorf("C committed publication key=%s sensor=%s: %w",key,sensor.SensorID,e)}
+ return result,nil
 }
 
 // Shared committed-coverage query used by C publication and A reclaimer.
