@@ -10,13 +10,23 @@ import(
  "github.com/jackc/pgx/v5"
 )
 func verifyRelationalBWireless[T w.Facts](ctx context.Context,v *relationalBStage,dir,key string,sensor LiveSensor,maxRecords int)(sensoringest.ReadyReceipt,error){
+ return verifyRelationalBWirelessInSlot[T](ctx,v,dir,key,sensor,maxRecords,0,0)
+}
+func verifyRelationalBWirelessInSlot[T w.Facts](ctx context.Context,v *relationalBStage,dir,key string,sensor LiveSensor,maxRecords,slot int,generation int64)(sensoringest.ReadyReceipt,error){
  var zero sensoringest.ReadyReceipt
  if ctx==nil||v==nil||v.conn==nil||maxRecords<1||maxRecords>ws.MaxRecords{return zero,errors.New("invalid wireless B staging worker")}
  meta,plan,e:=wirelessOriginalPlan[T](dir,key,sensor);if e!=nil{return zero,e}
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return zero,e};pin:=strings.TrimSuffix(string(proof),"\n")
+ sourceSchema:="pathfinder_a_stage"
+ if slot!=0{
+  sourceSchema,e=slotLabSchema(slot,generation);if e!=nil{return zero,e}
+  if _,e=v.conn.Exec(ctx,"SELECT pg_advisory_lock_shared(731942,$1)",slot);e!=nil{return zero,e}
+  defer releaseSlotLabLease(v.conn,slot)
+ }
  tx,e:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return zero,e};defer tx.Rollback(context.Background())
  if e=verifyStageMetadata(ctx,tx,plan,pin);e!=nil{return zero,e}
- reader,e:=ws.NewStageVerifier[T](ctx,tx,sensor.SensorUUID,plan.BatchUUID,sensor.SensorID,int64(meta.RecordCount));if e!=nil{return zero,e}
+ if slot!=0{if e=checkSlotLabMember(ctx,tx,plan.BatchUUID,pin,slot,generation);e!=nil{return zero,e}}
+ reader,e:=ws.NewStageVerifierIn[T](ctx,tx,sensor.SensorUUID,plan.BatchUUID,sensor.SensorID,int64(meta.RecordCount),sourceSchema);if e!=nil{return zero,e}
  var raw [][]byte;size:=0
  var compare func([][]byte)error
  compare=func(lines [][]byte)error{

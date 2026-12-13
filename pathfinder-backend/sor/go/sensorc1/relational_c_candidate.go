@@ -54,10 +54,9 @@ func(c *relationalCStage)commitInSlot(ctx context.Context,dir,broot,key string,s
  pin:=strings.TrimSuffix(string(proof),"\n")
  if slot!=0{
   schema,x:=slotLabSchema(slot,generation);if x!=nil{return result,x}
-  if plan.Stream!="observations"||plan.SchemaVersion!="7"{return result,errors.New("slot lab supports V7 observations only")}
   if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(731942,$1)",slot);e!=nil{return result,e}
   if e=checkSlotLabMember(ctx,tx,plan.BatchUUID,pin,slot,generation);e!=nil{return result,e}
-  query="SELECT summarized,individual,expired,replay FROM "+schema+".commit_v7($1::text::uuid,$2)"
+  query=strings.Replace(query,"pathfinder_c_retained.",schema+".",1)
  }
  if e=tx.QueryRow(ctx,query,plan.BatchUUID,pin).Scan(&result.Summarized,&result.Individual,&result.Expired,&result.Replay);e!=nil{return relationalCResult{},e}
  if result.Summarized<0||result.Individual<0||result.Expired<0||result.Expired>int64(meta.RecordCount)||result.Individual>int64(meta.RecordCount)-result.Expired||result.Summarized!=int64(meta.RecordCount)-result.Individual-result.Expired{return relationalCResult{},errors.New("C primary count mismatch")}

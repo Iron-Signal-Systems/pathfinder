@@ -3,6 +3,8 @@ package wirelesssor
 import (
  "context"
  "errors"
+ "strconv"
+ "strings"
  "time"
 
  w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
@@ -47,15 +49,24 @@ func(a *StageWindow[T])Append(ordinal int64,raw []byte)error{
  a.rows=append(a.rows,row);a.bytes+=len(raw)+1;a.children+=n;a.next++
  return nil
 }
-func(a *StageWindow[T])Copy(ctx context.Context,tx pgx.Tx)error{
- if ctx==nil||tx==nil||a.Len()==0{return errors.New("invalid wireless staging COPY")}
+func(a *StageWindow[T])Copy(ctx context.Context,tx pgx.Tx)error{return a.CopyInto(ctx,tx,"pathfinder_a_stage")}
+func validStageSchema(schema string)bool{
+ if schema=="pathfinder_a_stage"{return true}
+ const prefix="pathfinder_slot_lab_"
+ if !strings.HasPrefix(schema,prefix){return false}
+ n,e:=strconv.Atoi(strings.TrimPrefix(schema,prefix))
+ return e==nil&&n>=1&&n<=32&&schema==prefix+strconv.Itoa(n)
+}
+// Caller owns the reservation and generation fence.
+func(a *StageWindow[T])CopyInto(ctx context.Context,tx pgx.Tx,schema string)error{
+ if ctx==nil||tx==nil||a.Len()==0||!validStageSchema(schema){return errors.New("invalid wireless staging COPY")}
  spec:=families[w.Stream[T]()]
  copyTable:=func(table string,cols []string,rows [][]any)error{
   // Child amplification bounded across window, split into 4096 rows per
   // COPY. Field sizes are bounded by the wireless wire contract.
   for start:=0;start<len(rows);{
    end:=min(start+MaxRecords,len(rows))
-   n,e:=tx.CopyFrom(ctx,pgx.Identifier{"pathfinder_a_stage",table},cols,pgx.CopyFromRows(rows[start:end]))
+   n,e:=tx.CopyFrom(ctx,pgx.Identifier{schema,table},cols,pgx.CopyFromRows(rows[start:end]))
    if e!=nil{return e};if n!=int64(end-start){return errors.New("short wireless staging COPY")}
    start=end
   };return nil

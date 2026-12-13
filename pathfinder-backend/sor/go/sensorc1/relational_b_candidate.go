@@ -82,7 +82,6 @@ func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor 
  sourceSchema:="pathfinder_a_stage"
  if slot!=0{
   sourceSchema,e=slotLabSchema(slot,generation);if e!=nil{return zero,e}
-  if meta.Stream!=sensoringest.Observations{return zero,errors.New("slot lab supports V7 observations only")}
   // Acquire the session lease BEFORE taking the repeatable-read
   // snapshot. TRUNCATE is not MVCC-safe across an old snapshot.
   if _,e=v.conn.Exec(ctx,"SELECT pg_advisory_lock_shared(731942,$1)",slot);e!=nil{return zero,e}

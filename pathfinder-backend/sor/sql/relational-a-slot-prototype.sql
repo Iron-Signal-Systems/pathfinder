@@ -53,7 +53,7 @@ CREATE INDEX slot_member_generation ON pathfinder_slot_lab.member(slot_id,genera
 -- Provision only under the lab administrator, never from evidence input.
 CREATE FUNCTION pathfinder_slot_lab.provision(p_id integer) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE ns text; r record; k record; def text; body text;
+DECLARE ns text; r record; k record; def text; body text; signature text; fn text; helper text;
 BEGIN
  IF p_id IS NULL OR p_id NOT BETWEEN 1 AND 32 THEN RAISE EXCEPTION 'invalid slot id'; END IF;
  ns:='pathfinder_slot_lab_'||p_id;
@@ -82,15 +82,23 @@ BEGIN
   END IF;
   EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s',ns,k.source_name,k.conname,def);
  END LOOP;
- -- CI-only C specialization: preserve the exact existing V7 function
- -- and durable completion ledger; change only the physical A source.
- body:=pg_get_functiondef('pathfinder_c_retained.commit_v7(uuid,text)'::regprocedure);
- body:=replace(body,'pathfinder_c_retained.commit_v7(',format('%I.commit_v7(',ns));
- body:=replace(body,'pathfinder_a_stage.batch_completion','__pf_shared_a_completion__');
- body:=replace(body,'pathfinder_a_stage.',format('%I.',ns));
- body:=replace(body,'__pf_shared_a_completion__','pathfinder_a_stage.batch_completion');
- EXECUTE body;
- EXECUTE format('REVOKE ALL ON FUNCTION %I.commit_v7(uuid,text) FROM PUBLIC',ns);
+ -- CI-only specialization; only A source and wireless helper routes change.
+ FOREACH signature IN ARRAY ARRAY['merge_sensor_wifi(uuid,date[])',
+  'merge_sensor_bt_classic(uuid,date[])','merge_sensor_ble(uuid,date[])',
+  'commit_v7(uuid,text)','commit_individual(uuid,text)','commit_wireless(uuid,text)']
+ LOOP
+  fn:=split_part(signature,'(',1);
+  body:=pg_get_functiondef(('pathfinder_c_retained.'||signature)::regprocedure);
+  body:=replace(body,'pathfinder_c_retained.'||fn||'(',format('%I.%I(',ns,fn));
+  body:=replace(body,'pathfinder_a_stage.batch_completion','__pf_shared_a_completion__');
+  body:=replace(body,'pathfinder_a_stage.',format('%I.',ns));
+  body:=replace(body,'__pf_shared_a_completion__','pathfinder_a_stage.batch_completion');
+  FOREACH helper IN ARRAY ARRAY['merge_sensor_wifi','merge_sensor_bt_classic','merge_sensor_ble'] LOOP
+   body:=replace(body,'pathfinder_c_retained.'||helper||'(',format('%I.%I(',ns,helper));
+  END LOOP;
+  EXECUTE body;
+  EXECUTE format('REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC',ns,signature);
+ END LOOP;
  -- The B test runs with the actual read-only B role.
  EXECUTE format('GRANT USAGE ON SCHEMA %I TO pf_retained_b',ns);
  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO pf_retained_b',ns);

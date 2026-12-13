@@ -79,10 +79,7 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
  if err=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});err!=nil{return result,err}
  sourceSchema:="pathfinder_a_stage"
  if a.slotLabTarget>0{
-  if meta.Stream!=sensoringest.Observations{return result,errors.New("slot lab supports V7 observations only")}
-  var slot int;var generation int64
-  if err=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve($1::uuid,$2,$3)",plan.BatchUUID,pin,a.slotLabTarget).Scan(&slot,&generation);err!=nil{return result,err}
-  sourceSchema,err=slotLabSchema(slot,generation);if err!=nil{return result,err}
+  sourceSchema,err=reserveSlotLab(ctx,tx,plan.BatchUUID,pin,a.slotLabTarget);if err!=nil{return result,err}
  }
  result.CopyTables=make(map[string]localBulkTableMetrics)
  next:=1

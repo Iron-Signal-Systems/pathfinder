@@ -4,6 +4,8 @@ import (
  "context"
  "errors"
  "fmt"
+ "strconv"
+ "strings"
  "time"
  "github.com/jackc/pgx/v5"
 )
@@ -30,4 +32,17 @@ func releaseSlotLabLease(conn *pgx.Conn,slot int){
  if e:=conn.QueryRow(ctx,"SELECT pg_advisory_unlock_shared(731942,$1)",slot).Scan(&unlocked);e!=nil||!unlocked{
   _=conn.Close(ctx)
  }
+}
+
+// Restrict COPY routing to the exact pre-provisionable identifiers.
+func validSlotLabSchema(schema string)bool{
+ const prefix="pathfinder_slot_lab_"
+ if !strings.HasPrefix(schema,prefix){return false}
+ n,e:=strconv.Atoi(strings.TrimPrefix(schema,prefix))
+ return e==nil&&n>=1&&n<=32&&schema==prefix+strconv.Itoa(n)
+}
+func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)(string,error){
+ var slot int;var generation int64
+ if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve($1::uuid,$2,$3)",batch,pin,target).Scan(&slot,&generation);e!=nil{return "",e}
+ return slotLabSchema(slot,generation)
 }
