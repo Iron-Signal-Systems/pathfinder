@@ -37,6 +37,7 @@ CREATE TABLE pathfinder_slot_lab.slot (
  generation bigint NOT NULL DEFAULT 1 CHECK(generation>0),
  state text NOT NULL DEFAULT 'free' CHECK(state IN('free','open','sealed')),
  source_records bigint NOT NULL DEFAULT 0 CHECK(source_records>=0),
+ source_bytes bigint NOT NULL DEFAULT 0 CHECK(source_bytes>=0),
  opened_at timestamptz
 );
 CREATE TABLE pathfinder_slot_lab.member (
@@ -44,6 +45,7 @@ CREATE TABLE pathfinder_slot_lab.member (
  slot_id integer NOT NULL REFERENCES pathfinder_slot_lab.slot(id),
  generation bigint NOT NULL CHECK(generation>0),
  source_records bigint NOT NULL CHECK(source_records>0),
+ source_bytes bigint NOT NULL CHECK(source_bytes>0),
  receipt_proof text NOT NULL CHECK(receipt_proof ~ '^[0-9a-f]{64}$'),
  native boolean NOT NULL DEFAULT false,
  authorized_at timestamptz,
@@ -106,21 +108,22 @@ BEGIN
 END $f$;
 -- Caller owns this transaction through COPY and ledger commit. One
 -- allocator locks the slot row; no split original and no over-capacity.
-CREATE FUNCTION pathfinder_slot_lab.reserve(p_batch uuid,p_pin text,p_target bigint,p_native boolean DEFAULT false)
+CREATE FUNCTION pathfinder_slot_lab.reserve(p_batch uuid,p_pin text,p_target bigint,p_native boolean DEFAULT false,p_byte_target bigint DEFAULT 1073741824)
 RETURNS TABLE(slot_id integer,generation bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b pathfinder.sensor_batch%ROWTYPE; s pathfinder_slot_lab.slot%ROWTYPE;
 BEGIN
- IF p_target IS NULL OR p_target<1 OR p_native IS NULL THEN RAISE EXCEPTION 'invalid slot target'; END IF;
+ IF p_target IS NULL OR p_target<1 OR p_native IS NULL OR p_byte_target IS NULL OR p_byte_target<1 THEN RAISE EXCEPTION 'invalid slot target'; END IF;
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
- IF b.record_count>p_target THEN RAISE EXCEPTION 'original exceeds prototype slot limit'; END IF;
+ IF b.record_count>p_target OR b.payload_bytes>p_byte_target THEN RAISE EXCEPTION 'original exceeds prototype slot limit'; END IF;
  SELECT * INTO s FROM pathfinder_slot_lab.slot x
  WHERE x.state IN('open','free') AND x.source_records<=p_target-b.record_count
+ AND x.source_bytes<=p_byte_target-b.payload_bytes
  ORDER BY (x.state='open') DESC,x.id LIMIT 1 FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN; END IF;
- INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,receipt_proof,native)
- VALUES(b.batch_id,s.id,s.generation,b.record_count,p_pin,p_native);
- UPDATE pathfinder_slot_lab.slot x SET state='open',source_records=x.source_records+b.record_count,
+ INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,source_bytes,receipt_proof,native)
+ VALUES(b.batch_id,s.id,s.generation,b.record_count,b.payload_bytes,p_pin,p_native);
+ UPDATE pathfinder_slot_lab.slot x SET state='open',source_records=x.source_records+b.record_count,source_bytes=x.source_bytes+b.payload_bytes,
  opened_at=coalesce(x.opened_at,clock_timestamp()) WHERE x.id=s.id;
  RETURN QUERY SELECT s.id,s.generation;
 END $f$;
@@ -154,7 +157,7 @@ END $f$;
 -- Truncate and ledger/generation updates are one transaction.
 CREATE FUNCTION pathfinder_slot_lab.reclaim(p_id integer,p_gen bigint) RETURNS bigint
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE s pathfinder_slot_lab.slot%ROWTYPE; r record; ns text; tbls text; bad boolean; expected bigint; native_count bigint; updated_count bigint; released_at timestamptz;
+DECLARE s pathfinder_slot_lab.slot%ROWTYPE; r record; ns text; tbls text; bad boolean; expected bigint; expected_bytes bigint; native_count bigint; updated_count bigint; released_at timestamptz;
 BEGIN
  PERFORM pg_advisory_xact_lock(731942,p_id);
  SELECT * INTO STRICT s FROM pathfinder_slot_lab.slot WHERE id=p_id FOR UPDATE;
@@ -162,8 +165,8 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen)
  OR EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen AND (authorized_at IS NULL OR reclaimed_at IS NOT NULL))
  THEN RAISE EXCEPTION 'slot contains unfinished members'; END IF;
- SELECT sum(source_records) INTO expected FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen;
- IF expected<>s.source_records THEN RAISE EXCEPTION 'slot ledger count mismatch'; END IF;
+ SELECT sum(source_records),sum(source_bytes) INTO expected,expected_bytes FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen;
+ IF expected<>s.source_records OR expected_bytes<>s.source_bytes THEN RAISE EXCEPTION 'slot ledger count mismatch'; END IF;
  ns:='pathfinder_slot_lab_'||p_id;
  SELECT string_agg(format('%I.%I',ns,table_name),',' ORDER BY table_name) INTO tbls FROM pathfinder_slot_lab.roster;
  -- Prevent concurrent readers/writers during the final gate. The future
@@ -205,8 +208,50 @@ BEGIN
  GET DIAGNOSTICS updated_count=ROW_COUNT;
  IF updated_count<>native_count THEN RAISE EXCEPTION 'native A checkpoint count mismatch'; END IF;
  UPDATE pathfinder_slot_lab.member SET reclaimed_at=released_at WHERE slot_id=p_id AND generation=p_gen;
- UPDATE pathfinder_slot_lab.slot SET generation=generation+1,state='free',source_records=0,opened_at=NULL WHERE id=p_id;
+ UPDATE pathfinder_slot_lab.slot SET generation=generation+1,state='free',source_records=0,source_bytes=0,opened_at=NULL WHERE id=p_id;
  RETURN expected;
+END $f$;
+-- Lab manager, not invoked by A's COPY transaction. Serialize physical
+-- DDL, seal only currently available rows, and grow at most one slot per
+-- pass. No shrink/drop of physical tables. Source bytes are admission
+-- accounting, not measured PostgreSQL heap/index/WAL consumption.
+CREATE FUNCTION pathfinder_slot_lab.manage(p_max integer,p_records bigint,p_bytes bigint,p_age interval,p_wait_records bigint DEFAULT 0,p_wait_bytes bigint DEFAULT 0)
+RETURNS TABLE(sealed integer,provisioned integer,blocked boolean)
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE n integer; next_id integer; done integer;
+BEGIN
+ IF p_max IS NULL OR p_max NOT BETWEEN 8 AND 32 OR p_records IS NULL OR p_records<1
+ OR p_bytes IS NULL OR p_bytes<1 OR p_age IS NULL OR p_age<=interval '0 seconds'
+ OR p_wait_records IS NULL OR p_wait_records<0 OR p_wait_bytes IS NULL OR p_wait_bytes<0
+ OR (p_wait_records=0)<>(p_wait_bytes=0)
+ THEN RAISE EXCEPTION 'invalid slot management policy'; END IF;
+ IF p_wait_records>p_records OR p_wait_bytes>p_bytes THEN RAISE EXCEPTION 'waiting original exceeds slot policy'; END IF;
+ sealed:=0;provisioned:=0;blocked:=false;
+ IF NOT pg_try_advisory_xact_lock(731943,0) THEN blocked:=true;RETURN NEXT;RETURN; END IF;
+ -- Avoid waiting behind an active A writer. A sealed generation is
+ -- immutable; C/B may still complete its committed originals.
+ WITH due AS (
+ SELECT id FROM pathfinder_slot_lab.slot
+ WHERE state='open' AND (source_records>=p_records OR source_bytes>=p_bytes
+ OR opened_at<=clock_timestamp()-p_age
+ OR (p_wait_records>0 AND (source_records>p_records-p_wait_records OR source_bytes>p_bytes-p_wait_bytes)))
+ ORDER BY id FOR UPDATE SKIP LOCKED
+ )
+ UPDATE pathfinder_slot_lab.slot s SET state='sealed' FROM due WHERE s.id=due.id;
+ GET DIAGNOSTICS done=ROW_COUNT;sealed:=done;
+ IF p_wait_records>0 THEN
+  IF EXISTS(SELECT 1 FROM pathfinder_slot_lab.slot WHERE state IN('free','open')
+  AND source_records<=p_records-p_wait_records AND source_bytes<=p_bytes-p_wait_bytes)
+  THEN RETURN NEXT;RETURN; END IF;
+  SELECT count(*) INTO n FROM pathfinder_slot_lab.slot;
+  IF n<p_max THEN
+   SELECT min(i) INTO next_id FROM generate_series(1,p_max) i
+   WHERE NOT EXISTS(SELECT 1 FROM pathfinder_slot_lab.slot WHERE id=i);
+   IF next_id IS NULL THEN RAISE EXCEPTION 'slot provision roster mismatch'; END IF;
+   PERFORM pathfinder_slot_lab.provision(next_id);provisioned:=1;
+  ELSE blocked:=true; END IF;
+ END IF;
+ RETURN NEXT;
 END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;

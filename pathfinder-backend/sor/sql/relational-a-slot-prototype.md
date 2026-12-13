@@ -33,3 +33,7 @@ The COPY allowlist accepts only exact numeric lab schema identifiers 1–32. Wir
 ## Shared completion integration
 
 All seven native lifecycle subtests passed, but the following populated-retention test refused expiration because the legacy A completion pin was still pending. Native reservation now explicitly marks membership; release verifies exact shared A receipt/count and absence of shared evidence, then updates both completion ledgers and advances the slot generation in one transaction. Synthetic/mirrored fixture membership cannot mark shared A complete. Native tests also exercise existing B/C owner proof cleanup. Live row-reclamation discovery must exclude pending native members before this can be enabled outside the lab.
+
+## Bounded manager prototype
+
+Reserve accounts for immutable source payload bytes as well as records. A separate serialized manager pass seals open generations by record limit, source-byte limit, age, or inability to fit a waiting original. It skips currently locked A writers, grows by at most one physical slot per pass when no eligible capacity remains, and reports blocked at the configured ceiling (8–32). No table-drop shrink path. Fixture verifies eight-to-nine growth and capped backpressure. Source bytes are not a physical PostgreSQL storage ceiling; actual heap/index/WAL measurement, independent controller integration, and family fairness remain required.

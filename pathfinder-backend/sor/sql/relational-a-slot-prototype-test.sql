@@ -63,3 +63,33 @@ BEGIN
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'stale or unsealed slot' THEN RAISE; END IF; END;
 END $test$;
 SELECT 'A_SLOT_PROTOTYPE_PASS' AS result;
+
+-- Management fixture: occupy every slot with a bounded original,
+-- force age-based sealing, then grow once and stop at the configured cap.
+-- All changes remain in the disposable rollback transaction.
+DO $manage$
+DECLARE i integer; b uuid; picked record; p record;
+BEGIN
+ -- Slot 2 is occupied by the preceding isolation fixture.
+ FOR i IN 1..8 LOOP
+  IF i=2 THEN CONTINUE; END IF;
+  b:=('00000000-0000-0000-0000-'||lpad((100+i)::text,12,'0'))::uuid;
+  INSERT INTO pathfinder.sensor_batch(batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at)
+  SELECT b,sensor_id,stream,'slot-lab-manage-'||i,schema_version,payload_sha256,payload_bytes,1,preserved_at,'slot-lab-manage-'||i,first_observed_at,last_observed_at
+  FROM pathfinder.sensor_batch WHERE wire_batch_id='retention-test-001';
+  SELECT * INTO STRICT picked FROM pathfinder_slot_lab.reserve(b,repeat('c',64),1);
+ END LOOP;
+ UPDATE pathfinder_slot_lab.slot SET opened_at=clock_timestamp()-interval '2 minutes' WHERE state='open';
+ SELECT * INTO STRICT p FROM pathfinder_slot_lab.manage(9,100,1073741824,interval '1 minute',1,123);
+ IF p.sealed<>8 OR p.provisioned<>1 OR p.blocked OR (SELECT count(*) FROM pathfinder_slot_lab.slot)<>9
+ THEN RAISE EXCEPTION 'adaptive slot growth mismatch: %',p; END IF;
+ b:='00000000-0000-0000-0000-000000000199';
+ INSERT INTO pathfinder.sensor_batch(batch_id,sensor_id,stream,wire_batch_id,schema_version,payload_sha256,payload_bytes,record_count,preserved_at,custody_reference,first_observed_at,last_observed_at)
+ SELECT b,sensor_id,stream,'slot-lab-cap',schema_version,payload_sha256,payload_bytes,1,preserved_at,'slot-lab-cap',first_observed_at,last_observed_at
+ FROM pathfinder.sensor_batch WHERE wire_batch_id='retention-test-001';
+ SELECT * INTO STRICT picked FROM pathfinder_slot_lab.reserve(b,repeat('d',64),1,false,123);
+ IF picked.slot_id<>9 THEN RAISE EXCEPTION 'new slot not allocated'; END IF;
+ SELECT * INTO STRICT p FROM pathfinder_slot_lab.manage(9,100,123,interval '1 minute',1,123);
+ IF p.sealed<>1 OR p.provisioned<>0 OR NOT p.blocked THEN RAISE EXCEPTION 'slot cap not enforced: %',p; END IF;
+END $manage$;
+SELECT 'A_SLOT_MANAGER_PROTOTYPE_PASS' AS result;
