@@ -53,6 +53,18 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  key,e:=sensoringest.ReadyKey(sensor.SensorID,in.stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  opts:=relationalDispatchOptions{ReadyRoot:ready,BRoot:broot,CRoot:croot,Contract:contract,MaxRecords:1,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}
  da:=relationalDispatch{role:relationalRoleA,opts:opts,a:a}
+ // Exercise the actual live A worker's backpressure path. With every
+ // empty slot temporarily disabled, reservation must roll back and
+ // return deferred; the restricted manager activates one existing slot.
+ if e=checkSlotRuntimeMode(ctx,ac,true);e!=nil{t.Fatal(e)}
+ if e=checkSlotRuntimeMode(ctx,ac,false);e==nil{t.Fatal("legacy mode accepted installed slot schema")}
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.slot SET enabled=false WHERE state='free'");e!=nil{t.Fatal(e)}
+ defer func(){if _,x:=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.slot SET enabled=true WHERE state='free'");x!=nil{t.Error(x)}}()
+ receipt,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
+ worker:=relationalLiveWorker{dispatch:&da,options:LiveOptions{Side:"a",Sensor:sensor},conn:ac}
+ if done,x:=worker.process(ctx,key,receipt);x!=nil||done{t.Fatal("native capacity deferral",done,x)}
+ var enabled,registered int64
+ if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_slot_lab.slot WHERE enabled),(SELECT count(*) FROM pathfinder.sensor_batch WHERE batch_id=$1::uuid)",sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)).Scan(&enabled,&registered);e!=nil||enabled!=1||registered!=0{t.Fatal("capacity activation or rollback",enabled,registered,e)}
  if p,x:=da.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||p.Replay{t.Fatal("native A",p,x)}
  if p,x:=da.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native A replay",p,x)}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
@@ -95,7 +107,12 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  expected:=sensoringest.CorrelationDisposition{ExpiredRecords:int64(bytes.Count(in.old,[]byte{'\n'}))}
  if in.individual{expected.IndividualRecords=1}else if in.reports{expected.SummarizedRecords=1;expected.SourceReports=140;expected.RetainedReports=40;expected.ExpiredReports=100}else{expected.IndividualRecords=1;expected.SummarizedRecords=1}
  if proof.CorrelationDisposition!=expected{t.Fatal("native conservation",proof.CorrelationDisposition,expected)}
- if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
+ // Age-based sealing is performed by the restricted service manager,
+ // not an administrative seal call. Only the fixture adjusts the clock.
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.slot SET opened_at=clock_timestamp()-interval '31 seconds' WHERE id=$1 AND generation=$2",slot,gen);e!=nil{t.Fatal(e)}
+ if e=manageNativeSlots(ctx,rc,0,0);e!=nil{t.Fatal(e)}
+ var state string
+ if e=admin.QueryRow(ctx,"SELECT state FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&state);e!=nil||state!="sealed"{t.Fatal("runtime age sealing",state,e)}
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
  progress,e:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
  if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
@@ -108,7 +125,8 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
    AND NOT has_function_privilege($1,'pathfinder_slot_lab.provision(integer)','EXECUTE')
    AND NOT has_function_privilege($1,'pathfinder_slot_lab.manage(integer,bigint,bigint,interval,bigint,bigint)','EXECUTE')
    AND (has_function_privilege($1,'pathfinder_slot_lab.reclaim(integer,bigint)','EXECUTE')=($1='pf_retained_reclaim'))
-   AND (has_function_privilege($1,'pathfinder_slot_lab.reserve_native(uuid,text,bigint)','EXECUTE')=($1='pf_retained_a'))`,role).Scan(&denied);e!=nil||!denied{t.Fatal("slot role boundary",role,denied,e)}
+   AND (has_function_privilege($1,'pathfinder_slot_lab.reserve_native(uuid,text,bigint)','EXECUTE')=($1='pf_retained_a'))
+   AND (has_function_privilege($1,'pathfinder_slot_lab.manage_native(bigint,bigint)','EXECUTE')=($1 IN ('pf_retained_a','pf_retained_reclaim')))`,role).Scan(&denied);e!=nil||!denied{t.Fatal("slot role boundary",role,denied,e)}
  }
  var pinSettled bool
  if e=admin.QueryRow(ctx,"SELECT a.reclaimed_at IS NOT NULL AND a.reclaimed_at=m.reclaimed_at FROM pathfinder_a_stage.batch_completion a JOIN pathfinder_slot_lab.member m USING(batch_id) WHERE a.batch_id=$1::uuid",id).Scan(&pinSettled);e!=nil||!pinSettled{t.Fatal("native shared checkpoint",pinSettled,e)}

@@ -93,3 +93,25 @@ BEGIN
  IF p.sealed<>1 OR p.provisioned<>0 OR NOT p.blocked THEN RAISE EXCEPTION 'slot cap not enforced: %',p; END IF;
 END $manage$;
 SELECT 'A_SLOT_MANAGER_PROTOTYPE_PASS' AS result;
+
+-- All nine active slots are sealed by the previous fixture. Offline
+-- provision one more, then prove restricted runtime logical activation
+-- and capacity backpressure without granting any DDL authority.
+SELECT pathfinder_slot_lab.provision(10);
+UPDATE pathfinder_slot_lab.slot SET enabled=false WHERE id=10;
+SET LOCAL ROLE pf_retained_a;
+DO $native_manager$
+DECLARE p record;
+BEGIN
+ SELECT * INTO STRICT p FROM pathfinder_slot_lab.manage_native(1000000,1073741824);
+ IF p.activated<>1 OR p.blocked THEN RAISE EXCEPTION 'restricted activation mismatch: %',p; END IF;
+ SELECT * INTO STRICT p FROM pathfinder_slot_lab.manage_native(1000000,1073741824);
+ IF p.activated<>0 OR p.blocked THEN RAISE EXCEPTION 'unnecessary activation: %',p; END IF;
+END $native_manager$;
+RESET ROLE;
+DO $native_manager_check$
+BEGIN
+ IF (SELECT count(*) FROM pathfinder_slot_lab.slot)<>10 OR NOT (SELECT enabled FROM pathfinder_slot_lab.slot WHERE id=10)
+ THEN RAISE EXCEPTION 'runtime changed physical roster or failed activation'; END IF;
+END $native_manager_check$;
+SELECT 'A_SLOT_RUNTIME_MANAGER_PASS' AS result;
