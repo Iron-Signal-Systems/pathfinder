@@ -82,6 +82,18 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  var removed int64
  if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=int64(count){t.Fatal("native reclaim",removed,e)}
  if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
+ var pinSettled bool
+ if e=admin.QueryRow(ctx,"SELECT a.reclaimed_at IS NOT NULL AND a.reclaimed_at=m.reclaimed_at FROM pathfinder_a_stage.batch_completion a JOIN pathfinder_slot_lab.member m USING(batch_id) WHERE a.batch_id=$1::uuid",id).Scan(&pinSettled);e!=nil||!pinSettled{t.Fatal("native shared checkpoint",pinSettled,e)}
+ // Existing independent owner proof GC must now recognize the exact
+ // terminal pin, without requiring the other owner's file.
+ for _,side:=range []string{"b","c"}{
+  gcConn,x:=pgx.Connect(ctx,dsn);if x!=nil{t.Fatal(x)}
+  if _,x=gcConn.Exec(ctx,"SET ROLE "+pgx.Identifier{"pf_retained_"+side}.Sanitize());x!=nil{gcConn.Close(ctx);t.Fatal(x)}
+  cursor:=relationalProofGC{}
+  p,x:=cursor.pass(ctx,gcConn,LiveOptions{Side:side,Sensor:sensor},opts,1)
+  cursor.close();gcConn.Close(ctx)
+  if x!=nil||p.Removed!=1{t.Fatal("native proof GC",side,p,x)}
+ }
  schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
  var remaining int64;var next int64
  if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM "+schema+"."+in.aParent+"),generation FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&remaining,&next);e!=nil||remaining!=0||next!=gen+1{t.Fatal("native reuse",remaining,next,e)}

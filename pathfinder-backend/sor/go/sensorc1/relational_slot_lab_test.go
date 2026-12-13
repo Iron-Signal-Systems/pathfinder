@@ -61,6 +61,8 @@ func exerciseSlotLab(t *testing.T,ctx context.Context,conn *pgx.Conn,opts relati
  var removed int64
  if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=4{t.Fatal("slot release",removed,e)}
  var left,legacy,retained int64
+ var legacyReclaimed bool
+ if e=tx.QueryRow(ctx,"SELECT reclaimed_at IS NOT NULL FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::uuid",id).Scan(&legacyReclaimed);e!=nil||legacyReclaimed{t.Fatal("mirror incorrectly retired shared A",legacyReclaimed,e)}
  if e=tx.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_slot_lab_1.sensor_observation),(SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid),(SELECT source_records FROM pathfinder_c_retained.batch_completion WHERE batch_id=$1::uuid)",id).Scan(&left,&legacy,&retained);e!=nil||left!=0||legacy!=4||retained!=4{t.Fatal("slot release conservation",left,legacy,retained,e)}
 }
 

@@ -29,3 +29,7 @@ A candidate-only target directs wired V7 COPY into a reserved slot in the same t
 ## All-family routing candidate
 
 The COPY allowlist accepts only exact numeric lab schema identifiers 1–32. Wired and wireless A/B paths now accept a checked slot target, with independent readback and generation fencing. C specializes the existing V7, individual and wireless commit functions and the three wireless merge helpers; retained storage and aggregation semantics do not change. The real mixed-age lifecycle fixture now additionally tests native slot processing for all seven streams, exact wireless report conservation, stale generations, A/C replay and physical reuse. This is test-only routing, not service activation. The shared A reclamation pin and live proof cleanup still need slot-aware integration before deployment.
+
+## Shared completion integration
+
+All seven native lifecycle subtests passed, but the following populated-retention test refused expiration because the legacy A completion pin was still pending. Native reservation now explicitly marks membership; release verifies exact shared A receipt/count and absence of shared evidence, then updates both completion ledgers and advances the slot generation in one transaction. Synthetic/mirrored fixture membership cannot mark shared A complete. Native tests also exercise existing B/C owner proof cleanup. Live row-reclamation discovery must exclude pending native members before this can be enabled outside the lab.

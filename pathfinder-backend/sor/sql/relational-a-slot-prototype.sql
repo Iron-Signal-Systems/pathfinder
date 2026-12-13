@@ -45,6 +45,7 @@ CREATE TABLE pathfinder_slot_lab.member (
  generation bigint NOT NULL CHECK(generation>0),
  source_records bigint NOT NULL CHECK(source_records>0),
  receipt_proof text NOT NULL CHECK(receipt_proof ~ '^[0-9a-f]{64}$'),
+ native boolean NOT NULL DEFAULT false,
  authorized_at timestamptz,
  reclaimed_at timestamptz,
  CHECK(reclaimed_at IS NULL OR authorized_at IS NOT NULL)
@@ -105,20 +106,20 @@ BEGIN
 END $f$;
 -- Caller owns this transaction through COPY and ledger commit. One
 -- allocator locks the slot row; no split original and no over-capacity.
-CREATE FUNCTION pathfinder_slot_lab.reserve(p_batch uuid,p_pin text,p_target bigint)
+CREATE FUNCTION pathfinder_slot_lab.reserve(p_batch uuid,p_pin text,p_target bigint,p_native boolean DEFAULT false)
 RETURNS TABLE(slot_id integer,generation bigint)
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
 DECLARE b pathfinder.sensor_batch%ROWTYPE; s pathfinder_slot_lab.slot%ROWTYPE;
 BEGIN
- IF p_target IS NULL OR p_target<1 THEN RAISE EXCEPTION 'invalid slot target'; END IF;
+ IF p_target IS NULL OR p_target<1 OR p_native IS NULL THEN RAISE EXCEPTION 'invalid slot target'; END IF;
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  IF b.record_count>p_target THEN RAISE EXCEPTION 'original exceeds prototype slot limit'; END IF;
  SELECT * INTO s FROM pathfinder_slot_lab.slot x
  WHERE x.state IN('open','free') AND x.source_records<=p_target-b.record_count
  ORDER BY (x.state='open') DESC,x.id LIMIT 1 FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN; END IF;
- INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,receipt_proof)
- VALUES(b.batch_id,s.id,s.generation,b.record_count,p_pin);
+ INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,receipt_proof,native)
+ VALUES(b.batch_id,s.id,s.generation,b.record_count,p_pin,p_native);
  UPDATE pathfinder_slot_lab.slot x SET state='open',source_records=x.source_records+b.record_count,
  opened_at=coalesce(x.opened_at,clock_timestamp()) WHERE x.id=s.id;
  RETURN QUERY SELECT s.id,s.generation;
@@ -153,7 +154,7 @@ END $f$;
 -- Truncate and ledger/generation updates are one transaction.
 CREATE FUNCTION pathfinder_slot_lab.reclaim(p_id integer,p_gen bigint) RETURNS bigint
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
-DECLARE s pathfinder_slot_lab.slot%ROWTYPE; r record; ns text; tbls text; bad boolean; expected bigint;
+DECLARE s pathfinder_slot_lab.slot%ROWTYPE; r record; ns text; tbls text; bad boolean; expected bigint; native_count bigint; updated_count bigint; released_at timestamptz;
 BEGIN
  PERFORM pg_advisory_xact_lock(731942,p_id);
  SELECT * INTO STRICT s FROM pathfinder_slot_lab.slot WHERE id=p_id FOR UPDATE;
@@ -176,8 +177,34 @@ BEGIN
   INTO bad USING p_id,p_gen,r.parent_stream;
   IF bad THEN RAISE EXCEPTION 'slot parent count mismatch: %',r.table_name; END IF;
  END LOOP;
+ -- Native originals must also retire their shared A completion pin.
+ -- Mirrored/synthetic fixtures never claim the shared A rows are gone.
+ -- The exact receipt pin and count are checked again before release.
+ SELECT count(*) INTO native_count FROM pathfinder_slot_lab.member m
+ WHERE m.slot_id=p_id AND m.generation=p_gen AND m.native;
+ IF EXISTS(
+ SELECT 1 FROM pathfinder_slot_lab.member m
+ LEFT JOIN pathfinder_a_stage.batch_completion a ON a.batch_id=m.batch_id
+ WHERE m.slot_id=p_id AND m.generation=p_gen AND m.native
+ AND (a.batch_id IS NULL OR a.receipt_proof IS DISTINCT FROM m.receipt_proof
+ OR a.source_records IS DISTINCT FROM m.source_records OR a.reclaimed_at IS NOT NULL))
+ THEN RAISE EXCEPTION 'native A completion mismatch'; END IF;
+ -- No native batch may simultaneously have a shared staging parent.
+ -- Both storage paths use the same batch identity and completion pin.
+ FOR r IN SELECT * FROM pathfinder_slot_lab.roster WHERE parent_stream IS NOT NULL LOOP
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage.%I a JOIN pathfinder_slot_lab.member m USING(batch_id) WHERE m.slot_id=$1 AND m.generation=$2 AND m.native)',r.table_name)
+  INTO bad USING p_id,p_gen;
+  IF bad THEN RAISE EXCEPTION 'native original also present in shared A: %',r.table_name; END IF;
+ END LOOP;
  EXECUTE 'TRUNCATE TABLE '||tbls||' RESTRICT';
- UPDATE pathfinder_slot_lab.member SET reclaimed_at=clock_timestamp() WHERE slot_id=p_id AND generation=p_gen;
+ released_at:=clock_timestamp();
+ UPDATE pathfinder_a_stage.batch_completion a SET reclaimed_at=released_at
+ FROM pathfinder_slot_lab.member m
+ WHERE m.slot_id=p_id AND m.generation=p_gen AND m.native AND a.batch_id=m.batch_id
+ AND a.receipt_proof=m.receipt_proof AND a.source_records=m.source_records AND a.reclaimed_at IS NULL;
+ GET DIAGNOSTICS updated_count=ROW_COUNT;
+ IF updated_count<>native_count THEN RAISE EXCEPTION 'native A checkpoint count mismatch'; END IF;
+ UPDATE pathfinder_slot_lab.member SET reclaimed_at=released_at WHERE slot_id=p_id AND generation=p_gen;
  UPDATE pathfinder_slot_lab.slot SET generation=generation+1,state='free',source_records=0,opened_at=NULL WHERE id=p_id;
  RETURN expected;
 END $f$;
