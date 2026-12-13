@@ -65,7 +65,9 @@ func newLivePoolMode(parent context.Context,minWorkers,maxWorkers int,first live
  var retainedFeedback retainedQueueFeedback
  growth:=localAdaptiveDefaultGrowthCPU
  if side=="a"{growth=localUnifiedAGrowthCPU}
- p.group=newLocalAdaptiveGroupWithGrowthCPU(ctx,minWorkers,maxWorkers,func()int{return len(p.jobs)},func(retire <-chan struct{},busy func(bool)){
+ phase:=-1
+ if retained{growth=retainedGrowthCPU;phase=retainedAdjustmentPhase(side)}
+ p.group=newLocalAdaptiveGroupMode(ctx,minWorkers,maxWorkers,func()int{return len(p.jobs)},func(retire <-chan struct{},busy func(bool)){
   var w liveWorker
   select{case w=<-p.initial:default:
    var e error
@@ -85,7 +87,7 @@ func newLivePoolMode(parent context.Context,minWorkers,maxWorkers int,first live
  },localHostCPU,func(now time.Time,workers,busy,pending int,headroom bool)(bool,bool){
   if retained{return retainedFeedback.observe(now,workers,busy,pending,headroom)}
   return feedback.observeWithHeadroom(now,workers,busy,pending,p.records.Load(),p.units.Load(),headroom)
- },growth)
+ },growth,phase)
  return p
 }
 func(p *livePool)close(){

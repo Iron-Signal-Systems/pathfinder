@@ -146,3 +146,28 @@ func TestUnifiedAGrowthThresholdIsolated(t *testing.T){
     if _,grow=a.observeWithGrowthCPU(sample(4,82,true),localUnifiedAGrowthCPU);!grow{t.Fatal("A sustained headroom did not authorize growth")}
     if _,grow=a.observeWithGrowthCPU(sample(5,0,false),localUnifiedAGrowthCPU);grow{t.Fatal("missing telemetry authorized growth")}
 }
+
+func TestRetainedRoundRobinAdjustmentTurns(t *testing.T){
+ for sec:=int64(0);sec<16;sec++{
+  now:=time.Unix(1000+sec,500000000)
+  turns:=0
+  for _,side:=range []string{"a","b","c","reclaim"}{
+   if retainedAdjustmentTurn(now,retainedAdjustmentPhase(side)){turns++}
+  }
+  if turns!=1{t.Fatalf("expected one adjustment turn, got %d",turns)}
+ }
+ if retainedAdjustmentTurn(time.Unix(1000,0),retainedAdjustmentPhase("other")){t.Fatal("unknown phase")}
+}
+func TestRetainedRetirementDrainsOwnedWork(t *testing.T){
+ a,b,c:=make(chan struct{}),make(chan struct{}),make(chan struct{})
+ g:=localAdaptiveGroup{min:1,active:map[chan struct{}]*localAdaptiveWorker{
+  a:{busy:true},b:{busy:true},c:{busy:false},
+ }}
+ if !g.retireRetainedLocked(true)||!localRetired(c)||localRetired(a)||localRetired(b){t.Fatal("must retire idle first")}
+ if g.retireRetainedLocked(true){t.Fatal("overlapping retirement")}
+ delete(g.active,c)
+ if g.retireRetainedLocked(false){t.Fatal("idle policy retired busy work")}
+ if !g.retireRetainedLocked(true)||localRetired(a)==localRetired(b){t.Fatal("pressure must mark exactly one busy worker for boundary retirement")}
+ for ch,state:=range g.active{if state.retiring{delete(g.active,ch)}}
+ if g.retireRetainedLocked(true){t.Fatal("retired below minimum")}
+}
