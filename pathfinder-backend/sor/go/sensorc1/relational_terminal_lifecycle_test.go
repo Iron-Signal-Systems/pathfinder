@@ -148,9 +148,23 @@ func TestRelationalTerminalLifecyclePostgres(t *testing.T){
     }
     gc("b",0);gc("c",0)
     if allExpired{retire();gc("b",0);gc("c",0)}
-    cleaned,e:=reclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=int64(count)||cleaned.Replay{t.Fatal("A reclaim",cleaned,e)}
+    // Exercise the adaptive worker path with a deliberately closed
+    // connection. The replacement must revalidate the same database.
+    broken,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)}
+    if e=broken.Close(ctx);e!=nil{t.Fatal(e)}
+    opens:=0
+    worker:=&adaptiveReclaimWorker{a:&relationalAReclaimer{conn:broken},open:func(c context.Context)(*relationalAReclaimer,error){
+     opens++
+     conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
+     if _,x=conn.Exec(c,"SET ROLE pf_retained_reclaim");x!=nil{conn.Close(c);return nil,x}
+     return prepareRelationalAReclaimer(c,conn)
+    }}
+    defer worker.close()
+    item:=relationalReclaimItem{sensorUUID:sensor.SensorUUID,stream:string(in.stream),wire:batch.BatchID,reference:receiverBatchReference(key),committed:true}
+    pass,e:=worker.run(ctx,LiveOptions{Sensor:sensor},opts,item,30*time.Second)
+    if e!=nil||pass.Completed!=1||pass.Records!=int64(count)||pass.Replayed!=0||opens!=1{t.Fatal("adaptive A reclaim",pass,opens,e)}
     if !allExpired{gc("b",0);gc("c",0);retire()}
-    cleaned,e=reclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("reclaim replay",cleaned,e)}
+    cleaned,e:=reclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);if e!=nil||cleaned.Removed!=0||!cleaned.Replay{t.Fatal("reclaim replay",cleaned,e)}
     batchUUID:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
     var remaining int64
     if e=admin.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage."+in.aParent+" WHERE batch_id=$1::uuid",batchUUID).Scan(&remaining);e!=nil||remaining!=0{t.Fatal("A still holds source",remaining,e)}
