@@ -65,6 +65,6 @@ func ParseRetainedStageConfig(raw []byte,expectedSide,authorization string)(Reta
  poll,e:=time.ParseDuration(c.Poll);if e!=nil{return zero,e};timeout,e:=time.ParseDuration(c.Timeout);if e!=nil{return zero,e}
  l:=LiveOptions{Side:c.Side,Role:c.Role,Directory:c.Ready,StateDir:c.State,Socket:c.Socket,Authorization:authorization,MinWorkers:*c.Min,MaxWorkers:*c.Max,PollInterval:poll,Relational:true,V7Admission:true,WirelessAdmission:true}
  for _,s:=range c.Sensors{l.Sensors=append(l.Sensors,LiveSensor{SensorID:s.Key,SensorUUID:s.UUID})}
- if _,_,ok:=liveWorkerBounds(l);!ok||!l.validRoster()||poll<time.Second||poll>time.Minute||timeout<=0||timeout>5*time.Minute||*c.Records<1||*c.Records>liveProjectionRecords||*c.Bytes<1||*c.Bytes>liveProjectionSourceBytes||*c.Wireless<1||*c.Wireless>ws.MaxRecords||*c.Reclaim<1||*c.Reclaim>10000{return zero,errors.New("invalid retained stage bounds")}
+ if _,_,ok:=liveWorkerBounds(l);!ok||!l.validRoster()||poll<time.Second||poll>time.Minute||timeout<=0||timeout>5*time.Minute||*c.Records<1||*c.Records>retainedProjectionMaxRecords||*c.Bytes<1||*c.Bytes>retainedProjectionMaxBytes||*c.Wireless<1||*c.Wireless>ws.MaxRecords||*c.Reclaim<1||*c.Reclaim>10000{return zero,errors.New("invalid retained stage bounds")}
  return RetainedStageOptions{Live:l,BRoot:c.BRoot,CRoot:c.CRoot,Contract:c.Contract,MaxRecords:*c.Records,MaxBytes:*c.Bytes,WirelessRecords:*c.Wireless,ReclaimLimit:*c.Reclaim,ReclaimTimeout:timeout,SlotMode:c.SlotMode},nil
 }

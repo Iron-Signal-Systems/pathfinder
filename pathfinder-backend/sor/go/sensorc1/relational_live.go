@@ -2,7 +2,6 @@ package sensorc1
 
 import(
  "context"
- "encoding/json"
  "errors"
  "os"
  "path/filepath"
@@ -102,12 +101,8 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  first,oid,err:=prepare(ctx);if err!=nil{return err}
  defer func(){if first!=nil{first.close()}}()
  roster:=append([]LiveSensor(nil),o.roster()...);sort.Slice(roster,func(i,j int)bool{return roster[i].SensorID<roster[j].SensorID})
- binding,err:=json.Marshal(struct{Epoch,Side,DB,OID,Role,Socket string;Options relationalDispatchOptions;Roster []LiveSensor}{
- "pathfinder-retained-live-v1",o.Side,CloneDatabase,oid,o.Role,o.Socket,opts,roster})
- if err!=nil{return err}
- path:=filepath.Join(o.StateDir,".binding")
- exists,err:=liveDone(path,binding);if err!=nil{return err}
- if !exists{if err=livePublish(path,binding);err!=nil{return err}}
+ binding:=retainedLiveBinding{"pathfinder-retained-live-v1",o.Side,CloneDatabase,oid,o.Role,o.Socket,opts,roster}
+ if err=checkRetainedLiveBinding(filepath.Join(o.StateDir,".binding"),binding);err!=nil{return err}
  pool:=newLivePool(ctx,minWorkers,maxWorkers,first,func(c context.Context)(liveWorker,error){
   w,actual,e:=prepare(c);if e!=nil{return nil,e}
   if actual!=oid{w.close();return nil,errors.New("retained worker database identity changed")}

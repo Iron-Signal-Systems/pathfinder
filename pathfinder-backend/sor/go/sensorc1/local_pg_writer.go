@@ -244,11 +244,14 @@ func localCopyRowBytes(table *sensorsor.Columns,i int)int{
     return n
 }
 func localCopyChunkEnd(table *sensorsor.Columns,start int)(int,int,error){
+    return localCopyChunkEndBounded(table,start,localCopyMaxRows,localCopyMaxBytes)
+}
+func localCopyChunkEndBounded(table *sensorsor.Columns,start,maxRows,maxBytes int)(int,int,error){
     end,total:=start,0
-    for end<table.RowCount()&&end-start<localCopyMaxRows{
+    for end<table.RowCount()&&end-start<maxRows{
         n:=localCopyRowBytes(table,end)
-        if n>localCopyMaxBytes{return 0,0,errors.New("C1 local SQL: projected row exceeds COPY byte limit")}
-        if total+n>localCopyMaxBytes{break}
+        if n>maxBytes{return 0,0,errors.New("C1 local SQL: projected row exceeds COPY byte limit")}
+        if total+n>maxBytes{break}
         total+=n;end++
     }
     return end,total,nil

@@ -1,0 +1,9 @@
+# Native retained performance regression correction
+
+The prior slot build `6a47a042ed12e01f288436da5088f7e98739566b` and native-only build `d86a5a2ce9c576fc7c2914075ef35a9b3b91cfea` have identical B readback and C V7 SQL sources. Their live measurements had different initial backlog and original distributions. No exact causal attribution or comparable throughput result is claimed.
+
+The continuous scheduler correction is followed by bounded native A/B projection tuning: explicit maximum 16,384 records / 32 MiB source window, with native COPY units bounded at 16,384 records / 32 MiB estimated projected size. Existing 4,096 / 8 MiB configuration stays valid; use explicit larger values only at stopped-service deployment. Original transaction, constraints, B cell comparison and final empty-child probes are unchanged. Private state binding permits changing only these two projection dimensions, validates every other canonical byte, and leaves the historical binding file intact. No epoch reset.
+
+B reads every cursor row, so plan for full cursor consumption and use 32 MiB session work_mem. C uses 64 MiB session work_mem and custom plans for batch/slot-dependent cardinalities, avoiding generic-plan reuse on recycled slot tables. These settings do not change evidence SQL, data or durability. work_mem is per sort/hash operation; observe aggregate memory/temp IO with concurrent workers. Neither configuration nor query planning alone guarantees throughput.
+
+Acceptance: retain the native slot and existing database OID; independently measure original records per second at receiver, A, B, C and reclamation using matched source roster and backlog. Confirm no lost proof, duplicate processing, or blocked slot cycle. Require C220 sustained end-to-end 50k before release. A/B tuning and C plan selection must be measured, not inferred from CI correctness.

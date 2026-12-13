@@ -50,7 +50,7 @@ func relationalStageCatalog(ctx context.Context,conn *pgx.Conn)([]string,map[str
 }
 
 func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
- if a==nil||a.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("invalid A staging worker")}
+ if a==nil||a.conn==nil||ctx==nil||maxRecords<1||maxRecords>retainedProjectionMaxRecords||maxBytes<1||maxBytes>retainedProjectionMaxBytes{return result,errors.New("invalid A staging worker")}
  meta,err:=sensoringest.ReadReadyReceipt(dir,key);if err!=nil{return result,err}
  if err=validateRetainedObservationVersion(meta);err!=nil{return result,err}
  plan,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return result,err}

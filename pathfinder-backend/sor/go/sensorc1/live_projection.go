@@ -14,6 +14,11 @@ import(
 const liveProjectionRecords=4096
 const liveProjectionSourceBytes=8<<20
 
+// Legacy callers keep their original defaults. Native retained operators
+// may explicitly request a larger bounded window for large originals.
+const retainedProjectionMaxRecords=16384
+const retainedProjectionMaxBytes=32<<20
+
 // A chunk owns a bounded native projection of consecutive original records.
 // Original batch/segment identity never changes; first is the original
 // one-based ordinal, NOT a new batch's first ordinal.
@@ -32,7 +37,7 @@ type liveProjectionChunk struct{
 func prepareLiveRelational(ctx context.Context,directory,key string,sensor LiveSensor,independent bool,maxRecords,maxBytes int,emit func(liveProjectionChunk)error)(sensorsor.BatchSQL,error){
  var zero sensorsor.BatchSQL
  if ctx==nil||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("C1 live: invalid registered sensor")}
- if emit!=nil&&(maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes){return zero,errors.New("C1 live: invalid projection window")}
+ if emit!=nil&&(maxRecords<1||maxRecords>retainedProjectionMaxRecords||maxBytes<1||maxBytes>retainedProjectionMaxBytes){return zero,errors.New("C1 live: invalid projection window")}
  var validator v7.Validator
  var plan sensorsor.BatchSQL
  var projection *sensorsor.Evidence

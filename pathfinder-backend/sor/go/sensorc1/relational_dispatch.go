@@ -39,7 +39,7 @@ type relationalDispatchResult struct{Records int64;Replay bool}
 func(d *relationalDispatch)validate()error{
  if d==nil{return errors.New("missing relational dispatch")}
  o:=d.opts
- if o.MaxRecords<1||o.MaxRecords>liveProjectionRecords||o.MaxBytes<1||o.MaxBytes>liveProjectionSourceBytes||o.WirelessRecords<1||o.WirelessRecords>ws.MaxRecords{return errors.New("invalid dispatch limits")}
+ if o.MaxRecords<1||o.MaxRecords>retainedProjectionMaxRecords||o.MaxBytes<1||o.MaxBytes>retainedProjectionMaxBytes||o.WirelessRecords<1||o.WirelessRecords>ws.MaxRecords{return errors.New("invalid dispatch limits")}
  owners:=0
  for _,present:=range []bool{d.a!=nil,d.b!=nil,d.c!=nil,d.reclaim!=nil}{if present{owners++}}
  if owners!=1{return errors.New("exactly one stage owner required")}

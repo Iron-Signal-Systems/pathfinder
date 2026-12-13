@@ -160,11 +160,15 @@ func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evid
 func copyProjectionTablesInto(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32,target string)error{
  if target!="pathfinder"&&target!="pathfinder_a_stage"&&!validSlotLabSchema(target){return errors.New("invalid COPY schema")}
  cache:=make(localValueCache)
+ maxRows,maxBytes:=localCopyMaxRows,localCopyMaxBytes
+ if validSlotLabSchema(target){
+  maxRows,maxBytes=retainedProjectionMaxRecords,retainedProjectionMaxBytes
+ }
  for _,name:=range order{
   table:=evidence.Tables[name];if table==nil{continue}
   oids:=types[name];vals:=make([]any,len(oids))
   for start:=0;start<table.RowCount();{
-   end,size,err:=localCopyChunkEnd(table,start);if err!=nil{return err}
+   end,size,err:=localCopyChunkEndBounded(table,start,maxRows,maxBytes);if err!=nil{return err}
    if end<=start{return errors.New("C1 live: empty COPY unit")}
    began:=time.Now()
    n,err:=tx.CopyFrom(ctx,pgx.Identifier{target,name},table.Names,pgx.CopyFromSlice(end-start,func(i int)([]any,error){
