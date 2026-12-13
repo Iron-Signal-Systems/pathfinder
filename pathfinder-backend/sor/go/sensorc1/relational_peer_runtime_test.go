@@ -32,7 +32,7 @@ func TestRetainedPeerRuntime(t *testing.T){
  // the same dispatch and proof code against all seven families.
  reported:=false
  l.Report=func(p LiveProgress){if p.Side==side{reported=true;cancel()}}
- o:=RetainedStageOptions{Live:l,BRoot:filepath.Join(root,"b"),CRoot:filepath.Join(root,"c"),Contract:contract,MaxRecords:64,MaxBytes:1<<20,WirelessRecords:64,ReclaimLimit:16,ReclaimTimeout:5*time.Second,ReportReclaim:func(a,b,c,d,e int64){reported=true;cancel()}}
+ o:=RetainedStageOptions{Live:l,BRoot:filepath.Join(root,"b"),CRoot:filepath.Join(root,"c"),Contract:contract,MaxRecords:64,MaxBytes:1<<20,WirelessRecords:64,ReclaimLimit:16,ReclaimTimeout:5*time.Second,SlotMode:os.Getenv("PF_RETAINED_PEER_SLOT_MODE")=="1",ReportReclaim:func(a,b,c,d,e int64){reported=true;cancel()}}
  if e=RunRetainedStage(ctx,o);e!=nil{t.Fatal(e)}
  if !reported{t.Fatal("peer service did not complete a pass")}
 }

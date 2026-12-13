@@ -77,8 +77,13 @@ jobs:
           # Lab only: roll back all slot DDL and synthetic fixture evidence.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-prototype-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
-          # Keep an empty lab in this disposable database for the real
-          # A/B/C proof integration regression. Never package the lab SQL.
+          # Exercise the additive upgrade with existing typed evidence,
+          # original metadata and completion pins. Roll back the fixture.
+          oid=$(pg -Atc "SELECT oid FROM pg_database WHERE datname=current_database()")
+          contract=$(pg -Atc 'SELECT pathfinder_c_retained.retained_contract()')
+          { echo 'BEGIN;'; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-before.sql pathfinder-backend/sor/sql/relational-a-slot-prototype.sql pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-after.sql; echo 'ROLLBACK;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
+          pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
+          # Install the empty lab for the real service/proof regression.
           pg -1 -f - < pathfinder-backend/sor/sql/relational-a-slot-prototype.sql
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0

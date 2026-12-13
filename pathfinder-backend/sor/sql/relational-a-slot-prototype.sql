@@ -1,14 +1,39 @@
--- DISPOSABLE CI PROTOTYPE ONLY. Not in the retained deployment package.
--- No runtime grants, migration, or external proof acceptance are enabled.
--- Logged typed slots are independent FK islands. Keep membership outside
--- their storage. A future trusted Go bridge must validate actual B/C files.
+-- Additive slot candidate. Run with psql -X -1 -v ON_ERROR_STOP=1.
+-- Default mode is empty disposable CI only. Populated upgrade requires
+-- explicit authorization, exact database OID and retained contract.
 SET LOCAL search_path=pg_catalog,pg_temp;
-DO $guard$ BEGIN
+SET LOCAL lock_timeout='5s';
+\if :{?PF_SLOT_UPGRADE}
+ SELECT set_config('pathfinder.slot_upgrade', :'PF_SLOT_UPGRADE',true),
+ set_config('pathfinder.slot_expected_oid', :'PF_SLOT_DB_OID',true),
+ set_config('pathfinder.slot_expected_contract', :'PF_SLOT_CONTRACT',true);
+\else
+ SELECT set_config('pathfinder.slot_upgrade','fixture',true);
+\endif
+DO $guard$
+DECLARE mode text:=current_setting('pathfinder.slot_upgrade');
+BEGIN
  IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
- OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
+ OR current_setting('server_version_num')::integer NOT BETWEEN 180000 AND 189999
  OR to_regnamespace('pathfinder_slot_lab') IS NOT NULL
- THEN RAISE EXCEPTION 'empty disposable slot fixture required'; END IF;
+ OR EXISTS(SELECT 1 FROM pg_namespace WHERE nspname ~ '^pathfinder_slot_lab_')
+ THEN RAISE EXCEPTION 'slot schema or database identity mismatch'; END IF;
+ IF mode='fixture' THEN
+  IF EXISTS(SELECT 1 FROM pathfinder.sensor_batch) THEN RAISE EXCEPTION 'empty disposable slot fixture required'; END IF;
+ ELSIF mode='I_APPROVE_ADDITIVE_PATHFINDER_SLOTS' THEN
+  IF (SELECT oid::text FROM pg_database WHERE datname=current_database())<>current_setting('pathfinder.slot_expected_oid')
+  OR pathfinder_c_retained.retained_contract()<>current_setting('pathfinder.slot_expected_contract')
+  OR EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend')
+  THEN RAISE EXCEPTION 'slot upgrade identity or quiescence mismatch'; END IF;
+ ELSE RAISE EXCEPTION 'explicit slot upgrade authorization required'; END IF;
+ IF (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_reclaim_executor') AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))<>5
+ OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_retained_wire_check' AND convalidated)
+ OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='pathfinder.sensor_batch'::regclass AND tgname='sensor_batch_retention_admission' AND tgenabled IN('O','A'))
+ THEN RAISE EXCEPTION 'slot upgrade requires current retained schema and restricted roles'; END IF;
 END $guard$;
+-- Exclude concurrent admissions and retained completion changes during
+-- DDL. Existing rows and their original identities remain untouched.
+LOCK TABLE pathfinder.sensor_batch,pathfinder_a_stage.batch_completion,pathfinder_c_retained.batch_completion IN SHARE ROW EXCLUSIVE MODE;
 CREATE SCHEMA pathfinder_slot_lab;
 REVOKE ALL ON SCHEMA pathfinder_slot_lab FROM PUBLIC;
 CREATE TABLE pathfinder_slot_lab.roster (
@@ -338,5 +363,14 @@ BEGIN
  ddl:=replace(ddl,anchor,anchor||E'\n IF EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE batch_id=p_batch AND native AND reclaimed_at IS NULL) THEN RAISE EXCEPTION ''slot-owned original requires slot reclamation''; END IF;');
  EXECUTE ddl;
 END $guard_legacy$;
--- Initial 8 physical slots; up to 32 can be provisioned by the lab admin.
+-- Eight active slots; populated upgrades also provision eight standby
+-- slots. More may be provisioned offline up to 32 after catalog/storage
+-- measurements. Never perform physical DDL in a running worker.
 SELECT pathfinder_slot_lab.provision(i) FROM generate_series(1,8) i;
+DO $standby$ BEGIN
+ IF current_setting('pathfinder.slot_upgrade')='I_APPROVE_ADDITIVE_PATHFINDER_SLOTS' THEN
+  PERFORM pathfinder_slot_lab.provision(i) FROM generate_series(9,16) i;
+  UPDATE pathfinder_slot_lab.slot SET enabled=false WHERE id>8;
+ END IF;
+END $standby$;
+SELECT 'PATHFINDER_ADDITIVE_SLOT_SCHEMA_PASS' AS result;
