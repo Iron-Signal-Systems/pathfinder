@@ -7,6 +7,7 @@ import (
  "encoding/hex"
  "errors"
  "os"
+ "strings"
  "testing"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -28,6 +29,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  t.Helper()
  ac,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer ac.Close(context.Background())
  if _,e=ac.Exec(ctx,"SET ROLE pf_retained_a");e!=nil{t.Fatal(e)}
+ if x:=checkNativeSlotEpoch(ctx,ac);x==nil||!strings.Contains(x.Error(),"refuses mixed/legacy"){t.Fatal("mixed epoch accepted",x)}
  a,e:=prepareRelationalAStage(ctx,ac);if e!=nil{t.Fatal(e)}
  a.slotLabTarget=1000000
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
