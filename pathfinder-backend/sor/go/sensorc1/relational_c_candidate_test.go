@@ -81,6 +81,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
   if cursor.At.IsZero(){break}
  }
  if deferred==0{t.Fatal("unpublished C was not deferred")}
+ if os.Getenv("PF_A_SLOT_LAB")=="1"{exerciseSlotLab(t,ctx,conn,opts,key,sensor,batch.BatchID,false)}
 
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Completed!=0||p.Records!=0{t.Fatal("C repeated scheduling",p)}
@@ -90,6 +91,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  if _,e=reclaimer.reclaim(ctx,dir,root,croot,key,strings.Repeat("f",64),sensor);e==nil{t.Fatal("wrong contract reclaimed")}
  // Receiver retires first; SQL discovery must still find and reclaim A.
  if n,e:=custody.ReapVerified(root);e!=nil||n!=1{t.Fatal("B+C retirement",n,e)}
+ if os.Getenv("PF_A_SLOT_LAB")=="1"{exerciseSlotLab(t,ctx,conn,opts,key,sensor,batch.BatchID,true)}
  cursor=relationalReclaimCursor{}
  var removed int64
  for i:=0;i<100;i++{

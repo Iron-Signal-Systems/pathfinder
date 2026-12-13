@@ -69,7 +69,7 @@ BEGIN
                  dn.nspname AS target_schema,pg_get_constraintdef(c.oid) AS ddl
  FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid
  JOIN pg_namespace sn ON sn.oid=src.relnamespace
- JOIN pathfinder_slot_lab.roster r ON r.table_name=src.relname
+ JOIN pathfinder_slot_lab.roster roster_entry ON roster_entry.table_name=src.relname
  JOIN pg_class dst ON dst.oid=c.confrelid JOIN pg_namespace dn ON dn.oid=dst.relnamespace
  WHERE sn.nspname='pathfinder_a_stage' AND c.contype='f'
  LOOP

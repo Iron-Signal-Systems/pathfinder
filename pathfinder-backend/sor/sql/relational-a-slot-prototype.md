@@ -17,3 +17,7 @@ Full typed table/FK cloning; bounded admin provisioning; exclusive reservation a
 - Adaptive physical provisioning and retirement with storage bytes/age thresholds, per-family pool sizing, oversized original policy, fair scheduling and backpressure.
 - No permission to truncate arbitrary tables; bounded lock waits and failure recovery. Read-only B must use a compatible shared lease rather than row-write locks.
 - Benchmark concurrent ingestion/verification/correlation with real typed evidence, 8/16/32 slots, actual WAL bytes, total disk footprint, catalog overhead, slot head-of-line blocking and reclaimed records/sec. Compare adaptive row-delete baseline. Retain old schema until its live backlog is safely drained; do not reset or migrate without explicit approval.
+
+## Real-proof bridge regression
+
+The disposable CI database also provisions an empty lab for the existing V7 summary lifecycle test. A test-only bridge uses actual READY/retired receipts, B proof, C publication, exact SQL disposition (including wireless report fields), and the existing original lock. It must refuse a committed but unpublished C result, then release only after actual proof publication and receiver retirement. A mirrored typed slot tests the release path; A/B/C still operate on legacy staging during this fixture. Slot-native routing, leases, role grants and performance acceptance remain outstanding.

@@ -77,6 +77,9 @@ jobs:
           # Lab only: roll back all slot DDL and synthetic fixture evidence.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-prototype-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
+          # Keep an empty lab in this disposable database for the real
+          # A/B/C proof integration regression. Never package the lab SQL.
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-a-slot-prototype.sql
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
@@ -96,7 +99,7 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedCreationFloorPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalAStagePostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalAWirelessPostgres$'
-          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7SummaryPostgres$'
+          PF_A_SLOT_LAB=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7SummaryPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7Postgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCIndividualPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
