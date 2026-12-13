@@ -1,7 +1,8 @@
 name: Pathfinder relational correlation gates
 on:
   push:
-    branches: [dev/backend-relational-correlation-20261208]
+    branches: [dev/backend, dev/backend-relational-correlation-20261208]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
