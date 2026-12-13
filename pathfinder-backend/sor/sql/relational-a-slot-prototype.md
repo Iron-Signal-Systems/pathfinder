@@ -1,0 +1,19 @@
+# Reusable A staging slots — isolated engineering candidate
+
+Not a deployment migration. The CI transaction provisions eight logged, independent copies of the complete 55-table typed A schema, including recursive and nested foreign keys. No runtime role is granted access. The fixture rolls all objects and synthetic evidence back.
+
+## Direction
+
+A slot is a storage-generation lease, not a worker or a second correlation stage. Candidate pool: 8 initial, 32 maximum; target 1 million source records, subject to real byte and age limits. Admit whole originals. B and C may process committed originals while other originals arrive in the same open slot. Seal on size, byte budget, age or pressure. Release only after all members have exact independent B/C proofs and SQL conservation. Use one checked transactional TRUNCATE RESTRICT for the complete FK island and atomically advance the slot generation. Keep membership and completion pins outside the slot. Never reuse a stale generation.
+
+## Implemented in prototype
+
+Full typed table/FK cloning; bounded admin provisioning; exclusive reservation and membership; record target; explicit sealing; exact C SQL pin/count check; generation fence; exact per-family parent count check; checked TRUNCATE RESTRICT; rollback and cross-slot isolation fixture.
+
+## Required before deployment
+
+- Runtime A/B/C routing, generation leases held through each operation, strict role/SQL authority, crash-safe replay, atomic A COPY and ledger integration.
+- Actual B/C proof validation and wireless report conservation via trusted reclaimer; the synthetic C fixture is not authority.
+- Adaptive physical provisioning and retirement with storage bytes/age thresholds, per-family pool sizing, oversized original policy, fair scheduling and backpressure.
+- No permission to truncate arbitrary tables; bounded lock waits and failure recovery. Read-only B must use a compatible shared lease rather than row-write locks.
+- Benchmark concurrent ingestion/verification/correlation with real typed evidence, 8/16/32 slots, actual WAL bytes, total disk footprint, catalog overhead, slot head-of-line blocking and reclaimed records/sec. Compare adaptive row-delete baseline. Retain old schema until its live backlog is safely drained; do not reset or migrate without explicit approval.

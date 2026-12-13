@@ -74,6 +74,9 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-wifi-cache-read.sql
           pg -f - < pathfinder-backend/dev/deploy/c220/retained-preflight.sql
+          # Lab only: roll back all slot DDL and synthetic fixture evidence.
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-prototype-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'

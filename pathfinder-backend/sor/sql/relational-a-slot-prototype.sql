@@ -1,0 +1,166 @@
+-- DISPOSABLE CI PROTOTYPE ONLY. Not in the retained deployment package.
+-- No runtime grants, migration, or external proof acceptance are enabled.
+-- Logged typed slots are independent FK islands. Keep membership outside
+-- their storage. A future trusted Go bridge must validate actual B/C files.
+SET LOCAL search_path=pg_catalog,pg_temp;
+DO $guard$ BEGIN
+ IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
+ OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
+ OR to_regnamespace('pathfinder_slot_lab') IS NOT NULL
+ THEN RAISE EXCEPTION 'empty disposable slot fixture required'; END IF;
+END $guard$;
+CREATE SCHEMA pathfinder_slot_lab;
+REVOKE ALL ON SCHEMA pathfinder_slot_lab FROM PUBLIC;
+CREATE TABLE pathfinder_slot_lab.roster (
+ table_name text PRIMARY KEY,
+ parent_stream text UNIQUE
+);
+INSERT INTO pathfinder_slot_lab.roster(table_name,parent_stream)
+SELECT c.relname,CASE c.relname
+ WHEN 'sensor_observation' THEN 'observations'
+ WHEN 'sensor_conntrack_event' THEN 'conntrack'
+ WHEN 'sensor_identity_snapshot' THEN 'identity'
+ WHEN 'sensor_health' THEN 'health'
+ WHEN 'sensor_wifi_observation' THEN 'wifi'
+ WHEN 'sensor_bt_classic_observation' THEN 'bluetooth_classic'
+ WHEN 'sensor_ble_observation' THEN 'bluetooth_le' END
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname='pathfinder_a_stage' AND c.relkind='r'
+AND c.relname<>'batch_completion';
+DO $guard$ BEGIN
+ IF (SELECT count(*) FROM pathfinder_slot_lab.roster)<>55
+ OR (SELECT count(parent_stream) FROM pathfinder_slot_lab.roster)<>7
+ THEN RAISE EXCEPTION 'unexpected staging roster'; END IF;
+END $guard$;
+CREATE TABLE pathfinder_slot_lab.slot (
+ id integer PRIMARY KEY CHECK(id BETWEEN 1 AND 32),
+ generation bigint NOT NULL DEFAULT 1 CHECK(generation>0),
+ state text NOT NULL DEFAULT 'free' CHECK(state IN('free','open','sealed')),
+ source_records bigint NOT NULL DEFAULT 0 CHECK(source_records>=0),
+ opened_at timestamptz
+);
+CREATE TABLE pathfinder_slot_lab.member (
+ batch_id uuid PRIMARY KEY REFERENCES pathfinder.sensor_batch(batch_id),
+ slot_id integer NOT NULL REFERENCES pathfinder_slot_lab.slot(id),
+ generation bigint NOT NULL CHECK(generation>0),
+ source_records bigint NOT NULL CHECK(source_records>0),
+ receipt_proof text NOT NULL CHECK(receipt_proof ~ '^[0-9a-f]{64}$'),
+ authorized_at timestamptz,
+ reclaimed_at timestamptz,
+ CHECK(reclaimed_at IS NULL OR authorized_at IS NOT NULL)
+);
+CREATE INDEX slot_member_generation ON pathfinder_slot_lab.member(slot_id,generation);
+-- Provision only under the lab administrator, never from evidence input.
+CREATE FUNCTION pathfinder_slot_lab.provision(p_id integer) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE ns text; r record; k record; def text;
+BEGIN
+ IF p_id IS NULL OR p_id NOT BETWEEN 1 AND 32 THEN RAISE EXCEPTION 'invalid slot id'; END IF;
+ ns:='pathfinder_slot_lab_'||p_id;
+ INSERT INTO pathfinder_slot_lab.slot(id) VALUES(p_id);
+ EXECUTE format('CREATE SCHEMA %I',ns);
+ EXECUTE format('REVOKE ALL ON SCHEMA %I FROM PUBLIC',ns);
+ FOR r IN SELECT table_name FROM pathfinder_slot_lab.roster ORDER BY table_name LOOP
+  EXECUTE format('CREATE TABLE %I.%I (LIKE pathfinder_a_stage.%I INCLUDING ALL)',ns,r.table_name,r.table_name);
+ END LOOP;
+ -- LIKE does not copy FKs. Rebind every internal edge after all targets
+ -- exist, including the recursive DHCPv6 cycle. External batch FK stays.
+ FOR k IN SELECT c.conname,c.confrelid,src.relname AS source_name,dst.relname AS target_name,
+                 dn.nspname AS target_schema,pg_get_constraintdef(c.oid) AS ddl
+ FROM pg_constraint c JOIN pg_class src ON src.oid=c.conrelid
+ JOIN pg_namespace sn ON sn.oid=src.relnamespace
+ JOIN pathfinder_slot_lab.roster r ON r.table_name=src.relname
+ JOIN pg_class dst ON dst.oid=c.confrelid JOIN pg_namespace dn ON dn.oid=dst.relnamespace
+ WHERE sn.nspname='pathfinder_a_stage' AND c.contype='f'
+ LOOP
+  def:=k.ddl;
+  IF k.target_schema='pathfinder_a_stage' AND EXISTS(SELECT 1 FROM pathfinder_slot_lab.roster WHERE table_name=k.target_name) THEN
+   def:=replace(def,format('REFERENCES pathfinder_a_stage.%I(',k.target_name),format('REFERENCES %I.%I(',ns,k.target_name));
+   IF def=k.ddl THEN RAISE EXCEPTION 'FK rebind failed: %',k.conname; END IF;
+  ELSIF k.confrelid<>'pathfinder.sensor_batch'::regclass THEN
+   RAISE EXCEPTION 'unexpected external FK %',k.conname;
+  END IF;
+  EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s',ns,k.source_name,k.conname,def);
+ END LOOP;
+END $f$;
+-- Caller owns this transaction through COPY and ledger commit. One
+-- allocator locks the slot row; no split original and no over-capacity.
+CREATE FUNCTION pathfinder_slot_lab.reserve(p_batch uuid,p_pin text,p_target bigint)
+RETURNS TABLE(slot_id integer,generation bigint)
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE b pathfinder.sensor_batch%ROWTYPE; s pathfinder_slot_lab.slot%ROWTYPE;
+BEGIN
+ IF p_target IS NULL OR p_target<1 THEN RAISE EXCEPTION 'invalid slot target'; END IF;
+ SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
+ IF b.record_count>p_target THEN RAISE EXCEPTION 'original exceeds prototype slot limit'; END IF;
+ SELECT * INTO s FROM pathfinder_slot_lab.slot x
+ WHERE x.state IN('open','free') AND x.source_records<=p_target-b.record_count
+ ORDER BY (x.state='open') DESC,x.id LIMIT 1 FOR UPDATE SKIP LOCKED;
+ IF NOT FOUND THEN RETURN; END IF;
+ INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,receipt_proof)
+ VALUES(b.batch_id,s.id,s.generation,b.record_count,p_pin);
+ UPDATE pathfinder_slot_lab.slot x SET state='open',source_records=x.source_records+b.record_count,
+ opened_at=coalesce(x.opened_at,clock_timestamp()) WHERE x.id=s.id;
+ RETURN QUERY SELECT s.id,s.generation;
+END $f$;
+CREATE FUNCTION pathfinder_slot_lab.seal(p_id integer,p_gen bigint) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+BEGIN
+ UPDATE pathfinder_slot_lab.slot SET state='sealed'
+ WHERE id=p_id AND generation=p_gen AND state='open' AND source_records>0;
+ IF NOT FOUND THEN RAISE EXCEPTION 'slot cannot be sealed'; END IF;
+END $f$;
+-- Lab-only authorization. This validates the real durable C ledger;
+-- production must ALSO read the actual independent B/C proof files and
+-- match wireless report conservation before invoking the final gate.
+CREATE FUNCTION pathfinder_slot_lab.authorize(p_batch uuid,p_id integer,p_gen bigint,p_pin text) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+BEGIN
+ PERFORM 1 FROM pathfinder_slot_lab.slot WHERE id=p_id AND generation=p_gen AND state IN('open','sealed') FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'stale slot authorization'; END IF;
+ UPDATE pathfinder_slot_lab.member m SET authorized_at=coalesce(m.authorized_at,clock_timestamp())
+ FROM pathfinder_c_retained.batch_completion c,pathfinder.sensor_batch b
+ WHERE m.batch_id=p_batch AND m.slot_id=p_id AND m.generation=p_gen AND m.reclaimed_at IS NULL
+ AND c.batch_id=m.batch_id AND b.batch_id=m.batch_id
+ AND m.receipt_proof=p_pin AND c.receipt_proof=p_pin
+ AND c.contract_sha256=pathfinder_c_retained.retained_contract()
+ AND b.record_count=m.source_records AND c.source_records=m.source_records
+ AND c.summarized_records+c.individual_records+c.expired_records=m.source_records;
+ IF NOT FOUND THEN RAISE EXCEPTION 'incomplete or mismatched C coverage'; END IF;
+END $f$;
+-- No CASCADE; all 55 tables named explicitly from the fixed roster.
+-- Verify exact parent counts for every member and no unowned parents.
+-- Truncate and ledger/generation updates are one transaction.
+CREATE FUNCTION pathfinder_slot_lab.reclaim(p_id integer,p_gen bigint) RETURNS bigint
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE s pathfinder_slot_lab.slot%ROWTYPE; r record; ns text; tbls text; bad boolean; expected bigint;
+BEGIN
+ SELECT * INTO STRICT s FROM pathfinder_slot_lab.slot WHERE id=p_id FOR UPDATE;
+ IF s.state<>'sealed' OR s.generation<>p_gen THEN RAISE EXCEPTION 'stale or unsealed slot'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen)
+ OR EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen AND (authorized_at IS NULL OR reclaimed_at IS NOT NULL))
+ THEN RAISE EXCEPTION 'slot contains unfinished members'; END IF;
+ SELECT sum(source_records) INTO expected FROM pathfinder_slot_lab.member WHERE slot_id=p_id AND generation=p_gen;
+ IF expected<>s.source_records THEN RAISE EXCEPTION 'slot ledger count mismatch'; END IF;
+ ns:='pathfinder_slot_lab_'||p_id;
+ SELECT string_agg(format('%I.%I',ns,table_name),',' ORDER BY table_name) INTO tbls FROM pathfinder_slot_lab.roster;
+ -- Prevent concurrent readers/writers during the final gate. The future
+ -- runtime must acquire a generation lease before accessing slot tables.
+ EXECUTE 'LOCK TABLE '||tbls||' IN ACCESS EXCLUSIVE MODE';
+ FOR r IN SELECT * FROM pathfinder_slot_lab.roster WHERE parent_stream IS NOT NULL LOOP
+  EXECUTE format('WITH actual AS (SELECT batch_id,count(*) n FROM %I.%I GROUP BY batch_id),
+    expected AS (SELECT m.batch_id,m.source_records n FROM pathfinder_slot_lab.member m JOIN pathfinder.sensor_batch b USING(batch_id)
+    WHERE m.slot_id=$1 AND m.generation=$2 AND b.stream=$3)
+    SELECT EXISTS(SELECT 1 FROM actual FULL JOIN expected USING(batch_id) WHERE actual.n IS DISTINCT FROM expected.n)',ns,r.table_name)
+  INTO bad USING p_id,p_gen,r.parent_stream;
+  IF bad THEN RAISE EXCEPTION 'slot parent count mismatch: %',r.table_name; END IF;
+ END LOOP;
+ EXECUTE 'TRUNCATE TABLE '||tbls||' RESTRICT';
+ UPDATE pathfinder_slot_lab.member SET reclaimed_at=clock_timestamp() WHERE slot_id=p_id AND generation=p_gen;
+ UPDATE pathfinder_slot_lab.slot SET generation=generation+1,state='free',source_records=0,opened_at=NULL WHERE id=p_id;
+ RETURN expected;
+END $f$;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
+REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
+-- Initial 8 physical slots; up to 32 can be provisioned by the lab admin.
+SELECT pathfinder_slot_lab.provision(i) FROM generate_series(1,8) i;
