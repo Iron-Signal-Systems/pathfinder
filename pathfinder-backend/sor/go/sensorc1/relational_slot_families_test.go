@@ -71,12 +71,18 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if p,x:=db.process(ctx,key,sensor);x!=nil||p.Records!=int64(count){t.Fatal("native B dispatch",p,x)}
  meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("stale C generation")}
- dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c,slotRouting:true}
- if p,x:=dc.process(ctx,key,sensor);x!=nil||p.Records!=int64(count){t.Fatal("native C dispatch",p,x)}
- if p,x:=dc.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
- // Native pending work must not enter the adaptive legacy row queue.
+ // Commit C without publishing to exercise the actual deferred page.
  rc,x:=pgx.Connect(ctx,dsn);if x!=nil{t.Fatal(x)};defer rc.Close(context.Background())
  if _,x=rc.Exec(ctx,"SET ROLE pf_retained_reclaim");x!=nil{t.Fatal(x)}
+ if p,x:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);x!=nil||p.Summarized+p.Individual+p.Expired!=int64(count){t.Fatal("native C commit",p,x)}
+ nativeCursor:=slotLabReclaimCursor{}
+ ro:=LiveOptions{Side:"reclaim",Sensor:sensor}
+ if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Deferred!=1||p.Authorized!=0||p.Slots!=0||nativeCursor.Batch!=id{t.Fatal("native unpublished proof deferral",p,nativeCursor,x)}
+ if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Examined!=0||!nativeCursor.At.IsZero(){t.Fatal("native cursor sweep reset",p,nativeCursor,x)}
+ dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c,slotRouting:true}
+ if p,x:=dc.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||!p.Replay{t.Fatal("native C publication recovery",p,x)}
+ if p,x:=dc.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
+ // Native pending work must not enter the adaptive legacy row queue.
  legacyReclaim,x:=prepareRelationalAReclaimer(ctx,rc);if x!=nil{t.Fatal(x)}
  cursor:=relationalReclaimCursor{}
  for{
@@ -91,7 +97,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if proof.CorrelationDisposition!=expected{t.Fatal("native conservation",proof.CorrelationDisposition,expected)}
  if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
- progress,e:=reclaimSlotLabPass(ctx,rc,LiveOptions{Side:"reclaim",Sensor:sensor},opts,128)
+ progress,e:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
  if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
  // Verify the real runtime roles have no direct release or ledger writes.
  for _,role:=range []string{"pf_retained_a","pf_retained_b","pf_retained_c","pf_retained_reclaim"}{

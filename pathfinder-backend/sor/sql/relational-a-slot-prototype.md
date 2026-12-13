@@ -49,3 +49,7 @@ The proof authorization bridge now lives in the candidate runtime code. A bounde
 ## Restricted role acceptance
 
 The seven-family slot fixture now runs A, B, C and reclamation through their actual retained roles. A can use only the bounded native reservation wrapper and insert typed slot rows. B has SELECT only. C has SELECT and execution of the source-specialized merge functions, but no slot writes. The existing NOLOGIN reclaim executor owns the checked authorize/release functions and has fixed-table TRUNCATE privileges; the login role has neither raw TRUNCATE nor ledger writes. Provision/manage remain administrator-only. The fixture checks denied privileges across all four roles. This remains lab DDL, not a production migration.
+
+## Fair native authorization discovery
+
+The controller can retain a bounded keyset cursor across passes, ordered by committed C timestamp and original UUID. A missing publication advances discovery without authorizing the original; a short page resets the sweep. Durable member authorization remains the restart checkpoint. The real seven-family fixture commits C without publishing, checks deferral and cursor advancement/reset, then recovers publication and releases the slot. This removes repeated-head-page starvation; continuous controller integration is still pending.
