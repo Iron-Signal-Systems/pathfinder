@@ -1,7 +1,7 @@
 name: Pathfinder OPTIC independent acceptance gates
 on:
   push:
-    branches: ['dev/optic-engine-20261205']
+    branches: ['dev/optic', 'dev/optic-engine-20261205']
     paths: ['pathfinder-backend/optic/**', '.github/workflows/pathfinder-optic.yml']
   workflow_dispatch:
 permissions:
