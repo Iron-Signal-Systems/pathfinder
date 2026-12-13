@@ -167,7 +167,6 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
  pool:=newLivePool(ctx,min,max,&adaptiveReclaimWorker{open:open},func(context.Context)(liveWorker,error){return &adaptiveReclaimWorker{open:open},nil},o.Side)
  defer pool.close()
  cursor:=relationalReclaimCursor{}
- nativeCursor:=slotLabReclaimCursor{}
  wait:=func()error{
   t:=time.NewTimer(o.PollInterval);defer t.Stop()
   select{case <-pool.ctx.Done():return context.Cause(pool.ctx);case <-t.C:return nil}
@@ -178,14 +177,6 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
   var e error
   if scanner==nil{scanner,e=open(scanCtx)}
   var page []relationalReclaimItem
-  var native slotLabReclaimProgress
-  if e==nil&&scanner.slotLedger{
-   // Same controller and scanner connection; native work runs even
-   // during a legacy backlog. No additional service or polling loop.
-   e=manageNativeSlots(scanCtx,scanner.conn,0,0)
-   if e==nil{native,e=reclaimSlotLabPage(scanCtx,scanner.conn,o,opts,&nativeCursor,limit)}
-   if native.Examined>0||native.Slots>0{fmt.Printf("PATHFINDER_RETAINED_SLOT_RECLAIM examined=%d authorized=%d deferred=%d slots=%d records=%d\n",native.Examined,native.Authorized,native.Deferred,native.Slots,native.Records)}
-  }
   if e==nil{page,e=scanner.reclaimPage(scanCtx,&cursor,limit)}
   deadline:=errors.Is(scanCtx.Err(),context.DeadlineExceeded);cancel()
   if e!=nil{
@@ -205,7 +196,6 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
    continue
   }
   cursor=relationalReclaimCursor{}
-  if native.Examined==int64(limit){continue}
   if e=wait();e!=nil{if ctx.Err()!=nil{return nil};return e}
  }
  return nil

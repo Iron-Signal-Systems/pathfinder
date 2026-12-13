@@ -82,7 +82,7 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
     conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
     fail:=func(x error)(*relationalDispatch,error){conn.Close(context.Background());return nil,x}
     if _,x=conn.Exec(c,"SET ROLE "+pgx.Identifier{o.Role}.Sanitize());x!=nil{return fail(x)}
-    d:=&relationalDispatch{role:relationalStageRole(side),opts:opts,slotRouting:true}
+    d:=&relationalDispatch{role:relationalStageRole(side),opts:opts,slotRouting:true,nativeOnly:true}
     switch side{
     case "a":d.a,x=prepareRelationalAStage(c,conn);if x==nil{d.a.slotLabTarget=1000000}
     case "b":if _,x=conn.Exec(c,"SET default_transaction_read_only=on");x==nil{d.b,x=prepareRelationalBStage(c,conn)}
@@ -92,20 +92,16 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
    })
   }()
  }
- // Prior disposable fixtures may have legacy pending originals in
- // different temporary custody roots. Exercise the native controller
- // alone here; mixed-backlog scheduling is a separate target gate.
+ // Run the exact native-only controller used by the service. Prior
+ // unrelated legacy fixtures must not be discovered or scheduled.
  go func(){
-  conn,x:=pgx.Connect(run,dsn);if x!=nil{results<-x;return};defer conn.Close(context.Background())
-  if _,x=conn.Exec(run,"SET ROLE pf_retained_reclaim");x!=nil{results<-x;return}
-  cursor:=slotLabReclaimCursor{}
-  o:=LiveOptions{Side:"reclaim",Sensor:sensor}
-  for run.Err()==nil{
-   if x=manageNativeSlots(run,conn,0,0);x==nil{_,x=reclaimSlotLabPage(run,conn,o,opts,&cursor,128)}
-   if x!=nil{if run.Err()!=nil{break};results<-x;return}
-   select{case <-run.Done():case <-time.After(time.Second):}
-  }
-  results<-nil
+  o:=LiveOptions{Side:"reclaim",Sensor:sensor,PollInterval:time.Second}
+  results<-runNativeSlotReclaim(run,o,opts,16,45*time.Second,func(c context.Context)(*relationalAReclaimer,error){
+   conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
+   if _,x=conn.Exec(c,"SET ROLE pf_retained_reclaim");x!=nil{conn.Close(context.Background());return nil,x}
+   worker,x:=prepareRelationalAReclaimer(c,conn);if x!=nil{conn.Close(context.Background());return nil,x}
+   return worker,nil
+  },nil)
  }()
  joined:=0
  defer func(){stop();for joined<4{<-results;joined++}}()

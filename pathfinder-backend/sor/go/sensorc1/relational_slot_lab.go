@@ -88,3 +88,17 @@ func checkSlotRuntimeMode(ctx context.Context,conn *pgx.Conn,enabled bool)error{
  if present!=enabled{return errors.New("slot mode must match installed staging schema on every retained service")}
  return nil
 }
+
+// Refuse a mixed or legacy epoch. A completion must have exactly one
+// native assignment with the same durable pin, count and release state.
+// Shared A completion metadata is retained, but never shared A evidence.
+func checkNativeSlotEpoch(ctx context.Context,conn *pgx.Conn)error{
+ if e:=checkSlotRuntimeMode(ctx,conn,true);e!=nil{return e}
+ var mixed bool
+ if e:=conn.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion a
+ LEFT JOIN pathfinder_slot_lab.member m ON m.batch_id=a.batch_id AND m.native
+ WHERE m.batch_id IS NULL OR m.receipt_proof IS DISTINCT FROM a.receipt_proof
+ OR m.source_records IS DISTINCT FROM a.source_records OR m.reclaimed_at IS DISTINCT FROM a.reclaimed_at)`).Scan(&mixed);e!=nil{return e}
+ if mixed{return errors.New("native-only runtime refuses mixed/legacy staging epoch; initialize fresh database and custody")}
+ return nil
+}

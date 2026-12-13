@@ -3,6 +3,7 @@ package sensorc1
 import (
  "context"
  "errors"
+ "fmt"
  "os"
  "strings"
  "time"
@@ -92,4 +93,44 @@ func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts re
   p.Slots++;p.Records+=n
  }
  return p,nil
+}
+
+// The retained reclamation service has one native controller, with no
+// legacy page, worker pool or row deletion in its runtime call graph.
+// All authorizations and releases retain their existing proof gates.
+func runNativeSlotReclaim(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,limit int,timeout time.Duration,open reclaimConnectionFactory,report func(slotLabReclaimProgress))error{
+ if ctx==nil||open==nil||o.Side!="reclaim"||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid native reclamation scheduler")}
+ if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
+ var worker *relationalAReclaimer
+ defer func(){closeReclaimConnection(worker)}()
+ cursor:=slotLabReclaimCursor{}
+ // Authorization is small metadata work, not a row deletion page.
+ // Do not throttle it to the legacy page size of 16.
+ if limit<128{limit=128}
+ for ctx.Err()==nil{
+  task,cancel:=context.WithTimeout(ctx,timeout)
+  var e error
+  if worker==nil{worker,e=open(task)}
+  var p slotLabReclaimProgress
+  if e==nil{
+   if !worker.slotLedger{e=errors.New("native reclamation requires slot ledger")}else{
+    e=manageNativeSlots(task,worker.conn,0,0)
+    if e==nil{p,e=reclaimSlotLabPage(task,worker.conn,o,opts,&cursor,limit)}
+   }
+  }
+  deadline:=errors.Is(task.Err(),context.DeadlineExceeded);cancel()
+  if e!=nil{
+   if ctx.Err()!=nil{return nil}
+   if !reclaimRetryable(e,deadline){return e}
+   closeReclaimConnection(worker);worker=nil;cursor=slotLabReclaimCursor{}
+   fmt.Println("PATHFINDER_RETAINED_SLOT_RECLAIM retry=true")
+  }else{
+   if p.Examined>0||p.Slots>0{fmt.Printf("PATHFINDER_RETAINED_SLOT_RECLAIM examined=%d authorized=%d deferred=%d slots=%d records=%d\n",p.Examined,p.Authorized,p.Deferred,p.Slots,p.Records)}
+   if report!=nil{report(p)}
+   if p.Examined==int64(limit)&&p.Authorized>0{continue}
+  }
+  timer:=time.NewTimer(o.PollInterval)
+  select{case <-ctx.Done():timer.Stop();return nil;case <-timer.C:}
+ }
+ return nil
 }
