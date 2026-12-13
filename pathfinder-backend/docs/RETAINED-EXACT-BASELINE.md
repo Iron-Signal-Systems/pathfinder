@@ -1,0 +1,7 @@
+# Exact 6a47a042 baseline with native reclamation only
+
+Use the entire tree of 6a47a042ed12e01f288436da5088f7e98739566b, not the subsequent native-only cutover or tuning experiments. Receiver, A/B/C processing functions, dispatch, slot schema and SQL, worker scheduling, config and permissions are unchanged. All later commits remain in Git history.
+
+The only production source differences are the reclaim branch of RunRetainedStage and a dedicated native slot reclamation controller. It does not invoke the legacy row-reclaim queue, even when legacy rows exist; non-slot reclamation is refused. Existing authorization, generation leases, exact count checks, TRUNCATE and commit stay byte-for-byte as in the baseline. The native controller handles bounded pages, retries and reporting, with no legacy row deletion worker or scanner. The concurrent PostgreSQL test now invokes that actual controller, in the presence of legacy fixtures from other custody roots. A unit test rejects the legacy reclamation startup before connecting.
+
+For C220 acceptance, build both the original baseline and corrected commit. Use the exact baseline binaries for A/B/C and the corrected binary only for reclamation. Leave receiver and maintenance on their existing baseline-equivalent source. No SQL installation or database reset; current native slot epoch and role grants remain in place. The installed database differs from the historical mixed epoch, so matched sustained throughput must be measured; this source restoration alone cannot establish recovery.

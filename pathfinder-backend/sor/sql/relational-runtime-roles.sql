@@ -7,27 +7,11 @@ DO $guard$ BEGIN
  OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
  THEN RAISE EXCEPTION 'empty isolated role provisioning required'; END IF;
 END $guard$;
-\if :{?PF_REUSE_RETAINED_ROLES}
- SELECT set_config('pathfinder.reuse_retained_roles', :'PF_REUSE_RETAINED_ROLES',true);
-\else
- SELECT set_config('pathfinder.reuse_retained_roles','no',true);
-\endif
-DO $roles$
-DECLARE n text; p record;
-BEGIN
- FOREACH n IN ARRAY ARRAY['pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_reclaim_executor'] LOOP
-  SELECT * INTO p FROM pg_roles WHERE rolname=n;
-  IF FOUND THEN
-   IF current_setting('pathfinder.reuse_retained_roles')<>'I_APPROVE_EXISTING_RESTRICTED_ROLES'
-    OR p.rolsuper OR p.rolcreatedb OR p.rolcreaterole OR p.rolreplication OR p.rolbypassrls
-    OR (n='pf_retained_reclaim_executor' AND p.rolcanlogin)
-    OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=p.oid)
-   THEN RAISE EXCEPTION 'unsafe existing retained role: %',n; END IF;
-  ELSE
-   EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',n);
-  END IF;
- END LOOP;
-END $roles$;
+CREATE ROLE pf_retained_a NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE pf_retained_b NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE pf_retained_c NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE pf_retained_reclaim NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE pf_retained_reclaim_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT CONNECT ON DATABASE pathfinder_c1_clone TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim;
 GRANT TEMPORARY ON DATABASE pathfinder_c1_clone TO pf_retained_a,pf_retained_c;
 GRANT USAGE ON SCHEMA pathfinder,pathfinder_a_stage TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;

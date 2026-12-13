@@ -20,12 +20,11 @@ BEGIN
  THEN RAISE EXCEPTION 'slot schema or database identity mismatch'; END IF;
  IF mode='fixture' THEN
   IF EXISTS(SELECT 1 FROM pathfinder.sensor_batch) THEN RAISE EXCEPTION 'empty disposable slot fixture required'; END IF;
- ELSIF mode IN('I_APPROVE_ADDITIVE_PATHFINDER_SLOTS','I_APPROVE_FRESH_PATHFINDER_SLOTS') THEN
+ ELSIF mode='I_APPROVE_ADDITIVE_PATHFINDER_SLOTS' THEN
   IF (SELECT oid::text FROM pg_database WHERE datname=current_database())<>current_setting('pathfinder.slot_expected_oid')
   OR pathfinder_c_retained.retained_contract()<>current_setting('pathfinder.slot_expected_contract')
   OR EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend')
   THEN RAISE EXCEPTION 'slot upgrade identity or quiescence mismatch'; END IF;
-  IF mode='I_APPROVE_FRESH_PATHFINDER_SLOTS' AND (EXISTS(SELECT 1 FROM pathfinder.sensor_batch) OR EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion) OR EXISTS(SELECT 1 FROM pathfinder_c_retained.batch_completion)) THEN RAISE EXCEPTION 'fresh native slot epoch must be empty'; END IF;
  ELSE RAISE EXCEPTION 'explicit slot upgrade authorization required'; END IF;
  IF (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_reclaim_executor') AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))<>5
  OR NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='pathfinder.sensor_batch'::regclass AND conname='sensor_batch_retained_wire_check' AND convalidated)
@@ -334,7 +333,7 @@ END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;
-GRANT SELECT ON pathfinder_slot_lab.slot,pathfinder_slot_lab.member TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim;
+GRANT SELECT ON pathfinder_slot_lab.slot,pathfinder_slot_lab.member TO pf_retained_b,pf_retained_c,pf_retained_reclaim;
 GRANT SELECT ON pathfinder_slot_lab.roster TO pf_retained_reclaim_executor;
 GRANT SELECT,UPDATE ON pathfinder_slot_lab.slot TO pf_retained_reclaim_executor;
 GRANT SELECT,INSERT,UPDATE ON pathfinder_slot_lab.member TO pf_retained_reclaim_executor;
@@ -369,16 +368,9 @@ END $guard_legacy$;
 -- measurements. Never perform physical DDL in a running worker.
 SELECT pathfinder_slot_lab.provision(i) FROM generate_series(1,8) i;
 DO $standby$ BEGIN
- IF current_setting('pathfinder.slot_upgrade') IN('I_APPROVE_ADDITIVE_PATHFINDER_SLOTS','I_APPROVE_FRESH_PATHFINDER_SLOTS') THEN
+ IF current_setting('pathfinder.slot_upgrade')='I_APPROVE_ADDITIVE_PATHFINDER_SLOTS' THEN
   PERFORM pathfinder_slot_lab.provision(i) FROM generate_series(9,16) i;
   UPDATE pathfinder_slot_lab.slot SET enabled=false WHERE id>8;
  END IF;
 END $standby$;
 SELECT 'PATHFINDER_ADDITIVE_SLOT_SCHEMA_PASS' AS result;
-
-DO $native_only$
-BEGIN
- IF current_setting('pathfinder.slot_upgrade')='I_APPROVE_FRESH_PATHFINDER_SLOTS' THEN
-  REVOKE EXECUTE ON FUNCTION pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint) FROM pf_retained_reclaim;
- END IF;
-END $native_only$;

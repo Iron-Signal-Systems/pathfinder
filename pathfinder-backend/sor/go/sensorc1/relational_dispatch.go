@@ -33,7 +33,6 @@ type relationalDispatch struct{
  reclaim *relationalAReclaimer
  // Candidate-only routing; no production config activation yet.
  slotRouting bool
- nativeOnly bool // production runtime must never fall back to shared evidence
 }
 type relationalDispatchResult struct{Records int64;Replay bool}
 func(d *relationalDispatch)validate()error{
@@ -67,7 +66,6 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
  if meta.SensorID!=sensor.SensorID||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("dispatch sensor identity mismatch")}
  switch d.role{
  case relationalRoleA:
-  if d.nativeOnly&&d.a.slotLabTarget<=0{return zero,errors.New("native A slot target required")}
   var replay bool
   switch string(meta.Stream){
   case "wifi":replay,e=commitRelationalAWireless[w.WiFiFacts](ctx,d.a,o.ReadyRoot,key,sensor,o.WirelessRecords)
@@ -99,7 +97,6 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
     return relationalDispatchResult{Records:int64(meta.RecordCount)},nil
    }
   }
-  if d.nativeOnly{return zero,errors.New("native B requires durable slot assignment")}
   switch string(meta.Stream){
   case "wifi":e=verifyAndPublishStageWireless[w.WiFiFacts](ctx,d.b,o.ReadyRoot,o.BRoot,key,sensor,o.WirelessRecords)
   case "bluetooth_classic":e=verifyAndPublishStageWireless[w.ClassicFacts](ctx,d.b,o.ReadyRoot,o.BRoot,key,sensor,o.WirelessRecords)
@@ -122,7 +119,6 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
     return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
    }
   }
-  if d.nativeOnly{return zero,errors.New("native C requires durable slot assignment")}
   result,e:=d.c.commitAndPublish(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
   if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
  case relationalRoleReclaim:

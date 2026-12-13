@@ -1,11 +1,6 @@
 -- Read-only verification, after explicit fresh-clone schema application.
 BEGIN READ ONLY;
 SET LOCAL search_path=pg_catalog,pg_temp;
-\if :{?PF_REUSE_RETAINED_ROLES}
- SELECT set_config('pathfinder.reuse_retained_roles', :'PF_REUSE_RETAINED_ROLES',true);
-\else
- SELECT set_config('pathfinder.reuse_retained_roles','no',true);
-\endif
 DO $guard$
 BEGIN
  IF current_database()<>'pathfinder_c1_clone' OR current_user<>'postgres'
@@ -24,7 +19,7 @@ BEGIN
  OR NOT has_database_privilege('pf_retained_c',current_database(),'TEMPORARY')
  OR has_database_privilege('pf_retained_b',current_database(),'TEMPORARY')
  OR has_database_privilege('pf_retained_reclaim',current_database(),'TEMPORARY')
- OR (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_maintenance') AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR (rolcanlogin AND current_setting('pathfinder.reuse_retained_roles')<>'I_APPROVE_EXISTING_RESTRICTED_ROLES')))<>5
+ OR (SELECT count(*) FROM pg_roles WHERE rolname IN('pf_retained_a','pf_retained_b','pf_retained_c','pf_retained_reclaim','pf_retained_maintenance') AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolcanlogin))<>5
  THEN RAISE EXCEPTION 'fresh retained schema/disabled role preflight failed'; END IF;
 END $guard$;
 SELECT current_database() AS database, current_setting('server_version') AS server_version,

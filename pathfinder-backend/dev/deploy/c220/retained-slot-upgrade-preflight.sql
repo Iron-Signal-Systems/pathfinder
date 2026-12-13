@@ -4,11 +4,6 @@
 -- legacy evidence database.
 BEGIN READ ONLY;
 SET LOCAL search_path=pg_catalog,pg_temp;
-\if :{?PF_NATIVE_ONLY}
- SELECT set_config('pathfinder.native_only', :'PF_NATIVE_ONLY',true);
-\else
- SELECT set_config('pathfinder.native_only','no',true);
-\endif
 SELECT set_config('pathfinder.slot_expected_oid', :'PF_SLOT_DB_OID',true),
  set_config('pathfinder.slot_expected_contract', :'PF_SLOT_CONTRACT',true);
 DO $gate$
@@ -26,7 +21,6 @@ BEGIN
  OR EXISTS(SELECT 1 FROM pathfinder_slot_lab.slot WHERE state<>'free' OR generation<>1 OR source_records<>0 OR source_bytes<>0 OR opened_at IS NOT NULL)
  OR EXISTS(SELECT 1 FROM pathfinder_slot_lab.member)
  THEN RAISE EXCEPTION 'initial slot allocation mismatch'; END IF;
- IF current_setting('pathfinder.native_only')='yes' AND (EXISTS(SELECT 1 FROM pathfinder.sensor_batch) OR EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion) OR EXISTS(SELECT 1 FROM pathfinder_c_retained.batch_completion) OR has_function_privilege('pf_retained_reclaim','pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint)','EXECUTE')) THEN RAISE EXCEPTION 'native-only fresh epoch or ACL mismatch'; END IF;
  FOR r IN SELECT id FROM pathfinder_slot_lab.slot ORDER BY id LOOP
   ns:='pathfinder_slot_lab_'||r.id;
   SELECT count(*) INTO physical_count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace

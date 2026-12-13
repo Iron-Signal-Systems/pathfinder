@@ -1,9 +1,0 @@
-# Restore the measured native-slot performance baseline
-
-Performance reference: 6a47a042ed12e01f288436da5088f7e98739566b. The previous established-backlog C measurements included 34,264, 22,820, 28,055, 53,970 and 39,160 source records/s. These do not establish equivalent fresh-epoch performance. The identified failure was native slots not returning to A while the mixed legacy row-reclamation scheduler ran.
-
-Restore the exact native-only correction tree d86a5a2ce9c576fc7c2914075ef35a9b3b91cfea, which preserves the baseline A/B/C processing and adds native-only routing/epoch guards, independent native reclamation and its permission checks. Discard the subsequent scheduler, projection-window, binding and SQL session tuning experiments from the active tree; retain all commits in Git history. No A/B/C SQL or hot-path processing changes relative to that native-only correction. No slot size/count, configuration, database schema, custody, or retention change. The existing native-only database remains compatible.
-
-The only additional runtime change is in native reclamation: try the existing exclusive generation lease without waiting, invoke the existing checked SQL release in that transaction, and defer table-lock contention with a transaction-local 250 ms lock timeout. Other errors remain fatal. A busy slot must not block unrelated eligible slots. Existing authorization, count conservation, rollback and release-generation invariants stay intact. A regression test holds a shared generation lease and requires the release to defer without waiting for the reader.
-
-CI correctness is required before deployment; it does not establish C220 throughput. Keep the same original configuration and native slot epoch. Compare matched workload/backlog and independent stage rates before claiming performance recovery.

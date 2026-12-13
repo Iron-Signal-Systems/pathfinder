@@ -82,7 +82,7 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
     conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
     fail:=func(x error)(*relationalDispatch,error){conn.Close(context.Background());return nil,x}
     if _,x=conn.Exec(c,"SET ROLE "+pgx.Identifier{o.Role}.Sanitize());x!=nil{return fail(x)}
-    d:=&relationalDispatch{role:relationalStageRole(side),opts:opts,slotRouting:true,nativeOnly:true}
+    d:=&relationalDispatch{role:relationalStageRole(side),opts:opts,slotRouting:true}
     switch side{
     case "a":d.a,x=prepareRelationalAStage(c,conn);if x==nil{d.a.slotLabTarget=1000000}
     case "b":if _,x=conn.Exec(c,"SET default_transaction_read_only=on");x==nil{d.b,x=prepareRelationalBStage(c,conn)}
@@ -92,15 +92,16 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
    })
   }()
  }
- // Run the exact native-only controller used by the service. Prior
- // unrelated legacy fixtures must not be discovered or scheduled.
+ // Prior disposable fixtures include legacy pending originals in
+ // different custody roots. Exercise the production native-only
+ // controller: it must never enter the legacy row deletion queue.
  go func(){
-  o:=LiveOptions{Side:"reclaim",Sensor:sensor,PollInterval:time.Second}
+  o:=LiveOptions{Side:"reclaim",Sensor:sensor,Authorization:CloneWriteAuthorization,Relational:true,PollInterval:time.Second}
   results<-runNativeSlotReclaim(run,o,opts,16,45*time.Second,func(c context.Context)(*relationalAReclaimer,error){
    conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
    if _,x=conn.Exec(c,"SET ROLE pf_retained_reclaim");x!=nil{conn.Close(context.Background());return nil,x}
-   worker,x:=prepareRelationalAReclaimer(c,conn);if x!=nil{conn.Close(context.Background());return nil,x}
-   return worker,nil
+   a,x:=prepareRelationalAReclaimer(c,conn);if x!=nil{conn.Close(context.Background());return nil,x}
+   return a,nil
   },nil)
  }()
  joined:=0
