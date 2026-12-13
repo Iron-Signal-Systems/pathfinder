@@ -96,7 +96,7 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
  // different custody roots. Exercise the production native-only
  // controller: it must never enter the legacy row deletion queue.
  go func(){
-  o:=LiveOptions{Side:"reclaim",Sensor:sensor,Authorization:CloneWriteAuthorization,Relational:true,PollInterval:time.Second}
+  o:=LiveOptions{Side:"reclaim",Sensor:sensor,Authorization:CloneWriteAuthorization,Relational:true,MinWorkers:1,MaxWorkers:4,PollInterval:time.Second}
   results<-runNativeSlotReclaim(run,o,opts,16,45*time.Second,func(c context.Context)(*relationalAReclaimer,error){
    conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
    if _,x=conn.Exec(c,"SET ROLE pf_retained_reclaim");x!=nil{conn.Close(context.Background());return nil,x}

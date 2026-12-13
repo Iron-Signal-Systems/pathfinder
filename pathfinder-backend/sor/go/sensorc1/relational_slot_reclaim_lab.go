@@ -45,7 +45,10 @@ func reclaimSlotLabPass(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts re
 // Retain the cursor across passes. Missing proof on an early page
 // cannot prevent later committed originals from being considered.
 // The durable authorization ledger remains the restart checkpoint.
-func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,cursor *slotLabReclaimCursor,limit int)(p slotLabReclaimProgress,err error){
+func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,cursor *slotLabReclaimCursor,limit int)(slotLabReclaimProgress,error){
+ return reclaimSlotLabPageDispatch(ctx,conn,o,opts,cursor,limit,nil)
+}
+func reclaimSlotLabPageDispatch(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,cursor *slotLabReclaimCursor,limit int,schedule func(int,int64)error)(p slotLabReclaimProgress,err error){
  if ctx==nil||conn==nil||cursor==nil||limit<1||limit>10000||!o.validRoster(){return p,errors.New("invalid native reclaim pass")}
  at,batch:=cursor.At,cursor.Batch
  if at.IsZero(){at=time.Unix(0,0).UTC();batch="00000000-0000-0000-0000-000000000000"}
@@ -87,6 +90,7 @@ func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts re
  for rows.Next(){var i item;if e=rows.Scan(&i.slot,&i.gen);e!=nil{rows.Close();return p,e};slots=append(slots,i)}
  e=rows.Err();rows.Close();if e!=nil{return p,e}
  for _,i:=range slots{
+  if schedule!=nil{if e=schedule(i.slot,i.gen);e!=nil{return p,e};continue}
   var n int64
   if e=conn.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",i.slot,i.gen).Scan(&n);e!=nil{return p,e}
   if n<1{return p,errors.New("invalid native reclaimed count")}
@@ -95,13 +99,16 @@ func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts re
  return p,nil
 }
 
-// The retained reclamation service has one native controller, with no
-// legacy page, worker pool or row deletion in its runtime call graph.
-// All authorizations and releases retain their existing proof gates.
+// One native discovery controller owns authorization and slot management.
+// Bounded adaptive workers release distinct slot generations independently.
+// No legacy row deletion queue is reachable from the runtime.
 func runNativeSlotReclaim(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,limit int,timeout time.Duration,open reclaimConnectionFactory,report func(slotLabReclaimProgress))error{
  if ctx==nil||open==nil||o.Side!="reclaim"||o.Authorization!=CloneWriteAuthorization||!o.Relational||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid native reclamation scheduler")}
  if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
- if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
+ minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
+ if !valid||maxWorkers>4{return errors.New("native reclamation requires 1 to 4 workers")}
+ releases:=newNativeReleasePool(ctx,minWorkers,maxWorkers,timeout,open)
+ defer releases.pool.close()
  var worker *relationalAReclaimer
  defer func(){closeReclaimConnection(worker)}()
  cursor:=slotLabReclaimCursor{}
@@ -109,17 +116,21 @@ func runNativeSlotReclaim(ctx context.Context,o LiveOptions,opts relationalDispa
  // Do not throttle it to the legacy page size of 16.
  if limit<128{limit=128}
  for ctx.Err()==nil{
-  task,cancel:=context.WithTimeout(ctx,timeout)
+  if releases.pool.ctx.Err()!=nil{return context.Cause(releases.pool.ctx)}
+  task,cancel:=context.WithTimeout(releases.pool.ctx,timeout)
   var e error
   if worker==nil{worker,e=open(task)}
   var p slotLabReclaimProgress
   if e==nil{
    if !worker.slotLedger{e=errors.New("native reclamation requires slot ledger")}else{
     e=manageNativeSlots(task,worker.conn,0,0)
-    if e==nil{p,e=reclaimSlotLabPage(task,worker.conn,o,opts,&cursor,limit)}
+    if e==nil{p,e=reclaimSlotLabPageDispatch(task,worker.conn,o,opts,&cursor,limit,releases.submit)}
    }
   }
   deadline:=errors.Is(task.Err(),context.DeadlineExceeded);cancel()
+  if releases.pool.ctx.Err()!=nil{if ctx.Err()!=nil{return nil};return context.Cause(releases.pool.ctx)}
+  released:=releases.take()
+  p.Slots+=released.Slots;p.Records+=released.Records;p.Deferred+=released.Deferred
   if e!=nil{
    if ctx.Err()!=nil{return nil}
    if !reclaimRetryable(e,deadline){return e}
@@ -131,7 +142,7 @@ func runNativeSlotReclaim(ctx context.Context,o LiveOptions,opts relationalDispa
    if p.Examined==int64(limit)&&p.Authorized>0{continue}
   }
   timer:=time.NewTimer(o.PollInterval)
-  select{case <-ctx.Done():timer.Stop();return nil;case <-timer.C:}
+  select{case <-releases.pool.ctx.Done():timer.Stop();if ctx.Err()!=nil{return nil};return context.Cause(releases.pool.ctx);case <-timer.C:}
  }
  return nil
 }
