@@ -26,12 +26,14 @@ func TestSlotLabSchemaAllowlist(t *testing.T){
 func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin *pgx.Conn,contract string,sensor LiveSensor,in terminalLifecycleInput){
  t.Helper()
  ac,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer ac.Close(context.Background())
+ if _,e=ac.Exec(ctx,"SET ROLE pf_retained_a");e!=nil{t.Fatal(e)}
  a,e:=prepareRelationalAStage(ctx,ac);if e!=nil{t.Fatal(e)}
  a.slotLabTarget=1000000
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
  if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  b,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
  cc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer cc.Close(context.Background())
+ if _,e=cc.Exec(ctx,"SET ROLE pf_retained_c");e!=nil{t.Fatal(e)}
  c,e:=prepareRelationalCStage(ctx,cc);if e!=nil{t.Fatal(e)}
  ready,broot,croot:=t.TempDir(),t.TempDir(),t.TempDir()
  for _,p:=range []string{ready,broot,croot}{if e=os.Chmod(p,0750);e!=nil{t.Fatal(e)}}
@@ -89,8 +91,19 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if proof.CorrelationDisposition!=expected{t.Fatal("native conservation",proof.CorrelationDisposition,expected)}
  if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
- progress,e:=reclaimSlotLabPass(ctx,admin,LiveOptions{Side:"reclaim",Sensor:sensor},opts,128)
+ progress,e:=reclaimSlotLabPass(ctx,rc,LiveOptions{Side:"reclaim",Sensor:sensor},opts,128)
  if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
+ // Verify the real runtime roles have no direct release or ledger writes.
+ for _,role:=range []string{"pf_retained_a","pf_retained_b","pf_retained_c","pf_retained_reclaim"}{
+  var denied bool
+  if e=admin.QueryRow(ctx,`SELECT NOT has_table_privilege($1,'pathfinder_slot_lab.member','INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT has_table_privilege($1,'pathfinder_slot_lab_1.sensor_observation','DELETE,TRUNCATE')
+   AND NOT has_schema_privilege($1,'pathfinder_slot_lab_1','CREATE')
+   AND NOT has_function_privilege($1,'pathfinder_slot_lab.provision(integer)','EXECUTE')
+   AND NOT has_function_privilege($1,'pathfinder_slot_lab.manage(integer,bigint,bigint,interval,bigint,bigint)','EXECUTE')
+   AND (has_function_privilege($1,'pathfinder_slot_lab.reclaim(integer,bigint)','EXECUTE')=($1='pf_retained_reclaim'))
+   AND (has_function_privilege($1,'pathfinder_slot_lab.reserve_native(uuid,text,bigint)','EXECUTE')=($1='pf_retained_a'))`,role).Scan(&denied);e!=nil||!denied{t.Fatal("slot role boundary",role,denied,e)}
+ }
  var pinSettled bool
  if e=admin.QueryRow(ctx,"SELECT a.reclaimed_at IS NOT NULL AND a.reclaimed_at=m.reclaimed_at FROM pathfinder_a_stage.batch_completion a JOIN pathfinder_slot_lab.member m USING(batch_id) WHERE a.batch_id=$1::uuid",id).Scan(&pinSettled);e!=nil||!pinSettled{t.Fatal("native shared checkpoint",pinSettled,e)}
  // Existing independent owner proof GC must now recognize the exact

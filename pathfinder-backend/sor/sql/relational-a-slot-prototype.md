@@ -45,3 +45,7 @@ The existing dispatch can now resolve a native slot from immutable batch identit
 ## Native reclamation pass
 
 The proof authorization bridge now lives in the candidate runtime code. A bounded controller pass discovers C-completed native originals, defers missing C publications, validates exact custody and B/C pins, commits each authorization, then releases only sealed fully authorized native generations. Authorization and release are separate transactions; no source payload decode or row-by-row evidence deletion. All-family fixtures now exercise this pass. It is not yet activated by the service; bounded fair discovery across deferred pages, least-privilege SQL grants and service controller integration remain required.
+
+## Restricted role acceptance
+
+The seven-family slot fixture now runs A, B, C and reclamation through their actual retained roles. A can use only the bounded native reservation wrapper and insert typed slot rows. B has SELECT only. C has SELECT and execution of the source-specialized merge functions, but no slot writes. The existing NOLOGIN reclaim executor owns the checked authorize/release functions and has fixed-table TRUNCATE privileges; the login role has neither raw TRUNCATE nor ledger writes. Provision/manage remain administrator-only. The fixture checks denied privileges across all four roles. This remains lab DDL, not a production migration.

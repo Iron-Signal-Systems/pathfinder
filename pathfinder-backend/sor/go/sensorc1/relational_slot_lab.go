@@ -45,7 +45,7 @@ func validSlotLabSchema(schema string)bool{
 }
 func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)(string,error){
  var slot int;var generation int64
- if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve($1::uuid,$2,$3,true)",batch,pin,target).Scan(&slot,&generation);e!=nil{return "",e}
+ if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,target).Scan(&slot,&generation);e!=nil{return "",e}
  return slotLabSchema(slot,generation)
 }
 

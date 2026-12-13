@@ -102,10 +102,14 @@ BEGIN
   END LOOP;
   EXECUTE body;
   EXECUTE format('REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC',ns,signature);
+  EXECUTE format('GRANT EXECUTE ON FUNCTION %I.%s TO pf_retained_c',ns,signature);
  END LOOP;
- -- The B test runs with the actual read-only B role.
- EXECUTE format('GRANT USAGE ON SCHEMA %I TO pf_retained_b',ns);
- EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO pf_retained_b',ns);
+ -- Runtime roles cannot create or own any slot object. The existing
+ -- NOLOGIN executor alone can truncate the fixed FK island.
+ EXECUTE format('GRANT USAGE ON SCHEMA %I TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim_executor',ns);
+ EXECUTE format('GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA %I TO pf_retained_a',ns);
+ EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO pf_retained_b,pf_retained_c',ns);
+ EXECUTE format('GRANT SELECT,TRUNCATE ON ALL TABLES IN SCHEMA %I TO pf_retained_reclaim_executor',ns);
 END $f$;
 -- Caller owns this transaction through COPY and ledger commit. One
 -- allocator locks the slot row; no split original and no over-capacity.
@@ -127,6 +131,15 @@ BEGIN
  UPDATE pathfinder_slot_lab.slot x SET state='open',source_records=x.source_records+b.record_count,source_bytes=x.source_bytes+b.payload_bytes,
  opened_at=coalesce(x.opened_at,clock_timestamp()) WHERE x.id=s.id;
  RETURN QUERY SELECT s.id,s.generation;
+END $f$;
+-- Only this wrapper is callable by A. Native ownership cannot be
+-- switched off by a runtime caller. Limits remain bounded in the lab.
+CREATE FUNCTION pathfinder_slot_lab.reserve_native(p_batch uuid,p_pin text,p_target bigint)
+RETURNS TABLE(slot_id integer,generation bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+BEGIN
+ IF p_target IS NULL OR p_target NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'invalid native slot target'; END IF;
+ RETURN QUERY SELECT * FROM pathfinder_slot_lab.reserve(p_batch,p_pin,p_target,true,1073741824);
 END $f$;
 CREATE FUNCTION pathfinder_slot_lab.seal(p_id integer,p_gen bigint) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$
@@ -256,10 +269,23 @@ BEGIN
 END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
-GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_b;
-GRANT SELECT ON pathfinder_slot_lab.slot,pathfinder_slot_lab.member TO pf_retained_b;
-GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_c,pf_retained_reclaim;
-GRANT SELECT ON pathfinder_slot_lab.member TO pf_retained_c,pf_retained_reclaim;
+GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;
+GRANT SELECT ON pathfinder_slot_lab.slot,pathfinder_slot_lab.member TO pf_retained_b,pf_retained_c,pf_retained_reclaim;
+GRANT SELECT ON pathfinder_slot_lab.roster TO pf_retained_reclaim_executor;
+GRANT SELECT,UPDATE ON pathfinder_slot_lab.slot TO pf_retained_reclaim_executor;
+GRANT SELECT,INSERT,UPDATE ON pathfinder_slot_lab.member TO pf_retained_reclaim_executor;
+GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve(uuid,text,bigint,boolean,bigint) TO pf_retained_reclaim_executor;
+-- Transfer only the three checked operations. The provision/manage
+-- functions remain administrator-only; no login can invoke dynamic DDL.
+GRANT CREATE ON SCHEMA pathfinder_slot_lab TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) OWNER TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) OWNER TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) OWNER TO pf_retained_reclaim_executor;
+REVOKE CREATE ON SCHEMA pathfinder_slot_lab FROM pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) SECURITY DEFINER;
+ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) SECURITY DEFINER;
+GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) TO pf_retained_a;
+GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text),pathfinder_slot_lab.reclaim(integer,bigint) TO pf_retained_reclaim;
 -- Lab-only defense in depth: legacy SQL must reject pending native rows
 -- even if invoked without the Go scheduler's discovery filter.
 GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_reclaim_executor;
