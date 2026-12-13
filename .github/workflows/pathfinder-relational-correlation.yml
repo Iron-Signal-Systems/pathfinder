@@ -83,8 +83,13 @@ jobs:
           contract=$(pg -Atc 'SELECT pathfinder_c_retained.retained_contract()')
           { echo 'BEGIN;'; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-before.sql pathfinder-backend/sor/sql/relational-a-slot-prototype.sql pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-after.sql; echo 'ROLLBACK;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
           pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
-          # Install the empty lab for the real service/proof regression.
-          pg -1 -f - < pathfinder-backend/sor/sql/relational-a-slot-prototype.sql
+          # Exercise the exact packaged read-only gate after a committed
+          # upgrade on a disposable DB, then use the normal isolated lab
+          # for lifecycle tests. The gate itself must never mutate state.
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; echo 'COMMIT;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
+          pg -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f - < pathfinder-backend/dev/deploy/c220/retained-slot-upgrade-preflight.sql
+          # Keep the 16-slot schema installed; runtime fixtures disable
+          # free slots explicitly before testing capacity activation.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
