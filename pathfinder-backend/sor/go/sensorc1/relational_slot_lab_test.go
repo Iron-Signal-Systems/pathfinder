@@ -2,36 +2,15 @@ package sensorc1
 
 import (
  "context"
- "errors"
  "os"
  "time"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
- "strings"
  "testing"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
 )
-
-// Lab bridge only. Authorization uses the same exact receiver receipt,
-// independent B proof, C publication and committed SQL conservation as
-// the deployed reclaimer. No runtime grants or slot routing exist yet.
-// The caller must hold the original and slot generation through commit.
-func authorizeSlotLab(ctx context.Context,tx pgx.Tx,opts relationalDispatchOptions,key string,sensor LiveSensor,slot int,generation int64)error{
- if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
- meta,e:=readReclaimReceipt(opts.ReadyRoot,key);if e!=nil{return e}
- if meta.SensorID!=sensor.SensorID||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return errors.New("slot receipt identity mismatch")}
- b,e:=sensoringest.ReadCorrelationVerificationProof(opts.BRoot,key,meta);if e!=nil{return e}
- c,e:=sensoringest.ReadCorrelationCompletion(opts.CRoot,key,meta,opts.Contract);if e!=nil{return e}
- pin:=strings.TrimSuffix(string(b),"\n")
- id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
- if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{{SensorUUID:sensor.SensorUUID,Stream:string(meta.Stream),WireBatchID:meta.BatchID,BatchUUID:id}});e!=nil{return e}
- d,e:=readCommittedDisposition(ctx,tx,meta,key,opts.Contract,sensor,pin,id);if e!=nil{return e}
- if d!=c.CorrelationDisposition{return errors.New("slot C proof differs from durable SQL")}
- _,e=tx.Exec(ctx,"SELECT pathfinder_slot_lab.authorize($1::uuid,$2,$3,$4)",id,slot,generation,pin)
- return e
-}
 
 // The existing acceptance test runs the real A/B/C lifecycle. Mirror
 // its exact typed observation and DNS children into a lab slot solely

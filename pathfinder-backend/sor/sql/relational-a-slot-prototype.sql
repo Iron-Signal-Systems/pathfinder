@@ -53,6 +53,7 @@ CREATE TABLE pathfinder_slot_lab.member (
  CHECK(reclaimed_at IS NULL OR authorized_at IS NOT NULL)
 );
 CREATE INDEX slot_member_generation ON pathfinder_slot_lab.member(slot_id,generation);
+CREATE INDEX slot_member_pending_authorization ON pathfinder_slot_lab.member(batch_id) WHERE native AND authorized_at IS NULL AND reclaimed_at IS NULL;
 -- Provision only under the lab administrator, never from evidence input.
 CREATE FUNCTION pathfinder_slot_lab.provision(p_id integer) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $f$

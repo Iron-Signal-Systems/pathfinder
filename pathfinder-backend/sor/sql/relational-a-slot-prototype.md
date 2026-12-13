@@ -41,3 +41,7 @@ Reserve accounts for immutable source payload bytes as well as records. A separa
 ## Shared dispatch and legacy coexistence
 
 The existing dispatch can now resolve a native slot from immutable batch identity and receipt pin, instead of accepting a caller-provided slot. B and C use the normal dispatcher in the all-family fixture; no native assignment routes to the existing shared A path. Legacy row-reclamation discovery excludes native assignments; both its Go transaction and lab SQL reject pending native deletion. Old databases without a lab schema retain the old query. The slot routing switch is internal only. Native release scheduling, least-privilege provisioning, explicit config, deployment migration and benchmark gates remain outstanding.
+
+## Native reclamation pass
+
+The proof authorization bridge now lives in the candidate runtime code. A bounded controller pass discovers C-completed native originals, defers missing C publications, validates exact custody and B/C pins, commits each authorization, then releases only sealed fully authorized native generations. Authorization and release are separate transactions; no source payload decode or row-by-row evidence deletion. All-family fixtures now exercise this pass. It is not yet activated by the service; bounded fair discovery across deferred pages, least-privilege SQL grants and service controller integration remain required.

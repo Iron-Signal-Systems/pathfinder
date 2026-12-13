@@ -89,11 +89,8 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if proof.CorrelationDisposition!=expected{t.Fatal("native conservation",proof.CorrelationDisposition,expected)}
  if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
- tx,e:=admin.Begin(ctx);if e!=nil{t.Fatal(e)};defer tx.Rollback(context.Background())
- if e=authorizeSlotLab(ctx,tx,opts,key,sensor,slot,gen);e!=nil{t.Fatal(e)}
- var removed int64
- if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=int64(count){t.Fatal("native reclaim",removed,e)}
- if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
+ progress,e:=reclaimSlotLabPass(ctx,admin,LiveOptions{Side:"reclaim",Sensor:sensor},opts,128)
+ if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
  var pinSettled bool
  if e=admin.QueryRow(ctx,"SELECT a.reclaimed_at IS NOT NULL AND a.reclaimed_at=m.reclaimed_at FROM pathfinder_a_stage.batch_completion a JOIN pathfinder_slot_lab.member m USING(batch_id) WHERE a.batch_id=$1::uuid",id).Scan(&pinSettled);e!=nil||!pinSettled{t.Fatal("native shared checkpoint",pinSettled,e)}
  // Existing independent owner proof GC must now recognize the exact
