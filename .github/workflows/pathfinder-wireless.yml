@@ -58,6 +58,7 @@ jobs:
           GOWORK=off go test -race ./internal/sender -run '^(TestReserveUploadPort|TestRegisteredUploadCloseOnce|TestRegisteredUploadRejectsAmbiguousEndpoints)$'
           GOWORK=off go test -race -count=5 ./internal/sender -run '^TestLocalUploadRegistration'
           GOWORK=off go test ./cmd/pathfinder-sensor ./cmd/pathfinder-sender
+          GOWORK=off go test -race ./internal/sender
           GOWORK=off go test -race ./internal/sender -run '^(TestWirelessLocalCustody|TestWirelessContainerAdmission)$'
           GOWORK=off go test -race ./internal/radio/bluez
           GOWORK=off go vet ./internal/radio/bluez
@@ -80,6 +81,12 @@ jobs:
           cd "$RUNNER_TEMP/c220-authority/pathfinder-backend/receiver/go"
           PATHFINDER_EXPECT_CACHE_REJECT=1 GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
           cp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" "$RUNNER_TEMP/c220-authority/pathfinder-framework/go/wire/wirelessv1/validate.go"
+          GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
+          # Prove the actual corrected retained backend, not only a validator overlay.
+          git -C "$GITHUB_WORKSPACE" fetch origin 83e12e2169eb0413f68ffc54ba0037cf9d8df6d5
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$RUNNER_TEMP/retained-authority" 83e12e2169eb0413f68ffc54ba0037cf9d8df6d5
+          cp "$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/canonical_receiver_fixture_test.go.txt" "$RUNNER_TEMP/retained-authority/pathfinder-backend/receiver/go/sensoringest/pi_canonical_fixture_test.go"
+          cd "$RUNNER_TEMP/retained-authority/pathfinder-backend/receiver/go"
           GOWORK=off go test -count=1 ./sensoringest -run '^TestPiCanonicalSenderFixture$'
       - name: Build and validate source-pinned managed Pi wireless package
         run: |
