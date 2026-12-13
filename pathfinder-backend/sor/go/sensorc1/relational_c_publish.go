@@ -32,6 +32,9 @@ func(c *relationalCStage)publishCommitted(ctx context.Context,dir,broot,croot,ke
 }
 
 func(c *relationalCStage)commitAndPublish(ctx context.Context,dir,broot,croot,key,contract string,sensor LiveSensor)(relationalCResult,error){
+ return c.commitAndPublishInSlot(ctx,dir,broot,croot,key,contract,sensor,0,0)
+}
+func(c *relationalCStage)commitAndPublishInSlot(ctx context.Context,dir,broot,croot,key,contract string,sensor LiveSensor,slot int,generation int64)(relationalCResult,error){
  // Check configured epoch before processing; unknown contract cannot
  // create data or authorize cleanup.
  if e:=sensoringest.CheckCorrelationPublicationRoots(dir,broot,croot,contract);e!=nil{return relationalCResult{},e}
@@ -39,7 +42,7 @@ func(c *relationalCStage)commitAndPublish(ctx context.Context,dir,broot,croot,ke
  var actual string
  if e:=c.conn.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&actual);e!=nil{return relationalCResult{},e}
  if actual!=contract{return relationalCResult{},errors.New("C contract mismatch")}
- result,e:=c.commit(ctx,dir,broot,key,sensor);if e!=nil{return result,e}
+ result,e:=c.commitInSlot(ctx,dir,broot,key,sensor,slot,generation);if e!=nil{return result,e}
  // Failure here leaves durable C data and original custody intact.
  // Retry publication against committed coverage.
  if e=c.publishCommitted(ctx,dir,broot,croot,key,contract,sensor);e!=nil{return result,fmt.Errorf("C committed publication key=%s sensor=%s: %w",key,sensor.SensorID,e)}

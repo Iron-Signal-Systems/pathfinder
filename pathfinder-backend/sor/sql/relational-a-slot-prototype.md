@@ -37,3 +37,7 @@ All seven native lifecycle subtests passed, but the following populated-retentio
 ## Bounded manager prototype
 
 Reserve accounts for immutable source payload bytes as well as records. A separate serialized manager pass seals open generations by record limit, source-byte limit, age, or inability to fit a waiting original. It skips currently locked A writers, grows by at most one physical slot per pass when no eligible capacity remains, and reports blocked at the configured ceiling (8–32). No table-drop shrink path. Fixture verifies eight-to-nine growth and capped backpressure. Source bytes are not a physical PostgreSQL storage ceiling; actual heap/index/WAL measurement, independent controller integration, and family fairness remain required.
+
+## Shared dispatch and legacy coexistence
+
+The existing dispatch can now resolve a native slot from immutable batch identity and receipt pin, instead of accepting a caller-provided slot. B and C use the normal dispatcher in the all-family fixture; no native assignment routes to the existing shared A path. Legacy row-reclamation discovery excludes native assignments; both its Go transaction and lab SQL reject pending native deletion. Old databases without a lab schema retain the old query. The slot routing switch is internal only. Native release scheduling, least-privilege provisioning, explicit config, deployment migration and benchmark gates remain outstanding.

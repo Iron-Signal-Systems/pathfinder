@@ -8,6 +8,8 @@ import (
  "strings"
  "time"
  "github.com/jackc/pgx/v5"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
 // Internal candidate helpers only: no production config or activation.
@@ -45,4 +47,21 @@ func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)
  var slot int;var generation int64
  if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve($1::uuid,$2,$3,true)",batch,pin,target).Scan(&slot,&generation);e!=nil{return "",e}
  return slotLabSchema(slot,generation)
+}
+
+// A durable assignment, not a caller-provided schema. No assignment
+// means legacy staging; an already released native original never routes
+// back to a reused slot.
+type slotLabAssignment struct{slot int;generation int64;released bool}
+func lookupSlotLab(ctx context.Context,conn *pgx.Conn,meta sensoringest.ReadyReceipt,sensor LiveSensor)(slotLabAssignment,error){
+ var a slotLabAssignment
+ proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return a,e}
+ id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
+ var pin string;var count int64
+ e=conn.QueryRow(ctx,"SELECT slot_id,generation,reclaimed_at IS NOT NULL,receipt_proof,source_records FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid AND native",id).Scan(&a.slot,&a.generation,&a.released,&pin,&count)
+ if errors.Is(e,pgx.ErrNoRows){return slotLabAssignment{},nil}
+ if e!=nil{return slotLabAssignment{},e}
+ if pin!=strings.TrimSuffix(string(proof),"\n")||count!=int64(meta.RecordCount){return slotLabAssignment{},errors.New("slot assignment receipt conflict")}
+ if _,e=slotLabSchema(a.slot,a.generation);e!=nil{return slotLabAssignment{},e}
+ return a,nil
 }

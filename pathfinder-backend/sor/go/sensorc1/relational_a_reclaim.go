@@ -9,14 +9,20 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
 )
-type relationalAReclaimer struct{conn *pgx.Conn}
+type relationalAReclaimer struct{conn *pgx.Conn;slotLedger bool}
 type relationalAReclaimResult struct{Removed int64;Replay bool}
 func prepareRelationalAReclaimer(ctx context.Context,conn *pgx.Conn)(*relationalAReclaimer,error){
  if ctx==nil||conn==nil{return nil,errors.New("missing A reclaimer")}
  var safe bool
  if e:=conn.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('synchronous_commit')='on'").Scan(&safe);e!=nil{return nil,e}
  if !safe{return nil,errors.New("isolated durable A reclamation required")}
- return &relationalAReclaimer{conn:conn},nil
+ var slots bool
+ if e:=conn.QueryRow(ctx,"SELECT to_regnamespace('pathfinder_slot_lab') IS NOT NULL").Scan(&slots);e!=nil{return nil,e}
+ if slots{
+  var readable bool
+  if e:=conn.QueryRow(ctx,"SELECT has_table_privilege(current_user,'pathfinder_slot_lab.member','SELECT')").Scan(&readable);e!=nil||!readable{return nil,errors.New("slot ledger present but inaccessible to legacy reclaimer")}
+ }
+ return &relationalAReclaimer{conn:conn,slotLedger:slots},nil
 }
 func readReclaimReceipt(dir,key string)(sensoringest.ReadyReceipt,error){
  r,e:=sensoringest.ReadReadyReceipt(dir,key)
@@ -41,6 +47,11 @@ func(a *relationalAReclaimer)reclaim(ctx context.Context,dir,broot,croot,key,con
  plan:=sensorsor.BatchSQL{SensorUUID:sensor.SensorUUID,Stream:string(meta.Stream),WireBatchID:meta.BatchID,BatchUUID:batch}
  tx,e:=a.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return zero,e};defer tx.Rollback(context.Background())
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return zero,e}
+ if a.slotLedger{
+  var nativePending bool
+  if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid AND native AND reclaimed_at IS NULL)",batch).Scan(&nativePending);e!=nil{return zero,e}
+  if nativePending{return zero,errors.New("slot-owned original requires slot reclamation")}
+ }
  disposition,e:=readCommittedDisposition(ctx,tx,meta,key,contract,sensor,pin,batch);if e!=nil{return zero,e}
  if disposition!=cproof.CorrelationDisposition{return zero,errors.New("A reclamation C proof differs from SQL")}
  var result relationalAReclaimResult

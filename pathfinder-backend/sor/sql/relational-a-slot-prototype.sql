@@ -257,5 +257,19 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_b;
 GRANT SELECT ON pathfinder_slot_lab.slot,pathfinder_slot_lab.member TO pf_retained_b;
+GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_c,pf_retained_reclaim;
+GRANT SELECT ON pathfinder_slot_lab.member TO pf_retained_c,pf_retained_reclaim;
+-- Lab-only defense in depth: legacy SQL must reject pending native rows
+-- even if invoked without the Go scheduler's discovery filter.
+GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_reclaim_executor;
+GRANT SELECT ON pathfinder_slot_lab.member TO pf_retained_reclaim_executor;
+DO $guard_legacy$
+DECLARE ddl text; anchor text:=' IF a.reclaimed_at IS NOT NULL THEN RETURN QUERY SELECT 0::bigint,true; RETURN; END IF;';
+BEGIN
+ ddl:=pg_get_functiondef('pathfinder_a_stage.reclaim_committed(uuid,text,text,bigint,bigint,bigint,bigint,bigint,bigint)'::regprocedure);
+ IF strpos(ddl,anchor)=0 THEN RAISE EXCEPTION 'legacy reclaim function drift'; END IF;
+ ddl:=replace(ddl,anchor,anchor||E'\n IF EXISTS(SELECT 1 FROM pathfinder_slot_lab.member WHERE batch_id=p_batch AND native AND reclaimed_at IS NULL) THEN RAISE EXCEPTION ''slot-owned original requires slot reclamation''; END IF;');
+ EXECUTE ddl;
+END $guard_legacy$;
 -- Initial 8 physical slots; up to 32 can be provisioned by the lab admin.
 SELECT pathfinder_slot_lab.provision(i) FROM generate_series(1,8) i;

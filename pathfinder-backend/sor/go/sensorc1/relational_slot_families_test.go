@@ -65,12 +65,24 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
   }
  }
  if _,e=verify(gen+1);e==nil{t.Fatal("stale B generation")}
- meta,e:=verify(gen);if e!=nil{t.Fatal("native B",e)}
- if e=publishStageB(ctx,ready,broot,key,meta);e!=nil{t.Fatal(e)}
+ db:=relationalDispatch{role:relationalRoleB,opts:opts,b:b,slotRouting:true}
+ if p,x:=db.process(ctx,key,sensor);x!=nil||p.Records!=int64(count){t.Fatal("native B dispatch",p,x)}
+ meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("stale C generation")}
- if p,x:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);x!=nil||p.Summarized+p.Individual+p.Expired!=int64(count){t.Fatal("native C",p,x)}
- if p,x:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
- if e=c.publishCommitted(ctx,ready,broot,croot,key,contract,sensor);e!=nil{t.Fatal(e)}
+ dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c,slotRouting:true}
+ if p,x:=dc.process(ctx,key,sensor);x!=nil||p.Records!=int64(count){t.Fatal("native C dispatch",p,x)}
+ if p,x:=dc.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
+ // Native pending work must not enter the adaptive legacy row queue.
+ rc,x:=pgx.Connect(ctx,dsn);if x!=nil{t.Fatal(x)};defer rc.Close(context.Background())
+ if _,x=rc.Exec(ctx,"SET ROLE pf_retained_reclaim");x!=nil{t.Fatal(x)}
+ legacyReclaim,x:=prepareRelationalAReclaimer(ctx,rc);if x!=nil{t.Fatal(x)}
+ cursor:=relationalReclaimCursor{}
+ for{
+  page,x:=legacyReclaim.reclaimPage(ctx,&cursor,128);if x!=nil{t.Fatal(x)}
+  for _,item:=range page{if item.batch==id{t.Fatal("native original in legacy row queue")}}
+  if len(page)<128{break};last:=page[len(page)-1];cursor=relationalReclaimCursor{At:last.at,Batch:last.batch}
+ }
+ if _,x=legacyReclaim.reclaim(ctx,ready,broot,croot,key,contract,sensor);x==nil||x.Error()!="slot-owned original requires slot reclamation"{t.Fatal("legacy reclaimer did not refuse native batch",x)}
  proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil{t.Fatal(e)}
  expected:=sensoringest.CorrelationDisposition{ExpiredRecords:int64(bytes.Count(in.old,[]byte{'\n'}))}
  if in.individual{expected.IndividualRecords=1}else if in.reports{expected.SummarizedRecords=1;expected.SourceReports=140;expected.RetainedReports=40;expected.ExpiredReports=100}else{expected.IndividualRecords=1;expected.SummarizedRecords=1}
