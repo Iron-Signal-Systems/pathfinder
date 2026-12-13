@@ -1,0 +1,88 @@
+package sensorc1
+
+import (
+ "bytes"
+ "context"
+ "crypto/sha256"
+ "encoding/hex"
+ "os"
+ "testing"
+
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
+ "github.com/jackc/pgx/v5"
+)
+
+func TestSlotLabSchemaAllowlist(t *testing.T){
+ for _,s:=range []string{"pathfinder_slot_lab_1","pathfinder_slot_lab_32"}{if !validSlotLabSchema(s){t.Fatal(s)}}
+ for _,s:=range []string{"pathfinder","pathfinder_a_stage","pathfinder_slot_lab_0","pathfinder_slot_lab_33","pathfinder_slot_lab_01","pathfinder_slot_lab_+1","pathfinder_slot_lab_1;DROP TABLE x"}{if validSlotLabSchema(s){t.Fatal(s)}}
+}
+
+// Reuse the exact seven-family mixed-age terminal fixtures, including
+// nested child rows and wireless report counts. New original identities
+// keep native coverage independent from the preceding legacy tests.
+func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin *pgx.Conn,contract string,sensor LiveSensor,in terminalLifecycleInput){
+ t.Helper()
+ ac,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer ac.Close(context.Background())
+ a,e:=prepareRelationalAStage(ctx,ac);if e!=nil{t.Fatal(e)}
+ a.slotLabTarget=1000000
+ bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
+ if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
+ b,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
+ cc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer cc.Close(context.Background())
+ c,e:=prepareRelationalCStage(ctx,cc);if e!=nil{t.Fatal(e)}
+ ready,broot,croot:=t.TempDir(),t.TempDir(),t.TempDir()
+ for _,p:=range []string{ready,broot,croot}{if e=os.Chmod(p,0750);e!=nil{t.Fatal(e)}}
+ store,e:=sensoringest.OpenReadyCustodyV7Wireless(ready);if e!=nil{t.Fatal(e)}
+ if e=store.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:broot,CRoot:croot,ContractSHA256:contract});e!=nil{t.Fatal(e)}
+ payload:=append(append([]byte(nil),in.old...),in.current...)
+ batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:in.stream,SchemaVersion:in.version,BatchID:"native-slot-terminal-"+string(in.stream),Payload:payload}
+ count:=bytes.Count(payload,[]byte{'\n'})
+ if !in.reports&&in.stream!=sensoringest.Observations{
+  if _,e=store.Preserve(batch);e!=nil{t.Fatal(e)}
+ }else{
+  sum:=sha256.Sum256(payload);h:=hex.EncodeToString(sum[:])
+  desc:=bulk.Descriptor{SensorID:sensor.SensorID,Stream:string(in.stream),SchemaVersion:in.version,BatchID:batch.BatchID,PayloadSHA256:h,PayloadBytes:len(payload),RecordCount:count,Encoding:"identity",EncodedSHA256:h,EncodedBytes:len(payload)}
+  p,x:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{desc}},bulk.MaxWireBytes);if x!=nil{t.Fatal(x)}
+  if _,e=store.PreserveBulk(ctx,bytes.NewReader(payload),p);e!=nil{t.Fatal(e)}
+ }
+ key,e:=sensoringest.ReadyKey(sensor.SensorID,in.stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ opts:=relationalDispatchOptions{ReadyRoot:ready,BRoot:broot,CRoot:croot,Contract:contract,MaxRecords:1,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}
+ da:=relationalDispatch{role:relationalRoleA,opts:opts,a:a}
+ if p,x:=da.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||p.Replay{t.Fatal("native A",p,x)}
+ if p,x:=da.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native A replay",p,x)}
+ id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
+ var slot int;var gen int64;var legacy int64
+ if e=admin.QueryRow(ctx,"SELECT slot_id,generation,(SELECT count(*) FROM pathfinder_a_stage."+in.aParent+" WHERE batch_id=$1::uuid) FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id).Scan(&slot,&gen,&legacy);e!=nil||legacy!=0{t.Fatal("slot assignment",slot,gen,legacy,e)}
+ verify:=func(g int64)(sensoringest.ReadyReceipt,error){
+  switch in.stream{
+  case "wifi":return verifyRelationalBWirelessInSlot[w.WiFiFacts](ctx,b,ready,key,sensor,1,slot,g)
+  case "bluetooth_classic":return verifyRelationalBWirelessInSlot[w.ClassicFacts](ctx,b,ready,key,sensor,1,slot,g)
+  case "bluetooth_le":return verifyRelationalBWirelessInSlot[w.LEFacts](ctx,b,ready,key,sensor,1,slot,g)
+  default:return b.verifyInSlot(ctx,ready,key,sensor,1,liveProjectionSourceBytes,slot,g)
+  }
+ }
+ if _,e=verify(gen+1);e==nil{t.Fatal("stale B generation")}
+ meta,e:=verify(gen);if e!=nil{t.Fatal("native B",e)}
+ if e=publishStageB(ctx,ready,broot,key,meta);e!=nil{t.Fatal(e)}
+ if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("stale C generation")}
+ if p,x:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);x!=nil||p.Summarized+p.Individual+p.Expired!=int64(count){t.Fatal("native C",p,x)}
+ if p,x:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
+ if e=c.publishCommitted(ctx,ready,broot,croot,key,contract,sensor);e!=nil{t.Fatal(e)}
+ proof,e:=sensoringest.ReadCorrelationCompletion(croot,key,meta,contract);if e!=nil{t.Fatal(e)}
+ expected:=sensoringest.CorrelationDisposition{ExpiredRecords:int64(bytes.Count(in.old,[]byte{'\n'}))}
+ if in.individual{expected.IndividualRecords=1}else if in.reports{expected.SummarizedRecords=1;expected.SourceReports=140;expected.RetainedReports=40;expected.ExpiredReports=100}else{expected.IndividualRecords=1;expected.SummarizedRecords=1}
+ if proof.CorrelationDisposition!=expected{t.Fatal("native conservation",proof.CorrelationDisposition,expected)}
+ if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
+ if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
+ tx,e:=admin.Begin(ctx);if e!=nil{t.Fatal(e)};defer tx.Rollback(context.Background())
+ if e=authorizeSlotLab(ctx,tx,opts,key,sensor,slot,gen);e!=nil{t.Fatal(e)}
+ var removed int64
+ if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=int64(count){t.Fatal("native reclaim",removed,e)}
+ if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
+ schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
+ var remaining int64;var next int64
+ if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM "+schema+"."+in.aParent+"),generation FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&remaining,&next);e!=nil||remaining!=0||next!=gen+1{t.Fatal("native reuse",remaining,next,e)}
+}
