@@ -198,3 +198,20 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
  }
  return nil
 }
+
+// Single-page reference path retained for the exact existing PostgreSQL
+// lifecycle regression. Production dispatch uses the adaptive pool.
+func(a *relationalAReclaimer)reclaimPass(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,cursor *relationalReclaimCursor,limit int)(relationalReclaimPass,error){
+ var total relationalReclaimPass
+ if ctx==nil||!o.validRoster(){return total,errors.New("invalid A reclamation pass")}
+ if _,ok:=ctx.Deadline();!ok{return total,errors.New("bounded A reclamation context required")}
+ if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return total,e}
+ page,e:=a.reclaimPage(ctx,cursor,limit);if e!=nil{return total,e}
+ for _,item:=range page{
+  p,e:=a.reclaimItem(ctx,o,opts,item);if e!=nil{return total,e}
+  total.Examined+=p.Examined;total.Deferred+=p.Deferred;total.Completed+=p.Completed;total.Records+=p.Records;total.Replayed+=p.Replayed
+  *cursor=relationalReclaimCursor{At:item.at,Batch:item.batch}
+ }
+ if len(page)<limit{*cursor=relationalReclaimCursor{}}
+ return total,nil
+}
