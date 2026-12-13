@@ -20,8 +20,9 @@ import (
 )
 
 // A container owns exactly one ACK, including its complete original
-// manifest and the authenticated receiver roster. Reserve the maximum
-// ACK size in the logical pool before admitting a container.
+// manifest and the authenticated receiver roster. The absolute limit
+// bounds parsing; logical admission reserves only the exact maximum ACK
+// for that particular manifest (false is longer than true in JSON).
 const containerACKLimit = bulk.MaxManifestBytes + bulk.MaxResponseBytes + 1024
 
 type containerACK struct {
@@ -104,7 +105,20 @@ func(p *ContainerPool) managed(d Descriptor)bool{
 }
 func(p *ContainerPool) ackPath(id string)string{return filepath.Join(p.root,id+".bulk-ack")}
 func(p *ContainerPool) syncDir()error{return (&Pool{root:p.root}).syncDir()}
-func containerCharge(c DurableContainer)int64{n:=c.StoredBytes;if n==0{n=c.Plan.WireBytes};return n+containerACKLimit}
+// The receipt roster is fixed by ValidateResponse. Only AlreadyPreserved
+// can vary, and its false encoding is the longest. No physical or logical
+// settlement reservation is relaxed; derive it from the admitted manifest.
+// Reopening legacy containers automatically recalculates the same charge.
+func containerACKReserve(plan bulk.Plan)int64{
+ r:=bulk.Response{Status:"preserved",ManifestSHA256:plan.ID,Receipts:make([]bulk.Receipt,0,len(plan.Manifest.Members))}
+ for _,d:=range plan.Manifest.Members{
+  r.Receipts=append(r.Receipts,bulk.Receipt{SensorID:d.SensorID,Stream:d.Stream,BatchID:d.BatchID,SHA256:d.PayloadSHA256,RecordCount:d.RecordCount})
+ }
+ raw,err:=json.Marshal(containerACK{Manifest:plan.Manifest,Response:r})
+ if err!=nil||len(raw)>containerACKLimit{return containerACKLimit}
+ return int64(len(raw))
+}
+func containerCharge(c DurableContainer)int64{n:=c.StoredBytes;if n==0{n=c.Plan.WireBytes};return n+containerACKReserve(c.Plan)}
 func(p *ContainerPool) addUsed(n int64)error{
  if n<0||p.used>int64(^uint64(0)>>1)-n{return ErrPoolCapacity}
  p.used+=n;return nil
@@ -220,7 +234,7 @@ func(p *ContainerPool) PublishPrepared(ctx context.Context,m bulk.Manifest,f *os
 func(p *ContainerPool) publishContainer(m bulk.Manifest,overhead int64,write func(bulk.Plan)(DurableContainer,error))(DurableContainer,error){
  p.publishMu.Lock();defer p.publishMu.Unlock()
  plan,err:=bulk.BuildPlan(m,p.wireLimit);if err!=nil{return DurableContainer{},err}
- charge:=plan.WireBytes+overhead+containerACKLimit
+ charge:=plan.WireBytes+overhead+containerACKReserve(plan)
  p.mu.Lock()
  if err=p.valid();err!=nil{p.mu.Unlock();return DurableContainer{},err}
  for _,v:=range plan.Manifest.Members{
@@ -269,7 +283,7 @@ func(p *ContainerPool) Settle(c DurableContainer,r bulk.Response)(err error){
  if old.Path!=c.Path||old.Plan.WireBytes!=c.Plan.WireBytes||bulk.ValidateResponse(old.Plan,r)!=nil{return ErrReceipt}
  a:=containerACK{Manifest:old.Plan.Manifest,Response:r}
  raw,err:=json.Marshal(a);if err!=nil{return err}
- if len(raw)>containerACKLimit{return ErrReceipt}
+ if len(raw)>containerACKLimit||int64(len(raw))>containerACKReserve(old.Plan){return ErrReceipt}
  // Preserve a single aggregate proof; physical settlement reserve is
  // admitted separately from the existing logical reservation.
  err=p.budget.write(p.root,uint64(len(raw)),true,func()error{return (&Pool{root:p.root}).publish(p.ackPath(old.Plan.ID),raw)})
