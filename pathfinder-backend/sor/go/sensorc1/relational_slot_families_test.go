@@ -5,6 +5,7 @@ import (
  "context"
  "crypto/sha256"
  "encoding/hex"
+ "errors"
  "os"
  "testing"
 
@@ -65,8 +66,17 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if done,x:=worker.process(ctx,key,receipt);x!=nil||done{t.Fatal("native capacity deferral",done,x)}
  var enabled,registered int64
  if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_slot_lab.slot WHERE enabled),(SELECT count(*) FROM pathfinder.sensor_batch WHERE batch_id=$1::uuid)",sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)).Scan(&enabled,&registered);e!=nil||enabled!=1||registered!=0{t.Fatal("capacity activation or rollback",enabled,registered,e)}
+ // The route must defer before A completion, not select legacy A.
+ if _,x:=lookupSlotLab(ctx,bc,receipt,sensor);!errors.Is(x,errLiveOriginalNotCommitted){t.Fatal("uncommitted native assignment",x)}
  if p,x:=da.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||p.Replay{t.Fatal("native A",p,x)}
- if p,x:=da.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native A replay",p,x)}
+ // Simulate process loss after durable A commit and before its local
+ // scheduling checkpoint: discard the connection and prepared worker.
+ if e=ac.Close(ctx);e!=nil{t.Fatal(e)}
+ ac,e=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer ac.Close(context.Background())
+ if _,e=ac.Exec(ctx,"SET ROLE pf_retained_a");e!=nil{t.Fatal(e)}
+ a,e=prepareRelationalAStage(ctx,ac);if e!=nil{t.Fatal(e)}
+ a.slotLabTarget=1000000;da.a=a
+ if p,x:=da.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native A restart replay",p,x)}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
  var slot int;var gen int64;var legacy int64
  if e=admin.QueryRow(ctx,"SELECT slot_id,generation,(SELECT count(*) FROM pathfinder_a_stage."+in.aParent+" WHERE batch_id=$1::uuid) FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id).Scan(&slot,&gen,&legacy);e!=nil||legacy!=0{t.Fatal("slot assignment",slot,gen,legacy,e)}
@@ -91,6 +101,12 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  ro:=LiveOptions{Side:"reclaim",Sensor:sensor}
  if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Deferred!=1||p.Authorized!=0||p.Slots!=0||nativeCursor.Batch!=id{t.Fatal("native unpublished proof deferral",p,nativeCursor,x)}
  if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Examined!=0||!nativeCursor.At.IsZero(){t.Fatal("native cursor sweep reset",p,nativeCursor,x)}
+ // No C process or connection survives the committed but unpublished
+ // boundary. Recovery must publish from the same durable SQL coverage.
+ if e=cc.Close(ctx);e!=nil{t.Fatal(e)}
+ cc,e=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer cc.Close(context.Background())
+ if _,e=cc.Exec(ctx,"SET ROLE pf_retained_c");e!=nil{t.Fatal(e)}
+ c,e=prepareRelationalCStage(ctx,cc);if e!=nil{t.Fatal(e)}
  dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c,slotRouting:true}
  if p,x:=dc.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||!p.Replay{t.Fatal("native C publication recovery",p,x)}
  if p,x:=dc.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
@@ -114,8 +130,35 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  var state string
  if e=admin.QueryRow(ctx,"SELECT state FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&state);e!=nil||state!="sealed"{t.Fatal("runtime age sealing",state,e)}
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
+ // Persist the exact authorization, then lose the controller and
+ // its in-memory cursor before it can release the sealed generation.
+ auth,e:=rc.Begin(ctx);if e!=nil{t.Fatal(e)}
+ if e=authorizeSlotLab(ctx,auth,opts,key,sensor,slot,gen);e!=nil{_ = auth.Rollback(ctx);t.Fatal(e)}
+ if e=auth.Commit(ctx);e!=nil{t.Fatal(e)}
+ // Interrupt a real release transaction before commit. Closing its
+ // session must roll back both ledgers, the TRUNCATE and generation.
+ interrupted,e:=rc.Begin(ctx);if e!=nil{t.Fatal(e)}
+ var removed int64
+ if e=interrupted.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=int64(count){_ = interrupted.Rollback(ctx);t.Fatal("interrupted release",removed,e)}
+ if e=rc.Close(ctx);e!=nil{t.Fatal(e)}
+ rc,e=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer rc.Close(context.Background())
+ if _,e=rc.Exec(ctx,"SET ROLE pf_retained_reclaim");e!=nil{t.Fatal(e)}
+ var intact bool
+ if e=admin.QueryRow(ctx,`SELECT m.authorized_at IS NOT NULL AND m.reclaimed_at IS NULL
+ AND a.reclaimed_at IS NULL AND s.generation=m.generation AND s.state='sealed'
+ FROM pathfinder_slot_lab.member m JOIN pathfinder_a_stage.batch_completion a USING(batch_id)
+ JOIN pathfinder_slot_lab.slot s ON s.id=m.slot_id WHERE m.batch_id=$1::uuid`,id).Scan(&intact);e!=nil||!intact{t.Fatal("interrupted release checkpoint",intact,e)}
+ schemaBefore,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
+ var restored int64
+ if e=admin.QueryRow(ctx,"SELECT count(*) FROM "+schemaBefore+"."+in.aParent).Scan(&restored);e!=nil||restored!=int64(count){t.Fatal("interrupted release lost rows",restored,e)}
+ nativeCursor=slotLabReclaimCursor{}
  progress,e:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
- if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
+ if e!=nil||progress.Authorized!=0||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim restart",progress,e)}
+ // An uncertain successful commit must be recognized by the next
+ // sweep. The old generation cannot release the now-free slot again.
+ progress,e=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
+ if e!=nil||progress.Authorized!=0||progress.Slots!=0||progress.Records!=0{t.Fatal("native reclaim restart replay",progress,e)}
+ if _,e=rc.Exec(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen);e==nil{t.Fatal("released generation accepted again")}
  // Verify the real runtime roles have no direct release or ledger writes.
  for _,role:=range []string{"pf_retained_a","pf_retained_b","pf_retained_c","pf_retained_reclaim"}{
   var denied bool
