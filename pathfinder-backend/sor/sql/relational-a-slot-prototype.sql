@@ -34,6 +34,7 @@ DO $guard$ BEGIN
 END $guard$;
 CREATE TABLE pathfinder_slot_lab.slot (
  id integer PRIMARY KEY CHECK(id BETWEEN 1 AND 32),
+ enabled boolean NOT NULL DEFAULT true,
  generation bigint NOT NULL DEFAULT 1 CHECK(generation>0),
  state text NOT NULL DEFAULT 'free' CHECK(state IN('free','open','sealed')),
  source_records bigint NOT NULL DEFAULT 0 CHECK(source_records>=0),
@@ -122,7 +123,7 @@ BEGIN
  SELECT * INTO STRICT b FROM pathfinder.sensor_batch WHERE batch_id=p_batch;
  IF b.record_count>p_target OR b.payload_bytes>p_byte_target THEN RAISE EXCEPTION 'original exceeds prototype slot limit'; END IF;
  SELECT * INTO s FROM pathfinder_slot_lab.slot x
- WHERE x.state IN('open','free') AND x.source_records<=p_target-b.record_count
+ WHERE x.enabled AND x.state IN('open','free') AND x.source_records<=p_target-b.record_count
  AND x.source_bytes<=p_byte_target-b.payload_bytes
  ORDER BY (x.state='open') DESC,x.id LIMIT 1 FOR UPDATE SKIP LOCKED;
  IF NOT FOUND THEN RETURN; END IF;
@@ -267,6 +268,43 @@ BEGIN
  END IF;
  RETURN NEXT;
 END $f$;
+-- Service-safe manager. DDL remains offline/admin-only. An administrator
+-- may provision additional empty slots and disable them before startup.
+-- Runtime activation changes only one existing empty slot's enabled bit.
+CREATE FUNCTION pathfinder_slot_lab.manage_native(p_wait_records bigint,p_wait_bytes bigint)
+RETURNS TABLE(sealed integer,activated integer,blocked boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
+DECLARE next_id integer; done integer;
+BEGIN
+ IF p_wait_records IS NULL OR p_wait_records NOT BETWEEN 0 AND 1000000
+ OR p_wait_bytes IS NULL OR p_wait_bytes NOT BETWEEN 0 AND 1073741824
+ OR (p_wait_records=0)<>(p_wait_bytes=0) THEN RAISE EXCEPTION 'invalid native slot pressure'; END IF;
+ sealed:=0;activated:=0;blocked:=false;
+ IF NOT pg_try_advisory_xact_lock(731943,0) THEN blocked:=true;RETURN NEXT;RETURN;END IF;
+ WITH due AS (
+ SELECT id FROM pathfinder_slot_lab.slot
+ WHERE enabled AND state='open' AND (source_records>=1000000 OR source_bytes>=1073741824
+ OR opened_at<=clock_timestamp()-interval '30 seconds'
+ OR (p_wait_records>0 AND (source_records>1000000-p_wait_records OR source_bytes>1073741824-p_wait_bytes)))
+ ORDER BY id FOR UPDATE SKIP LOCKED
+ )
+ UPDATE pathfinder_slot_lab.slot s SET state='sealed' FROM due WHERE s.id=due.id;
+ GET DIAGNOSTICS done=ROW_COUNT;sealed:=done;
+ IF p_wait_records>0 THEN
+  -- A writer may have temporarily locked a fitting slot. Do not
+  -- activate more capacity merely because of transient lock contention.
+  IF EXISTS(SELECT 1 FROM pathfinder_slot_lab.slot WHERE enabled AND state IN('free','open')
+   AND source_records<=1000000-p_wait_records AND source_bytes<=1073741824-p_wait_bytes)
+  THEN RETURN NEXT;RETURN;END IF;
+  SELECT id INTO next_id FROM pathfinder_slot_lab.slot
+   WHERE NOT enabled AND state='free' AND source_records=0 AND source_bytes=0
+   ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;
+  IF FOUND THEN
+   UPDATE pathfinder_slot_lab.slot SET enabled=true WHERE id=next_id;activated:=1;
+  ELSE blocked:=true;END IF;
+ END IF;
+ RETURN NEXT;
+END $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA pathfinder_slot_lab FROM PUBLIC;
 GRANT USAGE ON SCHEMA pathfinder_slot_lab TO pf_retained_a,pf_retained_b,pf_retained_c,pf_retained_reclaim,pf_retained_reclaim_executor;
@@ -281,10 +319,12 @@ GRANT CREATE ON SCHEMA pathfinder_slot_lab TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) OWNER TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) OWNER TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) OWNER TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.manage_native(bigint,bigint) OWNER TO pf_retained_reclaim_executor;
 REVOKE CREATE ON SCHEMA pathfinder_slot_lab FROM pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) SECURITY DEFINER;
 ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) SECURITY DEFINER;
 GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) TO pf_retained_a;
+GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.manage_native(bigint,bigint) TO pf_retained_a,pf_retained_reclaim;
 GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text),pathfinder_slot_lab.reclaim(integer,bigint) TO pf_retained_reclaim;
 -- Lab-only defense in depth: legacy SQL must reject pending native rows
 -- even if invoked without the Go scheduler's discovery filter.

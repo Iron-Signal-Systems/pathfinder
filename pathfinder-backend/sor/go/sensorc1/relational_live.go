@@ -43,6 +43,12 @@ func(w *relationalLiveWorker)process(ctx context.Context,key string,r sensoringe
   }
  }
  _,e:=w.dispatch.process(ctx,key,sensor)
+ if w.dispatch.role==relationalRoleA&&errors.Is(e,errSlotLabCapacity){
+  // COPY transaction has already rolled back. Keep original in READY
+  // custody and ask the bounded manager for capacity, then defer.
+  if e=manageNativeSlots(ctx,w.conn,int64(r.RecordCount),int64(r.PayloadBytes));e!=nil{return false,e}
+  return false,nil
+ }
  if w.dispatch.role==relationalRoleB&&errors.Is(e,errLiveOriginalNotCommitted){return false,nil}
  if w.dispatch.role==relationalRoleC&&retention.IsRetainedPartitionMissing(e){return false,nil}
  return e==nil,e

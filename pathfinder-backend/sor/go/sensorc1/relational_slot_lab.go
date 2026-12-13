@@ -43,9 +43,10 @@ func validSlotLabSchema(schema string)bool{
  n,e:=strconv.Atoi(strings.TrimPrefix(schema,prefix))
  return e==nil&&n>=1&&n<=32&&schema==prefix+strconv.Itoa(n)
 }
+var errSlotLabCapacity=errors.New("no available staging slot")
 func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)(string,error){
  var slot int;var generation int64
- if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,target).Scan(&slot,&generation);e!=nil{return "",e}
+ if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,target).Scan(&slot,&generation);e!=nil{if errors.Is(e,pgx.ErrNoRows){return "",errSlotLabCapacity};return "",e}
  return slotLabSchema(slot,generation)
 }
 
@@ -64,4 +65,18 @@ func lookupSlotLab(ctx context.Context,conn *pgx.Conn,meta sensoringest.ReadyRec
  if pin!=strings.TrimSuffix(string(proof),"\n")||count!=int64(meta.RecordCount){return slotLabAssignment{},errors.New("slot assignment receipt conflict")}
  if _,e=slotLabSchema(a.slot,a.generation);e!=nil{return slotLabAssignment{},e}
  return a,nil
+}
+
+// This operation can seal/activate only existing physical slots. No DDL.
+func manageNativeSlots(ctx context.Context,conn *pgx.Conn,records,bytes int64)error{
+ var sealed,activated int;var blocked bool
+ if e:=conn.QueryRow(ctx,"SELECT sealed,activated,blocked FROM pathfinder_slot_lab.manage_native($1,$2)",records,bytes).Scan(&sealed,&activated,&blocked);e!=nil{return e}
+ if sealed>0||activated>0||blocked{fmt.Printf("PATHFINDER_RETAINED_SLOT_MANAGE sealed=%d activated=%d blocked=%t\n",sealed,activated,blocked)}
+ return nil
+}
+func checkSlotRuntimeMode(ctx context.Context,conn *pgx.Conn,enabled bool)error{
+ var present bool
+ if e:=conn.QueryRow(ctx,"SELECT to_regnamespace('pathfinder_slot_lab') IS NOT NULL").Scan(&present);e!=nil{return e}
+ if present!=enabled{return errors.New("slot mode must match installed staging schema on every retained service")}
+ return nil
 }

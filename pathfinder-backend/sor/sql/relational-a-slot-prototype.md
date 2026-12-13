@@ -53,3 +53,7 @@ The seven-family slot fixture now runs A, B, C and reclamation through their act
 ## Fair native authorization discovery
 
 The controller can retain a bounded keyset cursor across passes, ordered by committed C timestamp and original UUID. A missing publication advances discovery without authorizing the original; a short page resets the sweep. Durable member authorization remains the restart checkpoint. The real seven-family fixture commits C without publishing, checks deferral and cursor advancement/reset, then recovers publication and releases the slot. This removes repeated-head-page starvation; continuous controller integration is still pending.
+
+## Continuous runtime candidate
+
+Optional slot_mode (default false) must match the installed slot schema on every retained stage at startup. Existing READY dispatch runs A/B/C against durable membership; a failed reservation rolls back and defers the original in receiver custody. The same adaptive legacy reclaim scanner runs a bounded native page and age sealing before each legacy page, with independent keyset cursors. No additional daemon or jail. The restricted manager may activate a pre-provisioned disabled empty slot but cannot execute DDL. Administrator provisioning and physical storage benchmarking remain necessary; no additive migration/package activation exists yet. The fixed candidate admission settings are 1 million records, 1 GiB source payload, 30 second age; maximum physical slot IDs 32. Runtime growth is logical activation, not physical creation.
