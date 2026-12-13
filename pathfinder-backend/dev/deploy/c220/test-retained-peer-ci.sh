@@ -48,7 +48,7 @@ docker cp "$tmp/stages" "$container:$root/stages"
 docker cp "$tmp/maintenance" "$container:$root/maintenance"
 docker exec -u 0 "$container" chmod 755 "$root/stages" "$root/maintenance"
 for side in a b c reclaim; do
- docker exec -u "pf_retained_$side" -e PF_RETAINED_PEER_SIDE="$side" -e PF_RETAINED_PEER_ROOT="$root" -e PF_RETAINED_PEER_SOCKET="$socket" -e PF_RETAINED_PEER_CONTRACT="$contract" "$container" "$root/stages" -test.v -test.run '^TestRetainedPeerRuntime$'
+ docker exec -u "pf_retained_$side" -e PF_RETAINED_PEER_SLOT_MODE=1 -e PF_RETAINED_PEER_SIDE="$side" -e PF_RETAINED_PEER_ROOT="$root" -e PF_RETAINED_PEER_SOCKET="$socket" -e PF_RETAINED_PEER_CONTRACT="$contract" "$container" "$root/stages" -test.v -test.run '^TestRetainedPeerRuntime$'
 done
 docker exec -u pf_retained_a -e PF_RETAINED_PEER_SIDE=b -e PF_RETAINED_PEER_DENY=1 -e PF_RETAINED_PEER_ROOT="$root" -e PF_RETAINED_PEER_SOCKET="$socket" -e PF_RETAINED_PEER_CONTRACT="$contract" "$container" "$root/stages" -test.v -test.run '^TestRetainedPeerRuntime$'
 docker exec -u pf_retained_maintenance -e PF_RETAINED_PEER_SOCKET="$socket" "$container" "$root/maintenance" -test.v -test.run '^TestRetainedMaintenancePeer$'

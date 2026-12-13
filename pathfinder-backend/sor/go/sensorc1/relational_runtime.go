@@ -18,6 +18,7 @@ type RetainedStageOptions struct{
  MaxRecords,MaxBytes,WirelessRecords int
  ReclaimLimit int
  ReclaimTimeout time.Duration
+ SlotMode bool
  ReportReclaim func(examined,deferred,completed,records,replayed int64)
 }
 func retainedRuntimeConnection(ctx context.Context,o LiveOptions)(*pgx.Conn,error){
@@ -45,6 +46,7 @@ func checkRetainedRuntimeRole(ctx context.Context,conn *pgx.Conn,o LiveOptions)e
 // RunRetainedStage exposes only the isolated candidate, not the existing
 // live pipeline. All role-specific connections are opened locally.
 func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
+ if !o.SlotMode{return errors.New("retained runtime requires native slots; legacy processing is not supported")}
  live:=o.Live
  opts:=relationalDispatchOptions{ReadyRoot:live.Directory,BRoot:o.BRoot,CRoot:o.CRoot,Contract:o.Contract,MaxRecords:o.MaxRecords,MaxBytes:o.MaxBytes,WirelessRecords:o.WirelessRecords}
  if live.Side=="reclaim"{
@@ -52,12 +54,14 @@ func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
   unlock,e:=lockLiveState(live.StateDir);if e!=nil{return e};defer unlock()
   // Establish the exact database identity before creating any workers.
   initial,e:=retainedRuntimeConnection(ctx,live);if e!=nil{return e}
+  if e=checkNativeSlotEpoch(ctx,initial);e!=nil{closeReclaimConnection(&relationalAReclaimer{conn:initial});return e}
   oid,e:=liveRegister(ctx,live,initial.QueryRow)
   closeReclaimConnection(&relationalAReclaimer{conn:initial})
   if e!=nil{return e}
   open:=func(c context.Context)(*relationalAReclaimer,error){
    conn,e:=retainedRuntimeConnection(c,live);if e!=nil{return nil,e}
    fail:=func(e error)(*relationalAReclaimer,error){closeReclaimConnection(&relationalAReclaimer{conn:conn});return nil,e}
+   if e=checkSlotRuntimeMode(c,conn,o.SlotMode);e!=nil{return fail(e)}
    actual,e:=liveRegister(c,live,conn.QueryRow);if e!=nil{return fail(e)}
    var contract string
    if e=conn.QueryRow(c,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{return fail(e)}
@@ -65,19 +69,22 @@ func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
    worker,e:=prepareRelationalAReclaimer(c,conn);if e!=nil{return fail(e)}
    return worker,nil
   }
-  return runAdaptiveRelationalReclaim(ctx,live,opts,o.ReclaimLimit,o.ReclaimTimeout,open,func(p relationalReclaimPass){
-   if o.ReportReclaim!=nil{o.ReportReclaim(p.Examined,p.Deferred,p.Completed,p.Records,p.Replayed)}
+  return runNativeSlotReclaim(ctx,live,opts,o.ReclaimLimit,o.ReclaimTimeout,open,func(p slotLabReclaimProgress){
+   if o.ReportReclaim!=nil{o.ReportReclaim(p.Examined,p.Deferred,p.Slots,p.Records,0)}
   })
  }
  return runRelationalLive(ctx,live,opts,func(c context.Context)(*relationalDispatch,error){
   conn,e:=retainedRuntimeConnection(c,live);if e!=nil{return nil,e}
-  d:=&relationalDispatch{role:relationalStageRole(live.Side),opts:opts}
+  if e=checkNativeSlotEpoch(c,conn);e!=nil{conn.Close(context.Background());return nil,e}
+  d:=&relationalDispatch{role:relationalStageRole(live.Side),opts:opts,slotRouting:true,nativeOnly:true}
   switch d.role{
   case relationalRoleA:d.a,e=prepareRelationalAStage(c,conn)
   case relationalRoleB:d.b,e=prepareRelationalBStage(c,conn)
   case relationalRoleC:d.c,e=prepareRelationalCStage(c,conn)
   default:e=errors.New("unknown retained runtime role")
   }
-  if e!=nil{conn.Close(context.Background());return nil,e};return d,nil
+  if e!=nil{conn.Close(context.Background());return nil,e}
+  if d.a!=nil&&o.SlotMode{d.a.slotLabTarget=1000000}
+  return d,nil
  })
 }

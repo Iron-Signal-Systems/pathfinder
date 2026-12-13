@@ -33,13 +33,17 @@ func commitRelationalAWireless[T w.Facts](ctx context.Context,a *relationalAStag
  if !errors.Is(e,pgx.ErrNoRows){return false,e}
  if e=registerBulkSegment(ctx,tx,plan);e!=nil{return false,e}
  if e=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return false,e}
+ sourceSchema:="pathfinder_a_stage"
+ if a.slotLabTarget>0{
+  sourceSchema,e=reserveSlotLab(ctx,tx,plan.BatchUUID,pin,a.slotLabTarget);if e!=nil{return false,e}
+ }
  var window *ws.StageWindow[T]
  var total int;var first,last int64
  flush:=func()error{
   if window==nil||window.Len()==0{return nil}
   lo,hi:=window.Bounds()
   if total==0||lo<first{first=lo};if total==0||hi>last{last=hi}
-  if x:=window.Copy(ctx,tx);x!=nil{return x}
+  if x:=window.CopyInto(ctx,tx,sourceSchema);x!=nil{return x}
   total+=window.Len();window=nil;return nil
  }
  actual,e:=sensoringest.VisitReadyRecords(ctx,dir,key,func(m sensoringest.ReadyReceipt,ordinal int,raw []byte)error{

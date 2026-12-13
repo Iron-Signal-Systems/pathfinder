@@ -72,9 +72,29 @@ jobs:
           pg -c 'REVOKE TEMPORARY ON DATABASE pathfinder_c1_clone FROM PUBLIC'
           pg -1 -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
+          pg -1 -v PF_REUSE_RETAINED_ROLES=I_APPROVE_EXISTING_RESTRICTED_ROLES -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
+          pg -1 -v PF_REUSE_RETAINED_ROLES=I_APPROVE_EXISTING_RESTRICTED_ROLES -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-wifi-cache-read.sql
           pg -f - < pathfinder-backend/dev/deploy/c220/retained-preflight.sql
+          # Lab only: roll back all slot DDL and synthetic fixture evidence.
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-prototype-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
+          # Exercise the additive upgrade with existing typed evidence,
+          # original metadata and completion pins. Roll back the fixture.
+          oid=$(pg -Atc "SELECT oid FROM pg_database WHERE datname=current_database()")
+          contract=$(pg -Atc 'SELECT pathfinder_c_retained.retained_contract()')
+          { echo 'BEGIN;'; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-before.sql pathfinder-backend/sor/sql/relational-a-slot-prototype.sql pathfinder-backend/sor/sql/relational-a-slot-upgrade-fixture-after.sql; echo 'ROLLBACK;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
+          pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
+          # Fresh operational mode must remove the old row-reclamation grant.
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; cat pathfinder-backend/sor/sql/relational-a-slot-fresh-test.sql; echo 'ROLLBACK;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_FRESH_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
+          # Exercise the exact packaged read-only gate after a committed
+          # upgrade on a disposable DB, then use the normal isolated lab
+          # for lifecycle tests. The gate itself must never mutate state.
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; echo 'COMMIT;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
+          pg -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f - < pathfinder-backend/dev/deploy/c220/retained-slot-upgrade-preflight.sql
+          # Keep the 16-slot schema installed; runtime fixtures disable
+          # free slots explicitly before testing capacity activation.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0
           docker exec -u 0 pf-a-stage sh -c 'mkdir -p /pf-warm /pf-cold && chown postgres:postgres /pf-warm /pf-cold && chmod 700 /pf-warm /pf-cold'
@@ -94,13 +114,15 @@ jobs:
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedCreationFloorPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalAStagePostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalAWirelessPostgres$'
-          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7SummaryPostgres$'
+          PF_A_SLOT_LAB=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7SummaryPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCV7Postgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCIndividualPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalCWirelessPostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedDictionaryGCPostgres$'
-          PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalTerminalLifecyclePostgres$'
+          PF_A_SLOT_LAB=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalTerminalLifecyclePostgres$'
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestRetainedPopulatedPostgres$'
+          PF_A_SLOT_LAB=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRelationalSlotNativeV7Postgres$'
+          PF_A_SLOT_LAB=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v -timeout 10m ./sensorc1 -run '^TestRelationalSlotConcurrentPostgres$'
 
   retained-package:
     needs: [receiver, staging-postgres18]

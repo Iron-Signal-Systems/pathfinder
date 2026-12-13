@@ -55,3 +55,32 @@ The peer preflight explicitly disables libpq password and service files as well 
 The operator rejected additional jail environments. This package targets the existing development jail pair and preserves disabled additive staging, exact source hashes, fresh custody/SQL epoch, distinct OS/SQL authorities and read-only nullfs checks. Actual stopping, rollback backup, database admission and activation are explicit operator steps following inventory. No current service or host data was changed by this repository update. CI pending.
 
 Use proof-b and proof-c as owner-published roots, separate from private state directories b and c. The stage parser rejects overlapping roots. Existing installed binaries do not need replacement for this configuration-only correction.
+
+## Additive upgrade of the existing retained backend (slot candidate)
+
+The earlier fresh-install instructions above are NOT the procedure for an already deployed retained database. Do not replay SQL-ORDER, create a database, recreate READY, or use fresh-only stage-retained-files.sh against existing service definitions. The verified package carries sql/relational-a-slot-upgrade.sql separately; its bytes are the tested schema source, not the fresh install sequence.
+
+Before any upgrade: all acceptance gates must pass; record the approved database OID and retained contract from the existing database, stop all six retained services, verify zero other client sessions, capture a recoverable backup of the existing database and configuration plus a consistent receiver/proof custody rollback point. Verify PostgreSQL fast tablespace headroom and catalog capacity. Preserve existing runtime versions and all original paths. No automatic deployment or restart is performed.
+
+After independently verifying the package and obtaining explicit operator authorization, the database-only upgrade is invoked by postgres on the existing database (substitute the verified values and actual package path):
+
+    psql -X -1 -v ON_ERROR_STOP=1 -d pathfinder_c1_clone \
+      -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS \
+      -v PF_SLOT_DB_OID=VERIFIED_OID -v PF_SLOT_CONTRACT=VERIFIED_CONTRACT \
+      -f PACKAGE/sql/relational-a-slot-upgrade.sql
+
+Immediately run the separate read-only gate with the same pins:
+
+    psql -X -v ON_ERROR_STOP=1 -d pathfinder_c1_clone \
+      -v PF_SLOT_DB_OID=VERIFIED_OID -v PF_SLOT_CONTRACT=VERIFIED_CONTRACT \
+      -f PACKAGE/retained-slot-upgrade-preflight.sql
+
+The gate expects 16 physical slots (8 enabled) and an empty new slot ledger, not empty existing staging or retained tables. After passing and completing target acceptance, use the exact new versioned stage executable and set slot_mode=true on all four stage configs (a,b,c,reclaim). Preserve existing state bindings, sensor roster, contract, receiver and maintenance configuration. A configuration mismatch must fail startup. Do not restart a legacy binary or disable slot mode once the schema is installed. After native admission begins, a rollback requires a coordinated custody/database recovery plan; reverting binaries alone is unsafe. A staged migration must not be activated until sustained concurrent performance, space and crash/restart acceptance pass. No production throughput assertion is made by the package.
+
+## Native-only runtime (supersedes populated upgrade instructions)
+
+Do not install this runtime into a mixed staging epoch. It refuses any shared A completion without a matching native member, and no longer executes legacy row reclamation. For the next C220 test preserve the entire prior database, READY/retired receipts, B/C proofs and private state as an inactive epoch. Establish an empty pathfinder_c1_clone with the existing SQL-ORDER and role/tablespace configuration; initialize empty slots using the separately verified slot schema before admitting any batch. Register the same authorized sensor roster, create fresh independent READY/proof/state directories and configure matching receiver read-only mounts. Never reuse prior done markers or B/C proofs in the new database epoch. Existing receiver acknowledgments imply custody obligations in the preserved epoch; do not delete old custody. New traffic enters only the native path. All four stage configs must set slot_mode=true. Old mixed database upgrade instructions are historical, not an activation procedure for this runtime. No automatic reset is performed.
+
+For an existing cluster use -v PF_REUSE_RETAINED_ROLES=I_APPROVE_EXISTING_RESTRICTED_ROLES when running the two role SQL files against the EMPTY replacement database. Existing role attributes and memberships are checked; no role is dropped or recreated. Use PF_SLOT_UPGRADE=I_APPROVE_FRESH_PATHFINDER_SLOTS with the NEW database OID and exact retained contract. This rejects any existing batch or completion and revokes the legacy row reclamation entry point. Shared typed tables remain empty schema templates and catalog contracts. Use the packaged preflight immediately after provisioning. All old database/custody obligations remain preserved separately.
+
+For a fresh native epoch with reused login roles, run retained-preflight.sql with PF_REUSE_RETAINED_ROLES=I_APPROVE_EXISTING_RESTRICTED_ROLES, and the post-slot gate with PF_NATIVE_ONLY=yes. Both remain read-only.

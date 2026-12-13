@@ -178,5 +178,6 @@ func TestRelationalTerminalLifecyclePostgres(t *testing.T){
     if _,e=os.Stat(filepath.Join(ready,key+".ndjson"));!os.IsNotExist(e){t.Fatal("retired payload resurrected",e)}
    })
   }
+  if os.Getenv("PF_A_SLOT_LAB")=="1"{t.Run("slot-native",func(t *testing.T){exerciseNativeSlotFamily(t,ctx,dsn,admin,contract,sensor,in)})}
  })}
 }

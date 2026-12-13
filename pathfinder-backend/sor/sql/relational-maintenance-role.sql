@@ -6,7 +6,27 @@ DO $guard$ BEGIN
  OR EXISTS(SELECT 1 FROM pathfinder.sensor_batch)
  THEN RAISE EXCEPTION 'empty isolated maintenance role required'; END IF;
 END $guard$;
-CREATE ROLE pf_retained_maintenance NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+\if :{?PF_REUSE_RETAINED_ROLES}
+ SELECT set_config('pathfinder.reuse_retained_roles', :'PF_REUSE_RETAINED_ROLES',true);
+\else
+ SELECT set_config('pathfinder.reuse_retained_roles','no',true);
+\endif
+DO $roles$
+DECLARE n text; p record;
+BEGIN
+ FOREACH n IN ARRAY ARRAY['pf_retained_maintenance'] LOOP
+  SELECT * INTO p FROM pg_roles WHERE rolname=n;
+  IF FOUND THEN
+   IF current_setting('pathfinder.reuse_retained_roles')<>'I_APPROVE_EXISTING_RESTRICTED_ROLES'
+    OR p.rolsuper OR p.rolcreatedb OR p.rolcreaterole OR p.rolreplication OR p.rolbypassrls
+    OR (n='pf_retained_reclaim_executor' AND p.rolcanlogin)
+    OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=p.oid)
+   THEN RAISE EXCEPTION 'unsafe existing retained role: %',n; END IF;
+  ELSE
+   EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',n);
+  END IF;
+ END LOOP;
+END $roles$;
 GRANT CONNECT ON DATABASE pathfinder_c1_clone TO pf_retained_maintenance;
 GRANT USAGE ON SCHEMA pathfinder,pathfinder_a_stage TO pf_retained_maintenance;
 GRANT SELECT ON pathfinder.sensor_batch,pathfinder_a_stage.batch_completion TO pf_retained_maintenance;

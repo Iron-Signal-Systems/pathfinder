@@ -28,6 +28,7 @@ type retainedStageConfig struct{
  Wireless *int `json:"wireless_records"`
  Reclaim *int `json:"reclaim_limit"`
  Timeout string `json:"reclaim_timeout"`
+ SlotMode bool `json:"slot_mode"`
 }
 // Strict, explicit stage configuration. Parsing performs no filesystem
 // writes, connections or activation. expectedSide is fixed by rc script.
@@ -65,5 +66,5 @@ func ParseRetainedStageConfig(raw []byte,expectedSide,authorization string)(Reta
  l:=LiveOptions{Side:c.Side,Role:c.Role,Directory:c.Ready,StateDir:c.State,Socket:c.Socket,Authorization:authorization,MinWorkers:*c.Min,MaxWorkers:*c.Max,PollInterval:poll,Relational:true,V7Admission:true,WirelessAdmission:true}
  for _,s:=range c.Sensors{l.Sensors=append(l.Sensors,LiveSensor{SensorID:s.Key,SensorUUID:s.UUID})}
  if _,_,ok:=liveWorkerBounds(l);!ok||!l.validRoster()||poll<time.Second||poll>time.Minute||timeout<=0||timeout>5*time.Minute||*c.Records<1||*c.Records>liveProjectionRecords||*c.Bytes<1||*c.Bytes>liveProjectionSourceBytes||*c.Wireless<1||*c.Wireless>ws.MaxRecords||*c.Reclaim<1||*c.Reclaim>10000{return zero,errors.New("invalid retained stage bounds")}
- return RetainedStageOptions{Live:l,BRoot:c.BRoot,CRoot:c.CRoot,Contract:c.Contract,MaxRecords:*c.Records,MaxBytes:*c.Bytes,WirelessRecords:*c.Wireless,ReclaimLimit:*c.Reclaim,ReclaimTimeout:timeout},nil
+ return RetainedStageOptions{Live:l,BRoot:c.BRoot,CRoot:c.CRoot,Contract:c.Contract,MaxRecords:*c.Records,MaxBytes:*c.Bytes,WirelessRecords:*c.Wireless,ReclaimLimit:*c.Reclaim,ReclaimTimeout:timeout,SlotMode:c.SlotMode},nil
 }

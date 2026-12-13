@@ -17,7 +17,7 @@ type factReadQuery interface{Query(context.Context,string,...any)(pgx.Rows,error
 // Only fixed inverse queries enter this adapter. Numeric source ordinals
 // replace dictionary IDs within one exact batch. No dictionary hash exists
 // in A. Child joins bind observation UUID to the same batch.
-type stageFactReader struct{tx pgx.Tx;batch pgtype.UUID;spec family}
+type stageFactReader struct{tx pgx.Tx;batch pgtype.UUID;spec family;schema string}
 func isStageFactReader(q factReadQuery)bool{_,ok:=q.(stageFactReader);return ok}
 func(s stageFactReader)Query(ctx context.Context,q string,args ...any)(pgx.Rows,error){
  parent:=s.spec.prefix+"_observation"
@@ -36,6 +36,8 @@ func(s stageFactReader)Query(ctx context.Context,q string,args ...any)(pgx.Rows,
   }
   if !found{return nil,ErrReadback}
  }
+ if !validStageSchema(s.schema){return nil,ErrReadback}
+ q=strings.ReplaceAll(q,"pathfinder_a_stage.",s.schema+".")
  return s.tx.Query(ctx,q,append(args,s.batch)...)
 }
 
@@ -44,15 +46,19 @@ type StageVerifier[T w.Facts] struct{
  sensor,batch pgtype.UUID
  sensorKey,batchText string
  spec family
+ schema string
  next,total int64
  first,last int64
 }
 func NewStageVerifier[T w.Facts](ctx context.Context,tx pgx.Tx,sensorUUID,batchUUID,sensorKey string,total int64)(*StageVerifier[T],error){
- if ctx==nil||tx==nil||total<1||total>1_000_000||sensorKey==""{return nil,ErrReadback}
+ return NewStageVerifierIn[T](ctx,tx,sensorUUID,batchUUID,sensorKey,total,"pathfinder_a_stage")
+}
+func NewStageVerifierIn[T w.Facts](ctx context.Context,tx pgx.Tx,sensorUUID,batchUUID,sensorKey string,total int64,schema string)(*StageVerifier[T],error){
+ if ctx==nil||tx==nil||total<1||total>1_000_000||sensorKey==""||!validStageSchema(schema){return nil,ErrReadback}
  var safe bool
  if e:=tx.QueryRow(ctx,"SELECT current_database()='pathfinder_c1_clone' AND current_setting('transaction_isolation')='repeatable read' AND current_setting('transaction_read_only')='on'").Scan(&safe);e!=nil{return nil,e};if !safe{return nil,ErrReadback}
  s,e:=uuid(sensorUUID);if e!=nil{return nil,e};b,e:=uuid(batchUUID);if e!=nil{return nil,e}
- return &StageVerifier[T]{tx:tx,sensor:s,batch:b,sensorKey:sensorKey,batchText:batchUUID,spec:families[w.Stream[T]()],next:1,total:total},nil
+ return &StageVerifier[T]{tx:tx,sensor:s,batch:b,sensorKey:sensorKey,batchText:batchUUID,spec:families[w.Stream[T]()],schema:schema,next:1,total:total},nil
 }
 // Read ordered bounded parent rows, then exact inline fact fields and
 // ordered children via the independent inverse map. Compare canonical
@@ -61,7 +67,7 @@ func(v *StageVerifier[T])VerifyWindow(ctx context.Context,raw [][]byte)error{
  if len(raw)<1||len(raw)>MaxRecords||int64(len(raw))>v.total-v.next+1{return ErrReadback}
  size:=0;for _,line:=range raw{size+=len(line)+1;if size>MaxSourceBytes{return ErrCapacity}}
  end:=v.next+int64(len(raw))-1
- q:="SELECT cohort_day,observation_id,sensor_id,batch_id,stream,source_ordinal,window_start_ns,window_seconds,first_ns,last_ns,report_count,capture_instance,interface_name,interface_index,radio_id,capture_method,timestamp_source,kind,decode_state,rssi_count,rssi_min,rssi_max,rssi_sum,tx_count,tx_min,tx_max,tx_sum FROM pathfinder_a_stage."+v.spec.prefix+"_observation WHERE batch_id=$1 AND source_ordinal BETWEEN $2 AND $3 ORDER BY source_ordinal LIMIT $4"
+ q:="SELECT cohort_day,observation_id,sensor_id,batch_id,stream,source_ordinal,window_start_ns,window_seconds,first_ns,last_ns,report_count,capture_instance,interface_name,interface_index,radio_id,capture_method,timestamp_source,kind,decode_state,rssi_count,rssi_min,rssi_max,rssi_sum,tx_count,tx_min,tx_max,tx_sum FROM "+v.schema+"."+v.spec.prefix+"_observation WHERE batch_id=$1 AND source_ordinal BETWEEN $2 AND $3 ORDER BY source_ordinal LIMIT $4"
  rows,e:=v.tx.Query(ctx,q,v.batch,v.next,end,len(raw)+1);if e!=nil{return e};defer rows.Close()
  got:=make([]w.Record[T],0,len(raw));ids:=make([]int64,0,len(raw))
  for rows.Next(){
@@ -78,7 +84,7 @@ func(v *StageVerifier[T])VerifyWindow(ctx context.Context,raw [][]byte)error{
  }
  if e=rows.Err();e!=nil{return e};rows.Close()
  if len(got)!=len(raw){return ErrReadback}
- facts,e:=readFacts[T](ctx,stageFactReader{tx:v.tx,batch:v.batch,spec:v.spec},ids);if e!=nil{return e}
+ facts,e:=readFacts[T](ctx,stageFactReader{tx:v.tx,batch:v.batch,spec:v.spec,schema:v.schema},ids);if e!=nil{return e}
  // Do not advance verifier bounds/state until the entire window matches.
  lo,hi:=v.first,v.last
  for i,r:=range got{
@@ -94,6 +100,6 @@ func(v *StageVerifier[T])Finish(ctx context.Context)(int64,int64,error){
  // Positive ordinal constraint + unique(batch,ordinal), exact coverage
  // through total. One indexed negative probe detects trailing extras.
  var extra bool
- if e:=v.tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage."+v.spec.prefix+"_observation WHERE batch_id=$1 AND source_ordinal>$2)",v.batch,v.total).Scan(&extra);e!=nil{return 0,0,e}
+ if e:=v.tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM "+v.schema+"."+v.spec.prefix+"_observation WHERE batch_id=$1 AND source_ordinal>$2)",v.batch,v.total).Scan(&extra);e!=nil{return 0,0,e}
  if extra{return 0,0,ErrReadback};return v.first,v.last,nil
 }

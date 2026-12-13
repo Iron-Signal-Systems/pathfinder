@@ -65,6 +65,9 @@ func verifyStageMetadata(ctx context.Context,tx pgx.Tx,p sensorsor.BatchSQL,pin 
 }
 
 func(v *relationalBStage)verify(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(sensoringest.ReadyReceipt,error){
+ return v.verifyInSlot(ctx,dir,key,sensor,maxRecords,maxBytes,0,0)
+}
+func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes,slot int,generation int64)(sensoringest.ReadyReceipt,error){
  var zero sensoringest.ReadyReceipt
  if v==nil||v.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return zero,errors.New("invalid B staging worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return zero,e}
@@ -76,18 +79,27 @@ func(v *relationalBStage)verify(ctx context.Context,dir,key string,sensor LiveSe
  names:=localFamilyTables(base,true)
  // Verify the complete V7 child roster, including absent children.
  if base=="sensor_observation"{names=append(names,sensorsor.CandidateControlCopyOrder...)}
+ sourceSchema:="pathfinder_a_stage"
+ if slot!=0{
+  sourceSchema,e=slotLabSchema(slot,generation);if e!=nil{return zero,e}
+  // Acquire the session lease BEFORE taking the repeatable-read
+  // snapshot. TRUNCATE is not MVCC-safe across an old snapshot.
+  if _,e=v.conn.Exec(ctx,"SELECT pg_advisory_lock_shared(731942,$1)",slot);e!=nil{return zero,e}
+  defer releaseSlotLabLease(v.conn,slot)
+ }
  tx,e:=v.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if e!=nil{return zero,e}
  defer tx.Rollback(context.Background())
  var complete bool
  if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::text::uuid AND receipt_proof=$2 AND source_records=$3)",plan.BatchUUID,pin,meta.RecordCount).Scan(&complete);e!=nil{return zero,e}
  if !complete{return zero,errLiveOriginalNotCommitted}
+ if slot!=0{if e=checkSlotLabMember(ctx,tx,plan.BatchUUID,pin,slot,generation);e!=nil{return zero,e}}
  queries:=make(map[string]string,len(names));cursors:=make(map[string]string,len(names))
  for _,name:=range names{
   var q string;var x error
   if base=="sensor_observation"{q,x=candidateBQuery(name,v.schema[name])}else{q,x=localBQuery(name,true)}
   if x!=nil{return zero,x}
   if strings.Count(q,"$1::text::uuid")!=1||!uuidPattern.MatchString(plan.BatchUUID){return zero,errors.New("invalid B stage query")}
-  q=strings.ReplaceAll(q,"pathfinder.","pathfinder_a_stage.")
+  q=strings.ReplaceAll(q,"pathfinder.",sourceSchema+".")
   queries[name]=strings.Replace(q,"$1::text::uuid",sensorsor.Quote(plan.BatchUUID)+"::uuid",1)
  }
  next:=1

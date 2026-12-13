@@ -158,7 +158,7 @@ func copyProjectionTables(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evid
 }
 
 func copyProjectionTablesInto(ctx context.Context,tx pgx.Tx,evidence *sensorsor.Evidence,result *localBulkCommitResult,order []string,types map[string][]uint32,target string)error{
- if target!="pathfinder"&&target!="pathfinder_a_stage"{return errors.New("invalid COPY schema")}
+ if target!="pathfinder"&&target!="pathfinder_a_stage"&&!validSlotLabSchema(target){return errors.New("invalid COPY schema")}
  cache:=make(localValueCache)
  for _,name:=range order{
   table:=evidence.Tables[name];if table==nil{continue}

@@ -29,7 +29,7 @@ func(a *relationalAReclaimer)reclaimPage(ctx context.Context,cursor *relationalR
  at,batch:=cursor.At,cursor.Batch
  if at.IsZero(){at=time.Unix(0,0).UTC();batch="00000000-0000-0000-0000-000000000000"}
  if !uuidPattern.MatchString(batch){return nil,errors.New("invalid reclamation cursor")}
- rows,e:=a.conn.Query(ctx,`WITH pending AS MATERIALIZED (
+ query:=`WITH pending AS MATERIALIZED (
  SELECT batch_id,committed_at FROM pathfinder_a_stage.batch_completion
  WHERE reclaimed_at IS NULL AND (committed_at,batch_id)>($1::timestamptz,$2::uuid)
  ORDER BY committed_at,batch_id LIMIT $3
@@ -37,7 +37,9 @@ func(a *relationalAReclaimer)reclaimPage(ctx context.Context,cursor *relationalR
  SELECT p.committed_at,p.batch_id::text,b.sensor_id::text,b.stream,b.wire_batch_id,b.custody_reference,c.batch_id IS NOT NULL
  FROM pending p JOIN pathfinder.sensor_batch b USING(batch_id)
  LEFT JOIN pathfinder_c_retained.batch_completion c USING(batch_id)
- ORDER BY p.committed_at,p.batch_id`,at,batch,limit)
+ ORDER BY p.committed_at,p.batch_id`
+ if a.slotLedger{query=strings.Replace(query,"WHERE reclaimed_at IS NULL AND","WHERE reclaimed_at IS NULL AND NOT EXISTS(SELECT 1 FROM pathfinder_slot_lab.member m WHERE m.batch_id=pathfinder_a_stage.batch_completion.batch_id AND m.native) AND",1)}
+ rows,e:=a.conn.Query(ctx,query,at,batch,limit)
  if e!=nil{return nil,e}
  page:=make([]relationalReclaimItem,0,limit)
  for rows.Next(){var item relationalReclaimItem
@@ -197,4 +199,21 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
   if e=wait();e!=nil{if ctx.Err()!=nil{return nil};return e}
  }
  return nil
+}
+
+// Single-page reference path retained for the exact existing PostgreSQL
+// lifecycle regression. Production dispatch uses the adaptive pool.
+func(a *relationalAReclaimer)reclaimPass(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,cursor *relationalReclaimCursor,limit int)(relationalReclaimPass,error){
+ var total relationalReclaimPass
+ if ctx==nil||!o.validRoster(){return total,errors.New("invalid A reclamation pass")}
+ if _,ok:=ctx.Deadline();!ok{return total,errors.New("bounded A reclamation context required")}
+ if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return total,e}
+ page,e:=a.reclaimPage(ctx,cursor,limit);if e!=nil{return total,e}
+ for _,item:=range page{
+  p,e:=a.reclaimItem(ctx,o,opts,item);if e!=nil{return total,e}
+  total.Examined+=p.Examined;total.Deferred+=p.Deferred;total.Completed+=p.Completed;total.Records+=p.Records;total.Replayed+=p.Replayed
+  *cursor=relationalReclaimCursor{At:item.at,Batch:item.batch}
+ }
+ if len(page)<limit{*cursor=relationalReclaimCursor{}}
+ return total,nil
 }
