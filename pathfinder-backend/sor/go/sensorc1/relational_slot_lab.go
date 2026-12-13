@@ -59,10 +59,18 @@ func lookupSlotLab(ctx context.Context,conn *pgx.Conn,meta sensoringest.ReadyRec
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return a,e}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
  var pin string;var count int64
- e=conn.QueryRow(ctx,"SELECT slot_id,generation,reclaimed_at IS NOT NULL,receipt_proof,source_records FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid AND native",id).Scan(&a.slot,&a.generation,&a.released,&pin,&count)
- if errors.Is(e,pgx.ErrNoRows){return slotLabAssignment{},nil}
+ // Resolve the storage choice and A completion in ONE snapshot.
+ // Missing A must defer rather than falling through to shared tables:
+ // A could otherwise commit a native slot between these two reads.
+ e=conn.QueryRow(ctx,`SELECT coalesce(m.slot_id,0),coalesce(m.generation,0),
+ a.reclaimed_at IS NOT NULL,a.receipt_proof,a.source_records
+ FROM pathfinder_a_stage.batch_completion a
+ LEFT JOIN pathfinder_slot_lab.member m ON m.batch_id=a.batch_id AND m.native
+ WHERE a.batch_id=$1::uuid`,id).Scan(&a.slot,&a.generation,&a.released,&pin,&count)
+ if errors.Is(e,pgx.ErrNoRows){return slotLabAssignment{},errLiveOriginalNotCommitted}
  if e!=nil{return slotLabAssignment{},e}
  if pin!=strings.TrimSuffix(string(proof),"\n")||count!=int64(meta.RecordCount){return slotLabAssignment{},errors.New("slot assignment receipt conflict")}
+ if a.slot==0{return slotLabAssignment{},nil}
  if _,e=slotLabSchema(a.slot,a.generation);e!=nil{return slotLabAssignment{},e}
  return a,nil
 }
