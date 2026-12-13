@@ -49,7 +49,8 @@ func TestRelationalCWirelessPostgres(t *testing.T){
  // admission, typed A and independent B, then the same C merge.
  eligible:=time.Date(2026,12,8,12,0,0,0,time.UTC)
  expired:=time.Date(2026,9,1,12,0,0,0,time.UTC)
- r.Kind="beacon"
+ r.Kind="cache_read";r.CaptureMethod="cached_report";r.TimestampSource="api_report"
+ bssid:="02:11:22:33:44:55";r.Facts.BSSID=&bssid
  runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"wifi",r,eligible,expired)
  address:="001122334455"
  classic:=w.ClassicRecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"active_discovery",TimestampSource:"api_report",Kind:"inquiry_result",DecodeState:"complete",WindowSeconds:300,Facts:w.ClassicFacts{Address:&w.Address{Kind:"classic_bdaddr",ValueHex:&address}}}

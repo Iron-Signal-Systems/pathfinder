@@ -19,6 +19,7 @@ jobs:
       - run: go test -count=1 ./...
       - run: go test -count=1 -v ./sensorreceiver -run '^TestRetainedMutualTLSBulk$'
       - run: go test -race -count=1 ./sensoringest -run '^TestCorrelationRetirement'
+      - run: cd ../../../pathfinder-framework/go && go test -count=1 ./wire/wirelessv1
       - run: go vet ./sensoringest
       - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
 
@@ -71,6 +72,7 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-runtime-roles.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-maintenance-role.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/relational-wifi-cache-read.sql
           pg -f - < pathfinder-backend/dev/deploy/c220/retained-preflight.sql
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc 'SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation' | grep -qx 0

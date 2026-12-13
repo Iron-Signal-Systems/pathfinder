@@ -21,6 +21,20 @@ BEGIN
  OR (SELECT ssid FROM pathfinder_a_stage.sensor_wifi_observation) IS DISTINCT FROM ''::bytea
  OR (SELECT report_count FROM pathfinder_a_stage.sensor_ble_observation)<>2
  THEN RAISE EXCEPTION 'wireless exact typed evidence mismatch'; END IF;
+ -- Exact cache read admitted; old scan_result cannot claim cache read time.
+ UPDATE pathfinder_a_stage.sensor_wifi_observation SET kind='cache_read',capture_method='cached_report',timestamp_source='api_report',bssid='02:11:22:33:44:55';
+ BEGIN
+ UPDATE pathfinder_a_stage.sensor_wifi_observation SET kind='scan_result';
+ RAISE EXCEPTION 'cache retrieval mislabeled as scan';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+ UPDATE pathfinder_a_stage.sensor_wifi_observation SET transmitter='02:11:22:33:44:55';
+ RAISE EXCEPTION 'cache retrieval invented frame role';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+ UPDATE pathfinder_a_stage.sensor_wifi_observation SET timestamp_source='driver_clock';
+ RAISE EXCEPTION 'cache retrieval mislabeled as RF time';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  IF EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='pathfinder_a_stage' AND c.relname LIKE 'sensor_%_fact') THEN RAISE EXCEPTION 'duplicated A dictionary'; END IF;
  BEGIN
  INSERT INTO pathfinder_a_stage.sensor_wifi_observation SELECT (jsonb_populate_record(NULL::pathfinder_a_stage.sensor_wifi_observation,to_jsonb(o)||jsonb_build_object('observation_id','00000000-0000-0000-0000-000000000099'))).* FROM pathfinder_a_stage.sensor_wifi_observation o;

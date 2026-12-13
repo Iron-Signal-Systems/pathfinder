@@ -74,8 +74,11 @@ func Validate[T Facts](r Record[T],expectedSensor string)error{
 		!oneOf(r.CaptureMethod,"passive_frame","passive_report","active_discovery","local_stack_event","cached_report"){
 		return ErrInvalid
 	}
-	// A cache retrieval time is not evidence of RF observation.
-	if r.CaptureMethod=="cached_report"&&oneOf(r.TimestampSource,"host_receive","api_report"){return ErrInvalid}
+	// Cache reads are their own Wi-Fi source family, not RF observations.
+	// Legacy scan_result continues to require an actual source observation time.
+	if r.Kind=="cache_read"{
+		if Stream[T]()!="wifi"||r.CaptureMethod!="cached_report"||r.TimestampSource!="api_report"{return ErrInvalid}
+	}else if r.CaptureMethod=="cached_report"&&oneOf(r.TimestampSource,"host_receive","api_report"){return ErrInvalid}
 	w:=int64(r.WindowSeconds)
 	if w<1||w>3600||3600%w!=0{return ErrInvalid}
 	w*=1_000_000_000
@@ -93,7 +96,8 @@ func Validate[T Facts](r Record[T],expectedSensor string)error{
 }
 
 func validWiFi(f WiFiFacts,k,m string)bool{
-	if k=="scan_result"{
+	if k=="scan_result"||k=="cache_read"{
+		if k=="cache_read"&&(m!="cached_report"||f.BSSID==nil||f.Transmitter!=nil||f.Receiver!=nil||f.Source!=nil||f.Destination!=nil){return false}
 		if !oneOf(m,"passive_report","active_discovery","cached_report")||f.Station!=nil||f.CurrentAP!=nil||f.StatusCode!=nil||f.ListenInterval!=nil||f.FrameType!=nil||f.Subtype!=nil{return false}
 	}else{
 		if m!="passive_frame"||!oneOf(k,"beacon","probe_response","association_request","association_response","reassociation_request","reassociation_response"){return false}

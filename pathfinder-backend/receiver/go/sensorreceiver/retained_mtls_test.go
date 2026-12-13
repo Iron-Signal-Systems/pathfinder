@@ -86,6 +86,9 @@ func TestRetainedMutualTLSBulk(t *testing.T){
  classic:=w.ClassicRecord{SchemaVersion:1,SensorID:"sensor-a",CaptureInstance:"mtls",InterfaceName:"hci0",CaptureMethod:"active_discovery",TimestampSource:"api_report",Kind:"inquiry_result",DecodeState:"complete",WindowSeconds:300,WindowStartNS:day.UnixNano(),FirstNS:day.UnixNano()+1,LastNS:day.UnixNano()+2,Count:3,Facts:w.ClassicFacts{Address:&w.Address{Kind:"classic_bdaddr",ValueHex:&address}}}
  le:=w.LERecord{SchemaVersion:1,SensorID:"sensor-a",CaptureInstance:"mtls",InterfaceName:"hci0",CaptureMethod:"passive_report",TimestampSource:"api_report",Kind:"advertisement",DecodeState:"complete",WindowSeconds:300,WindowStartNS:day.UnixNano(),FirstNS:day.UnixNano()+1,LastNS:day.UnixNano()+2,Count:3,Facts:w.LEFacts{Address:&w.Address{Kind:"public",ValueHex:&address}}}
  wr,e:=w.Encode(wifi);if e!=nil{t.Fatal(e)}
+ cache:=wifi;cache.Kind="cache_read";cache.CaptureMethod="cached_report";cache.TimestampSource="api_report"
+ bssid:="02:11:22:33:44:55";cache.Facts.BSSID=&bssid
+ cacheRaw,e:=w.Encode(cache);if e!=nil{t.Fatal(e)}
  cr,e:=w.Encode(classic);if e!=nil{t.Fatal(e)}
  lr,e:=w.Encode(le);if e!=nil{t.Fatal(e)}
  members:=[]member{
@@ -93,7 +96,7 @@ func TestRetainedMutualTLSBulk(t *testing.T){
   {"conntrack","1","mtls-ct",[]byte(`{"observed_at":"2026-11-20T10:45:25Z","schema_version":"1","record_type":"conntrack_event","event_type":"new","original":{},"reply":{},"original_counters":{},"reply_counters":{}}`+"\n")},
   {"identity","1","mtls-id",[]byte(`{"observed_at":"2026-11-20T10:45:25Z","schema_version":"1","record_type":"endpoint_identity_snapshot","endpoints":[]}`+"\n")},
   {"health","2","mtls-health",[]byte(`{"observed_at":"2026-11-20T10:45:25Z","schema_version":"2","record_type":"sensor_health","capture":{},"conntrack":{},"identity":{},"storage":{},"producer_lifecycle":[{"stream":"observations","state":"running","since":"2026-11-20T10:45:25Z","pressure_retries":0,"pressure_expired":0}]}`+"\n")},
-  {"wifi","1","mtls-wifi",line(wr)},{"bluetooth_classic","1","mtls-classic",line(cr)},{"bluetooth_le","1","mtls-le",line(lr)},
+  {"wifi","1","mtls-wifi",line(wr)},{"wifi","1","mtls-cache-read",line(cacheRaw)},{"bluetooth_classic","1","mtls-classic",line(cr)},{"bluetooth_le","1","mtls-le",line(lr)},
  }
  send:=func(c *http.Client,claimed string,items []member)(int,bulk.Response,error){
   t.Helper()
@@ -113,7 +116,7 @@ func TestRetainedMutualTLSBulk(t *testing.T){
   if res.StatusCode==201{if x=json.NewDecoder(res.Body).Decode(&r);x!=nil{return res.StatusCode,r,x};x=bulk.ValidateResponse(p,r)}else{_,x=io.Copy(io.Discard,res.Body)}
   return res.StatusCode,r,x
  }
- status,r,e:=send(good,"sensor-a",members);if e!=nil||status!=201||len(r.Receipts)!=7{t.Fatal("initial",status,r,e)}
+ status,r,e:=send(good,"sensor-a",members);if e!=nil||status!=201||len(r.Receipts)!=8{t.Fatal("initial",status,r,e)}
  for _,m:=range members{
   key,x:=sensoringest.ReadyKey("sensor-a",sensoringest.Stream(m.stream),m.id);if x!=nil{t.Fatal(x)}
   receipt,actual,x:=sensoringest.ReadReady(ready,key);if x!=nil||receipt.SchemaVersion!=m.version||receipt.RecordCount!=1||!bytes.Equal(actual,m.raw){t.Fatal("exact READY",m.stream,receipt,x)}
