@@ -8,6 +8,7 @@ import(
  "path/filepath"
  "sort"
  "strings"
+ "sync/atomic"
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -114,22 +115,24 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  },o.Side)
  first=nil
  gc:=relationalProofGC{};defer func(){pool.close();gc.close()}()
- if o.Side=="a"{return runLiveDiscoveryLoop(ctx,o,pool)}
- // Schedule a bounded page only after READY workers drain, using an
- // existing publisher worker connection. No extra connection or daemon.
- return runLiveDiscoveryLoop(ctx,o,pool,func()error{
-  result:=make(chan error,1)
+ if o.Side=="a"{return runRetainedContinuousLoop(ctx,o,pool)}
+ // At most one proof cleanup job is queued or active. It owns the GC
+ // cursor exclusively; discovery never waits for the cleanup to finish.
+ var gcPending atomic.Bool
+ var lastGC time.Time
+ return runRetainedContinuousLoop(ctx,o,pool,func()error{
+  if time.Since(lastGC)<o.PollInterval||!gcPending.CompareAndSwap(false,true){return nil}
   select{
   case pool.jobs<-func(worker liveWorker){
-   w,ok:=worker.(*relationalLiveWorker);if !ok{result<-errors.New("invalid proof cleanup worker");return}
+   defer gcPending.Store(false)
+   w,ok:=worker.(*relationalLiveWorker);if !ok{pool.cancel(errors.New("invalid proof cleanup worker"));return}
    pass,cancel:=context.WithTimeout(pool.ctx,o.PollInterval);defer cancel()
-   _,e:=gc.pass(pass,w.conn,o,opts,128);result<-e
+   _,e:=gc.pass(pass,w.conn,o,opts,128)
+   if e!=nil&&!errors.Is(e,context.DeadlineExceeded){pool.cancel(e)}
   }:
-  case <-pool.ctx.Done():return context.Cause(pool.ctx)
+   lastGC=time.Now()
+   return nil
+  case <-pool.ctx.Done():gcPending.Store(false);return context.Cause(pool.ctx)
   }
-  // Once enqueued the worker owns the cursor. Wait for it or for the
-  // pool to drain before releasing directory resources.
-  select{case e:=<-result:if errors.Is(e,context.DeadlineExceeded){return nil};return e
-  case <-pool.ctx.Done():return context.Cause(pool.ctx)}
  })
 }
