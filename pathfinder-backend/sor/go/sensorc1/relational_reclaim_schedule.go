@@ -10,7 +10,6 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
- "github.com/jackc/pgx/v5"
  "github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -80,6 +79,14 @@ func reclaimTransient(err error)bool{
  var n net.Error
  return pgconn.SafeToRetry(err)||errors.As(err,&n)
 }
+// A simultaneous deadline must not turn an unrelated proof/SQL error
+// into a retry. Only an explicit query cancellation is deadline-scoped.
+func reclaimRetryable(err error,deadline bool)bool{
+ if reclaimTransient(err){return true}
+ if !deadline{return false}
+ var sql *pgconn.PgError
+ return errors.Is(err,context.Canceled)||(errors.As(err,&sql)&&sql.Code=="57014")
+}
 func closeReclaimConnection(a *relationalAReclaimer){
  if a!=nil&&a.conn!=nil{ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel();_ = a.conn.Close(ctx)}
 }
@@ -100,12 +107,12 @@ func(w *adaptiveReclaimWorker)run(ctx context.Context,o LiveOptions,opts relatio
  if w.a!=nil&&w.a.conn.IsClosed(){w.close()}
  if w.a==nil{
   a,e:=w.open(task);if e!=nil{
-   if reclaimTransient(e)||errors.Is(task.Err(),context.DeadlineExceeded){return deferred,nil}
+   if reclaimRetryable(e,errors.Is(task.Err(),context.DeadlineExceeded)){return deferred,nil}
    return relationalReclaimPass{},e
   };w.a=a
  }
  result,e:=w.a.reclaimItem(task,o,opts,item)
- if e!=nil&&(reclaimTransient(e)||errors.Is(task.Err(),context.DeadlineExceeded)){
+ if e!=nil&&(reclaimRetryable(e,errors.Is(task.Err(),context.DeadlineExceeded))){
   // An ambiguous commit is never assumed successful. Discard the
   // connection and rediscover from durable reclaimed_at on the next
   // sweep; if committed, the item is no longer pending.
@@ -172,7 +179,7 @@ func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relatio
   deadline:=errors.Is(scanCtx.Err(),context.DeadlineExceeded);cancel()
   if e!=nil{
    if ctx.Err()!=nil{return nil}
-   if !deadline&&!reclaimTransient(e){return e}
+   if !reclaimRetryable(e,deadline){return e}
    closeReclaimConnection(scanner);scanner=nil
    fmt.Println("PATHFINDER_RETAINED_RECLAIM discovery_retry=true")
    if e=wait();e!=nil{if ctx.Err()!=nil{return nil};return e};continue
