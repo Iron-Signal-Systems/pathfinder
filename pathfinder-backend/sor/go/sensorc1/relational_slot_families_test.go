@@ -153,6 +153,16 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  schemaBefore,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
  var restored int64
  if e=admin.QueryRow(ctx,"SELECT count(*) FROM "+schemaBefore+"."+in.aParent).Scan(&restored);e!=nil||restored!=int64(count){t.Fatal("interrupted release lost rows",restored,e)}
+ // A reader's generation lease must defer release without blocking
+ // the controller. The authorized ledger and typed rows remain intact.
+ lease,e:=admin.Begin(ctx);if e!=nil{t.Fatal(e)}
+ defer lease.Rollback(context.Background())
+ if _,e=lease.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(731942,$1)",slot);e!=nil{t.Fatal(e)}
+ blockedCtx,blockedCancel:=context.WithTimeout(ctx,time.Second)
+ n,released,x:=tryReleaseNativeSlot(blockedCtx,rc,slot,gen)
+ blockedCancel()
+ if x!=nil||released||n!=0{t.Fatal("busy slot must defer",n,released,x)}
+ if e=lease.Rollback(ctx);e!=nil{t.Fatal(e)}
  nativeCursor=slotLabReclaimCursor{}
  progress,e:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
  if e!=nil||progress.Authorized!=0||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim restart",progress,e)}

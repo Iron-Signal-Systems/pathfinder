@@ -11,6 +11,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/jackc/pgx/v5/pgconn"
 )
 
 // Candidate slot authorization uses the same exact receiver receipt,
@@ -87,12 +88,36 @@ func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts re
  for rows.Next(){var i item;if e=rows.Scan(&i.slot,&i.gen);e!=nil{rows.Close();return p,e};slots=append(slots,i)}
  e=rows.Err();rows.Close();if e!=nil{return p,e}
  for _,i:=range slots{
-  var n int64
-  if e=conn.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",i.slot,i.gen).Scan(&n);e!=nil{return p,e}
-  if n<1{return p,errors.New("invalid native reclaimed count")}
+  n,released,e:=tryReleaseNativeSlot(ctx,conn,i.slot,i.gen)
+  if e!=nil{return p,e}
+  if !released{continue}
   p.Slots++;p.Records+=n
  }
  return p,nil
+}
+
+// One busy generation must not stall unrelated sealed generations.
+// Acquire the exact existing generation lease without waiting, then call
+// the unchanged SQL release function inside the same transaction. A
+// short table-lock timeout also defers an externally blocked TRUNCATE.
+// All count, identity and authorization checks remain in that function.
+// Only lock contention is deferred; SQL/proof errors remain fatal.
+func tryReleaseNativeSlot(ctx context.Context,conn *pgx.Conn,slot int,generation int64)(int64,bool,error){
+ tx,e:=conn.Begin(ctx);if e!=nil{return 0,false,e}
+ defer tx.Rollback(context.Background())
+ var available bool
+ if e=tx.QueryRow(ctx,"SELECT pg_try_advisory_xact_lock(731942,$1)",slot).Scan(&available);e!=nil{return 0,false,e}
+ if !available{return 0,false,nil}
+ if _,e=tx.Exec(ctx,"SET LOCAL lock_timeout='250ms'");e!=nil{return 0,false,e}
+ var n int64
+ if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,generation).Scan(&n);e!=nil{
+  var sql *pgconn.PgError
+  if errors.As(e,&sql)&&sql.Code=="55P03"{return 0,false,nil}
+  return 0,false,e
+ }
+ if n<1{return 0,false,errors.New("invalid native reclaimed count")}
+ if e=tx.Commit(ctx);e!=nil{return 0,false,e}
+ return n,true,nil
 }
 
 // The retained reclamation service has one native controller, with no

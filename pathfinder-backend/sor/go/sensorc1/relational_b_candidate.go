@@ -69,7 +69,7 @@ func(v *relationalBStage)verify(ctx context.Context,dir,key string,sensor LiveSe
 }
 func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes,slot int,generation int64)(sensoringest.ReadyReceipt,error){
  var zero sensoringest.ReadyReceipt
- if v==nil||v.conn==nil||ctx==nil||maxRecords<1||maxRecords>retainedProjectionMaxRecords||maxBytes<1||maxBytes>retainedProjectionMaxBytes{return zero,errors.New("invalid B staging worker")}
+ if v==nil||v.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return zero,errors.New("invalid B staging worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return zero,e}
  if e=validateRetainedObservationVersion(meta);e!=nil{return zero,e}
  plan,e:=liveOriginalPlan(meta,key,sensor);if e!=nil{return zero,e}

@@ -26,23 +26,10 @@ func retainedRuntimeConnection(ctx context.Context,o LiveOptions)(*pgx.Conn,erro
  cfg,e:=pgx.ParseConfig("host="+o.Socket+" port=5432 user="+o.Role+" dbname="+CloneDatabase+" sslmode=disable connect_timeout=6");if e!=nil{return nil,e}
  cfg.Host=o.Socket;cfg.Port=5432;cfg.User=o.Role;cfg.Database=CloneDatabase;cfg.Password="";cfg.TLSConfig=nil;cfg.Fallbacks=nil
  cfg.RuntimeParams=map[string]string{"application_name":"pathfinder-retained-"+o.Side,"synchronous_commit":"on","standard_conforming_strings":"on","search_path":"pg_catalog,pg_temp"}
- for k,v:=range retainedStageSQLTuning(o.Side){cfg.RuntimeParams[k]=v}
  if o.Side=="b"{cfg.RuntimeParams["default_transaction_read_only"]="on"}else{cfg.RuntimeParams["default_transaction_read_only"]="off"}
  conn,e:=pgx.ConnectConfig(ctx,cfg);if e!=nil{return nil,e}
  if e=checkRetainedRuntimeRole(ctx,conn,o);e!=nil{conn.Close(context.Background());return nil,e}
  return conn,nil
-}
-// Session-local query planning, not a database-wide memory or durability
-// change. B consumes every row of each cursor. C uses slot/batch-specific
-// cardinalities rather than reusing a generic plan across recycled slots.
-// work_mem is per plan node, not per session: keep the per-stage worker
-// ceilings and measure temporary I/O and memory during acceptance.
-func retainedStageSQLTuning(side string)map[string]string{
- switch side{
- case "b":return map[string]string{"cursor_tuple_fraction":"1.0","work_mem":"32MB"}
- case "c":return map[string]string{"plan_cache_mode":"force_custom_plan","work_mem":"64MB"}
- default:return nil
- }
 }
 func checkRetainedRuntimeRole(ctx context.Context,conn *pgx.Conn,o LiveOptions)error{
  var safe bool

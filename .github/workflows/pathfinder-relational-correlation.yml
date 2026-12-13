@@ -2,7 +2,6 @@ name: Pathfinder relational correlation gates
 on:
   push:
     branches: [dev/backend, dev/backend-relational-correlation-20261208]
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -105,7 +104,6 @@ jobs:
           sh -n pathfinder-backend/receiver/deploy/rc.d/pathfinder_retained_receiver
           cd pathfinder-backend/sor/go
           go test ./sensorc1 ./wirelesssor ./retention
-          go test -race -count=5 ./sensorc1 -run '^TestRetainedContinuousDiscovery'
           GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/...
           sh ../../dev/deploy/c220/test-retained-peer-ci.sh pf-a-stage
           PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRetainedRolesPostgres$'

@@ -244,33 +244,18 @@ func runLiveDiscoveryLoop(ctx context.Context,o LiveOptions,pool *livePool,after
  }
 }
 func liveScanKeys(o LiveOptions,pool *livePool,keys []string,full bool)(LiveProgress,error){
- return liveScanKeysMode(o,pool,keys,full,nil)
-}
-
-// Retained runtime uses a persistent dispatch state; legacy callers retain
-// the synchronous pass semantics for compatibility and existing tests.
-func liveScanKeysMode(o LiveOptions,pool *livePool,keys []string,full bool,continuous *liveContinuousState)(LiveProgress,error){
- progress:=&LiveProgress{Side:o.Side}
- mu:=&sync.Mutex{}
- if continuous!=nil{progress=&continuous.progress;mu=&continuous.progressMu}
- if !full&&len(keys)==0{
-  if continuous!=nil{return continuous.take(o.Side),context.Cause(pool.ctx)}
-  return *progress,nil
- }
+ progress:=LiveProgress{Side:o.Side}
+ if !full&&len(keys)==0{return progress,nil}
  ctx:=pool.ctx
+ var mu sync.Mutex
  var outstanding atomic.Int64
  outstanding.Store(1) // submission sentinel; workers may finish while discovery runs
  drained:=make(chan struct{})
  finished:=func(){if outstanding.Add(-1)==0{close(drained)}}
  submit:=func(key string)error{
-  if continuous!=nil&&!continuous.claim(key){return nil}
   outstanding.Add(1)
-  finishKey:=func(){
-   if continuous!=nil{continuous.release(key)}
-   finished()
-  }
   job:=func(w liveWorker){
-   defer finishKey()
+   defer finished()
    if ctx.Err()!=nil{return}
    if o.Relational{
     if _,e:=sensoringest.ReadRetiredReceipt(o.Directory,key);e==nil{return}else if !errors.Is(e,os.ErrNotExist){pool.cancel(e);return}
@@ -332,7 +317,7 @@ func liveScanKeysMode(o LiveOptions,pool *livePool,keys []string,full bool,conti
    if done{progress.Completed++;progress.Records+=int64(r.RecordCount);pool.records.Add(int64(r.RecordCount));pool.units.Add(1)}else{progress.Deferred++}
    mu.Unlock()
   }
-  select{case <-ctx.Done():finishKey();return context.Cause(ctx);case pool.jobs<-job:return nil}
+  select{case <-ctx.Done():finished();return context.Cause(ctx);case pool.jobs<-job:return nil}
  }
  scan:=func()error{
   if !full{
@@ -362,13 +347,11 @@ func liveScanKeysMode(o LiveOptions,pool *livePool,keys []string,full bool,conti
  }
  if e:=scan();e!=nil{pool.cancel(e)}
  finished()
- // Retained discovery must not wait for unrelated long-running originals.
- // In-flight ownership spans scans; only the worker may release a key.
- if continuous!=nil{return continuous.take(o.Side),context.Cause(ctx)}
- // Legacy synchronous callers still require a complete pass.
+ // Cancellation can abandon queued work. There is no waiter goroutine or
+ // success checkpoint for those jobs; restart reconciliation retries them.
  select{case <-drained:case <-ctx.Done():}
  mu.Lock();defer mu.Unlock()
- return *progress,context.Cause(ctx)
+ return progress,context.Cause(ctx)
 }
 
 // Remove only this service's obsolete scheduling markers after all
