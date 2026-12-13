@@ -1,474 +1,79 @@
-# Pathfinder
+# ISS Pathfinder
 
 <p align="center">
-  <img src="docs/images/pathfinder.png" alt="Pathfinder — Threat Intelligence" width="100%">
+  <img src="docs/images/pathfinder.png" alt="Pathfinder — Infrastructure Operational Intelligence" width="100%">
 </p>
 
-**Pathfinder by Iron Signal Systems**
+**Infrastructure Operational Intelligence Platform — Iron Signal Systems**
 
-Pathfinder is a threat-intelligence and operational-correlation system.
+*Observe. Preserve. Verify. Correlate.*
 
-Its purpose is to preserve what intelligence sources said, preserve what authorized sensors actually observed, and let Pathfinder determine where those two bodies of information intersect without turning correlation into manufactured certainty.
+Pathfinder is designed as an on-premises platform for collecting, preserving, verifying, organizing and presenting attributable infrastructure observations and external intelligence. Its purpose is to give the Person in Charge (PIC) evidence and reproducible relationships for informed decisions.
 
-Pathfinder is pre-release and under active development.
+**Pathfinder makes no inference.** It does not infer cause, intent, maliciousness, compromise or significance. Interpretation, inference, judgment and decisions belong to the PIC. External judgments remain attributable source claims. Deterministic correlation, explicit criteria matching and exact evidence consolidation are not judgments.
 
-## Mission
+## Product direction
 
-Pathfinder should help an operator answer:
+- Native network observation: V7 wired evidence and canonical wireless V1, including Wi-Fi and Bluetooth where supported.
+- System observation: native events, exact OS/software audit, telemetry, hardware condition and role-specific service health. Discover and map real data before finalizing representations; preserve individual event occurrences using lossless structural encoding.
+- Regular backend: authenticated receiver, temporary relational A, independent B verification, C retained evidence, reclamation, maintenance and tiered storage.
+- Optic: independent provider intelligence acquisition, normalization, versioning and retention; no observation correlation or findings.
+- Future independent correlation engine: reproducible domain and cross-domain evidence relationships, not inference.
+- Future independent Exchange Engine: authorized bidirectional template-driven exchange, Security Onion initial development target only. No additional Pathfinder licensing for interoperability or customer data access.
+- Frontend: infrastructure overview, evidence drill-down, governed administration and PIC workspace; no direct SQL access or independent analytical judgment.
 
-1. **What do we know about this threat or observable?**
-2. **Where did that knowledge come from?**
-3. **What have we actually observed in our environment?**
-4. **Does the intelligence apply to those observations?**
-5. **Has new intelligence changed how we should interpret historical activity?**
-6. **Why did Pathfinder reach that interpretation?**
+Pathfinder is pre-release. The current network, wireless, retained backend and Optic branches contain development candidates with distinct acceptance gates. The broader system, correlation, Exchange and frontend directions are planned, not claims of implemented capability. Backend C is retained evidence processing, not the future correlation engine. See the [roadmap](ROADMAP.md) and [development governance](docs/DEVELOPMENT-GOVERNANCE.md) for source lineage and outstanding work.
 
-> **Pathfinder owns the organization's record and interpretation of threat intelligence.**
-
-Pathfinder is authoritative for the intelligence records, provenance, processing history, correlations, and assessments it creates and maintains. It is not automatically authoritative for the real-world truth of an external assertion.
-
-## Core Operating Model
-
-Pathfinder preserves three distinct categories:
-
-```text
-WHAT THE SOURCE SAID
-    preserved source material
-    attributable Assertions
-
-WHAT WAS OBSERVED
-    sensor observations
-    Sightings from identified observation authorities
-
-WHAT PATHFINDER UNDERSTOOD
-    normalized intelligence
-    Relationships
-    correlation results
-    applicability
-    Assessments
-```
-
-These categories must remain distinguishable.
-
-```text
-source assertion != established fact
-observable != malicious
-sighting != compromise
-correlation != identity
-association != attribution
-confidence != authorization
-new intelligence != rewritten history
-```
-
-## The Operational Intelligence Loop
+## Evidence and architecture
 
 ```mermaid
 flowchart TD
-  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
-  R --> A["A: atomic typed ingestion"]
-  A --> D[("Shared PostgreSQL SoR")]
-  R --> B["B: independent source verification"]
-  D --> B
-  B --> C["Exact proof / custody reclamation"]
-  D --> M["Scheduled correlation and retention"]
-  M --> T["FAST → WARM → COLD → expiry"]
+ S["Native sensors"] --> R["Receiver / durable custody"]
+ R --> A["A / temporary staging"]
+ R --> B["B / independent verification"]
+ A --> B
+ B --> C["C / retained evidence"]
+ C --> T["FAST / WARM / COLD"]
+ T --> Q["Governed evidence interface"]
+ O["Independent Optic"] -.-> K["Future independent correlation"]
+ Q -.-> K
+ Q -.-> U["Frontend"]
+ K -.-> U
+ E["Future Exchange"] <-.-> Q
+ U --> P["PIC / interpretation and decisions"]
 ```
 
-The evidence lifecycle is running in the isolated C220 development environment. The following diagram separates planned intelligence integration from the deployed evidence lifecycle.
+Target architecture; dashed links are planned. Keep original observations, source assertions, deterministic results and human assessments distinct. Correlation is not causation or identity. Coverage limitations, unknown values and conflicting claims must remain visible. Historical reprocessing must not rewrite original evidence. Honor governed retention and exact custody proof, not indefinite storage by implication.
 
-```mermaid
-flowchart TD
-  E["Verified observations and relationships"] --> I["Governed intelligence integration"]
-  O["Threat intelligence / OPTIC"] -.-> I
-  I -.-> A["Applicability and assessment"]
-  A -.-> Q["Operator query and reporting"]
-```
+## Development workflow
 
-Dashed links are planned integration, not production acceptance. OPTIC remains independently developed.
+See [development governance](docs/DEVELOPMENT-GOVERNANCE.md) and [AGENTS.md](AGENTS.md). Protected main is the reviewed common foundation. Permanent development branches are `dev/sensors`, `dev/backend`, `dev/optic`, and `dev/ui`. Create `dev/correlation` and `dev/exchange` when their independent engineering begins. Correct defects in the owning branch; CI and native operator acceptance are separate; no main merge without operator approval.
 
-A sensor can tell Pathfinder:
+## Documentation
 
-```text
-endpoint A contacted example.net
-at time T
-using protocol/port P
-with TLS SNI example.net
-```
+- [Roadmap](ROADMAP.md)
+- [Operational intelligence architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
+- [Documentation index](docs/README.md)
+- [Backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
+- [Sensor data map](docs/SENSOR-DATA-MAP.md)
+- [Relational dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
+- [Backend acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md)
+- [Observation retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md)
 
-A threat source can separately tell Pathfinder:
-
-```text
-Source X reports example.net
-served as command-and-control
-for Campaign Y
-during period Z
-and affected platform Q
-```
-
-Pathfinder's job is to preserve both records, determine whether they intersect, determine whether the assertion is applicable to the specific Sighting, and create a traceable Assessment.
-
-The sensor does **not** decide that the traffic was malicious.
-
-The source does **not** prove that the observed traffic was malicious.
-
-Pathfinder does **not** silently collapse those facts into one truth value.
-
-## Current Architecture
-
-The V7 integration branch contains the currently deployed development evidence pipeline: Gateway and Pi sensors share one authenticated receiver; A records typed evidence and B independently compares original records against committed SQL. Exact verification or an explicitly proven retention disposition permits transport reclamation. One SoR database contains partitioned observations, sparse V7 protocol children and scheduled name/address relationship correlation. Automatic FAST/WARM/COLD movement and expiration are enabled under the configurable 2/7/90-day policy. Native age-eligible transitions and sustained capacity remain acceptance gates. The integration branch is not yet merged or released.
-
-See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [sensor data map](docs/SENSOR-DATA-MAP.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). External intelligence-source preservation remains separately governed; no general reporting or OPTIC integration is claimed.
-
-## Why Sensor Data Belongs in Pathfinder
-
-Pathfinder is not collecting network observations so it can become a general monitoring platform.
-
-Sensor data exists to make threat intelligence operational.
-
-It lets Pathfinder answer questions such as:
-
-```text
-Have we ever seen this domain?
-
-Which endpoints contacted this infrastructure?
-
-When did the observations occur?
-
-What SNI or DNS context was visible?
-
-What endpoint identity existed at the time?
-
-Does the campaign's affected platform match the observed endpoint?
-
-Did the observation occur during the intelligence validity window?
-
-What did we know then?
-
-What do we know now?
-
-Which historical observations deserve another look?
-```
-
-This makes historical reprocessing a first-class capability.
-
-New intelligence may change Pathfinder's current Assessment of an old Sighting. It must never rewrite the original Sighting or make later knowledge appear to have existed earlier.
-
-See [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md).
-
-## Pathfinder Is Not a SIEM
-
-Pathfinder intentionally does not aim to become the organization's general-purpose event lake.
-
-Pathfinder is not being designed as the primary home for:
-
-```text
-all Windows event logs
-all Linux syslog
-generic application logs
-VPN login dashboards
-switch health logs
-generic firewall event streams
-SOC case-management queues
-general infrastructure monitoring
-```
-
-A narrow observation may enter Pathfinder when it materially supports a threat-intelligence Sighting or applicability decision.
-
-The distinction is purpose:
-
-```text
-SIEM
-    What security events are happening across the environment?
-
-PATHFINDER
-    What does our threat intelligence mean,
-    what have we actually observed,
-    and where do those two intersect?
-```
-
-## Sensor Boundary
-
-Registered sensors supply attributable observations, conntrack events, endpoint identity snapshots and health evidence. The sender retains custody until the authenticated receiver receipt confirms durable preservation. Sensor development is separate from backend integration; main does not certify the device implementation.
-
-See [sensor ingestion contract](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md).
-
-## Source Preservation
-
-The canonical intelligence-source path remains:
-
-```text
-Source
-  |
-  v
-SourceCollection
-  |
-  v
-RetrievalEvent
-  |
-  v
-SourceArtifact
-  |
-  v
-SourceRecord
-  |
-  v
-Assertion
-  |
-  v
-normalized Pathfinder intelligence
-```
-
-A `SourceArtifact` preserves exact acquired source bytes at the defined preservation boundary.
-
-A `SourceRecord` is a logical source item represented within that artifact.
-
-```text
-SourceArtifact != SourceRecord
-SourceRecord   != Assertion
-Assertion      != Assessment
-```
-
-> **Preserve what was received before deciding what it means.**
-
-## Core Intelligence Objects
-
-```text
-SOURCE / PROVENANCE
-    Source
-    SourceCollection
-    RetrievalEvent
-    SourceArtifact
-    SourceRecord
-
-INTELLIGENCE
-    Assertion
-    Observable
-    Indicator
-    Sighting
-    Assessment
-    Relationship
-    ThreatActor
-    Campaign
-    Malware
-    Tool
-    Vulnerability
-    Technique
-    Infrastructure
-    Report
-
-INTELLIGENCE STATE
-    LifecycleEvent
-    IntelligenceConflict
-
-SYSTEM HISTORY
-    ChangeRecord
-    ChangeSet
-    AuditEvent
-    ProcessingRecord
-```
-
-Important distinctions:
-
-```text
-Assertion
-    attributable claim
-
-Observable
-    neutral canonical value
-
-Sighting
-    recorded observation
-
-Assessment
-    Pathfinder-recorded judgment
-
-Relationship
-    governed connection between intelligence objects
-```
-
-An external statement that an IP is C2 is an `Assertion`.
-
-A sensor observing communication with that IP is a `Sighting`.
-
-Pathfinder deciding that the external assertion is applicable to that historical Sighting is an `Assessment`.
-
-## Permanent History
-
-> **The original record is maintained no matter what.**
-
-Pathfinder uses forward-moving historical semantics.
-
-```text
-revoked     != deleted
-superseded  != deleted
-disputed    != deleted
-expired     != benign
-new finding != rewritten old record
-```
-
-New threat intelligence may trigger historical reprocessing. Reprocessing creates new processing lineage and, where justified, new Assessments. It does not alter the source record or the original sensor observation.
-
-## Confidence, Reliability, and Corroboration
-
-Pathfinder does not reduce intelligence quality to one unexplained score.
-
-It keeps separate:
-
-```text
-source reliability
-source-reported confidence
-Pathfinder Assessment confidence
-analyst confidence
-corroboration
-age / recency
-operational relevance
-applicability
-```
-
-Repeated delivery of one upstream report does not become independent corroboration.
-
-Repeated Sightings do not themselves prove maliciousness.
-
-## STIX, TAXII, and ATT&CK
-
-STIX 2.1 and TAXII 2.1 are interoperability boundaries, not Pathfinder's internal truth model.
-
-```text
-valid STIX != trusted intelligence
-successful TAXII transport != intelligence accepted
-```
-
-MITRE ATT&CK remains optional classification/reference metadata.
-
-> **ATT&CK is a classification aid, not a prerequisite for understanding or proving a compromise.**
-
-## ISS Product Boundaries
-
-```text
-Atlas
-    asset/environment authority
-
-FI
-    file and file-system observation authority
-
-Stronghold
-    authoritative network observation and enforcement for Stronghold deployments
-
-Pathfinder Sensors
-    authority for what each identified sensor directly observed at its vantage
-
-Pathfinder
-    threat-intelligence record, correlation, applicability, and interpretation
-
-Guidon
-    backup/recovery authority
-```
-
-Integration shares information. It does not transfer domain authority.
-
-A Pathfinder sensor observation does not become authoritative full-packet history. Stronghold full PCAP does not become a Pathfinder conclusion. FI file observations do not become compromise conclusions. Atlas context does not make Pathfinder the asset authority.
-
-## Current Development Status
-
-The completed foundation is retained:
-
-```text
-Phase 0
-    threat-intelligence semantics and contracts
-    COMPLETE
-
-Phase 1.1
-    runtime and repository foundation
-    COMPLETE
-
-Phase 1.2
-    source foundation / minimal relational schema
-    COMPLETE
-
-Phase 1.3
-    exact source preservation
-    COMPLETE
-
-Phase 1.4
-    first external collector — CISA KEV
-    COMPLETE
-```
-
-The current roadmap separates evidence ingestion from downstream operational intelligence.
-
-The evidence backend is live in the isolated development database. Broader intelligence implementation continues with:
-
-```text
-Phase 1.5 — Observable Normalization
-```
-
-The immediate objective is not broad feed count or UI breadth. It is one trustworthy end-to-end path:
-
-```text
-threat source
-  -> preserved Assertion
-  -> normalized Observable
-  -> sensor observation
-  -> Sighting
-  -> correlation
-  -> applicability
-  -> Assessment
-  -> historical reprocessing
-  -> explainable query result
-```
-
-See [`ROADMAP.md`](ROADMAP.md).
-
-## Governing Documentation
-
-Current implementation direction:
-
-- [`ROADMAP.md`](ROADMAP.md)
-- [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
-- [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
-- [`pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md`](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md) — source of record schema dictionary (development)
-- [`pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md`](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md) — live backend acceptance, replay and performance gates
-- [`pathfinder-backend/dev/deploy/c220/INSTALL.md`](pathfinder-backend/dev/deploy/c220/INSTALL.md) — current backend deployment and persistent startup
-- [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
-
-The governing semantic contracts define current product behavior. Superseded pre-release designs belong in Git history, not current documentation.
-
-## Engineering Direction
-
-Pathfinder follows the Iron Signal Systems engineering philosophy:
-
-```text
-explicit boundaries
-truthful state reporting
-minimal justified dependencies
-narrow inspectable implementations
-failure behavior designed with the success path
-no manufactured certainty
-no hidden authority transfer
-permanent original history
-rebuildable derived views
-```
-
-See [`AGENTS.md`](AGENTS.md) for repository-wide contributor rules.
+Existing technical documents describe their own implementation scope. Older statements that authorize automated judgment or limit Pathfinder to threat-only observations are superseded by development governance; corresponding code and contracts require reconciliation before activation.
 
 ## Security
 
-See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and project security scope.
+See [SECURITY.md](SECURITY.md).
 
 ## License
 
-Pathfinder is proprietary source-available software, not open-source software.
-
-See [`LICENSE`](LICENSE) for permitted evaluation use and restrictions.
-
----
-
-> **Preserve the source. Preserve the observation. Preserve the original record. Preserve uncertainty. Re-evaluate interpretation without rewriting history.**
+Pathfinder is proprietary source-available software, not open-source software. See [LICENSE](LICENSE) for evaluation use and restrictions.
 
 ## Repository ownership
 
-- [Backend suite](pathfinder-backend/README.md): independent component source and deployment assets.
-- [Sensors](pathfinder-sensors/unifi/udm-pro/README.md): device implementation.
-- [Framework](pathfinder-framework/README.md): common Go contracts and utilities.
+- [Backend suite](pathfinder-backend/README.md)
+- [Sensors](pathfinder-sensors/unifi/udm-pro/README.md)
+- [Framework](pathfinder-framework/README.md)
 
-The repository layout does not change deployed service identifiers, custody, database identities or configuration.
+The branch and product reconciliation does not authorize changes to deployed services, databases, custody or configuration.

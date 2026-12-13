@@ -1,5 +1,9 @@
 # Pathfinder Agent and Contributor Rules
 
+## Governing development model
+
+Follow [development governance](docs/DEVELOPMENT-GOVERNANCE.md) for branch ownership, operator acceptance, product scope and the mandatory no-inference boundary. Those rules take precedence over older incompatible wording in this file and semantic contracts. Do not treat historical experimental implementations as active architecture. Repository-write authorization requirements below remain in force.
+
 ## Purpose
 
 This file defines how contributors, coding agents, and automation work within the Pathfinder repository.
@@ -61,136 +65,15 @@ Maintain one current pre-release design and implementation description. Supersed
 
 ## Product Authority
 
-> **Pathfinder owns the organization's record and interpretation of threat intelligence.**
-
-Pathfinder is authoritative for its threat-intelligence records, provenance, processing history, correlations, applicability results, Assessments, conflicts, lifecycle, and governed change history.
-
-It is not automatically authoritative for the real-world truth of an external Assertion.
-
-A Pathfinder sensor is authoritative only for the record of what that identified sensor observed at its documented vantage and under its documented collection semantics.
-
-```text
-sensor observation
-    != authoritative full network truth
-
-sensor match
-    != maliciousness
-
-sensor absence under incomplete coverage
-    != proof of absence
-```
-
-ISS product authority remains separated:
-
-```text
-Atlas
-    asset/environment context
-
-FI
-    file and file-system observations
-
-Stronghold
-    Stronghold network observations and enforcement decisions
-
-Pathfinder Sensors
-    observations made by each identified Pathfinder sensor
-
-Pathfinder
-    organizational threat-intelligence record,
-    correlation, applicability, and interpretation
-
-Guidon
-    backup/recovery state
-```
-
-Integration shares information. It does not transfer domain authority.
+Pathfinder is authoritative for its own preserved records, provenance, verification, deterministic processing and audit history, not for the truth of external claims. Sensors are authoritative only for recorded observations at their documented vantage and coverage. Atlas, FI, Stronghold and Guidon retain their own domain authorities. The PIC alone interprets and judges local evidence; external judgments remain attributable claims.
 
 ## Product Boundary
 
-Pathfinder may:
-
-```text
-receive
-preserve
-validate
-parse
-normalize
-deduplicate
-record observations
-derive Sightings
-correlate
-evaluate applicability
-enrich
-assess
-relate
-reprocess history
-age
-expire
-supersede
-revoke
-dispute
-query
-report
-export
-publish
-```
-
-Pathfinder does not silently become:
-
-```text
-a general-purpose SIEM
-a universal event lake
-a firewall
-an EDR
-an endpoint enforcement system
-an identity authority
-an asset authority
-a vulnerability scanner
-an authoritative full-packet-capture system
-a backup/recovery authority
-a SOAR platform
-an autonomous remediation engine
-```
-
-The sensor observation plane exists to make threat intelligence operational, not to ingest data merely because data exists.
+Pathfinder is an on-premises Infrastructure Operational Intelligence Platform. Network, event, system, software audit, health, service and authorized external observations are in scope. Collect for a documented operational purpose with bounded resources, provenance and retention. Do not implement autonomous enforcement, remediation, inference, identity attribution, compromise determination or risk judgment. Preserve existing ISS authority boundaries.
 
 ## Three Categories of Truth
 
-Preserve the distinction between:
-
-```text
-WHAT THE SOURCE SAID
-    preserved source material
-    attributable Assertion
-
-WHAT WAS OBSERVED
-    sensor observations
-    Sightings from identified observation authorities
-
-WHAT PATHFINDER UNDERSTOOD
-    normalized intelligence
-    correlation
-    applicability
-    Relationships
-    Assessments
-```
-
-These categories must not be silently collapsed.
-
-Examples:
-
-```text
-Source A says 203.0.113.17 is C2
-    -> Assertion
-
-UDM-A observes endpoint X contacting 203.0.113.17
-    -> observation / Sighting
-
-Pathfinder determines Source A's C2 assertion applies to that Sighting
-    -> Assessment
-```
-
-Those are different records.
+Keep source assertions, direct observations, and deterministic processing results distinct from PIC-authored judgments. A source reporting an IP as C2 is an assertion; a sensor observing the IP is an observation; a documented exact IP match is a correlation result. Only the PIC may judge whether a specific session represents C2. External judgments are attributed to their origin, never adopted as established truth.
 
 ## Canonical Record Families
 
@@ -395,30 +278,7 @@ When safe canonicalization cannot be established, return the appropriate malform
 
 ## Assertion and Assessment Rules
 
-`Assertion` records an attributable claim.
-
-`Assessment` records a Pathfinder judgment.
-
-Assessment authorities are:
-
-```text
-HUMAN_ANALYST
-PATHFINDER_PROCESS
-```
-
-External-source judgments remain Assertions.
-
-Machine and human Assessments remain distinguishable.
-
-Sighting may be an Assessment subject where the assessment type permits it.
-
-Do not implement judgment as a mutable universal truth field such as:
-
-```text
-indicator.malicious = true
-```
-
-when the value actually belongs to an Assessment.
+Assertions are attributable claims. Assessments are PIC-authored judgments with author, time and referenced evidence; imported external judgments remain Assertions with provenance. No PATHFINDER_PROCESS judgment or confidence generation is authorized. Deterministic correlation and explicit applicability criteria results are distinct from Assessments. Preserve existing historical records; reconcile incompatible code and schemas before enabling affected functions.
 
 ## Correlation Rules
 
@@ -814,34 +674,7 @@ Integration outage or authentication failure means coverage may be degraded. It 
 
 ## SIEM Boundary
 
-Pathfinder is not a general-purpose SIEM.
-
-Do not add broad event collection merely because it may someday be useful.
-
-In-scope sensor data should have a clear relationship to:
-
-```text
-Observable
-Sighting
-threat relevance
-applicability
-coverage
-historical correlation
-```
-
-Out of scope by default:
-
-```text
-all Windows event logs
-all syslog
-generic application logs
-general infrastructure metrics
-generic authentication dashboards
-SOC case-management queues
-unbounded event retention
-```
-
-A future SIEM may exchange selected data with Pathfinder through a defined contract.
+Pathfinder is not identified as a SIEM. Operational and security-relevant Windows events, Linux syslog, application/infrastructure logs, software audits, telemetry and service/hardware health are in scope when collected under approved templates, bounded policies and data maps. Do not collect without a documented purpose or permit unbounded retention. Exchange with authorized systems is optional, with Security Onion the initial unvalidated target.
 
 ## Enforcement Boundary
 
@@ -1018,46 +851,7 @@ Exact runtime priorities must be measured and implemented deliberately.
 
 ## Scope Discipline
 
-Work within the current roadmap phase and approved engineering slice.
-
-Current implementation sequence begins at:
-
-```text
-Phase 1.5 — Observable Normalization
-```
-
-The immediate core path is:
-
-```text
-Observable normalization
-Relationships
-Sightings
-sensor ingestion
-sensor observation store
-one high-context network threat source
-correlation
-applicability / Assessment
-historical reprocessing
-query
-validation
-```
-
-Do not prematurely implement:
-
-```text
-dozen-plus feed catalogs
-generic plugin ecosystems
-general-purpose SIEM ingestion
-automated enforcement
-AI analyst replacement
-complex graph infrastructure
-broad SOAR functionality
-large-scale enrichment farms
-polished UI
-unbounded analytics
-```
-
-unless explicitly added to the current approved roadmap slice.
+Use the approved [roadmap](ROADMAP.md) and [development governance](docs/DEVELOPMENT-GOVERNANCE.md). Preserve the existing native network, retained backend and Optic work. System collection begins with real discovery and data maps; correlation and Exchange begin only in their own designated branches when authorized. Do not introduce automated inference, enforcement or competing permanent development paths.
 
 ## Repository Operations
 
@@ -1161,7 +955,7 @@ Also verify that:
 - confidence has not silently become authorization;
 - incomplete search/index/coverage is not presented as complete;
 - failures and uncertainty remain visible;
-- Pathfinder has not drifted into general-purpose SIEM scope without an explicit roadmap decision; and
+- Pathfinder has remained within the approved operational scope and has not generated inference or automated judgment; and
 - applicable repository-owned validation has been run.
 
 Clearly report any validation or test that could not be executed.

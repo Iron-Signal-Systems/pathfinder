@@ -1,5 +1,7 @@
 # Pathfinder Phase 0.4 — Assertion and Assessment Model
 
+> **Current authority correction:** [development governance](DEVELOPMENT-GOVERNANCE.md) supersedes any clause below authorizing PATHFINDER_PROCESS judgment, inference or generated assessment confidence. Assessments are PIC-authored judgments; external judgments remain attributed Assertions. Deterministic results are separate, and existing historical records must be preserved. Affected schema, code and tests require reconciliation before activation; this notice does not claim the audit is complete.
+
 ## Purpose
 
 Pathfinder must distinguish an attributable claim from Pathfinder's or an authorized analyst's judgment of that claim.
