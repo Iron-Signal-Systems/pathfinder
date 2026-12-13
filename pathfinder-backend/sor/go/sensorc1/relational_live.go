@@ -108,6 +108,16 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  path:=filepath.Join(o.StateDir,".binding")
  exists,err:=liveDone(path,binding);if err!=nil{return err}
  if !exists{if err=livePublish(path,binding);err!=nil{return err}}
+ // Native B/C discovery reads only committed slot members. A retains its
+ // receiver-owned READY discovery. The discovery connection is read-only
+ // in its use, independently validated, and never executes stage work.
+ var discovery *relationalLiveWorker
+ if o.Side!="a"&&first.(*relationalLiveWorker).dispatch.slotRouting{
+  w,actual,e:=prepare(ctx);if e!=nil{return e}
+  if actual!=oid{w.close();return errors.New("native discovery database identity changed")}
+  discovery=w.(*relationalLiveWorker)
+  defer discovery.close()
+ }
  pool:=newRetainedLivePool(ctx,minWorkers,maxWorkers,first,func(c context.Context)(liveWorker,error){
   w,actual,e:=prepare(c);if e!=nil{return nil,e}
   if actual!=oid{w.close();return nil,errors.New("retained worker database identity changed")}
@@ -116,11 +126,15 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  first=nil
  gc:=relationalProofGC{};defer func(){pool.close();gc.close()}()
  if o.Side=="a"{return runRetainedContinuousLoop(ctx,o,pool)}
+ runLoop:=func(after func()error)error{
+  if discovery!=nil{return runNativeEligibleLoop(ctx,o,opts,pool,discovery.conn,after)}
+  return runRetainedContinuousLoop(ctx,o,pool,after)
+ }
  // At most one proof cleanup job is queued or active. It owns the GC
  // cursor exclusively; discovery never waits for the cleanup to finish.
  var gcPending atomic.Bool
  var lastGC time.Time
- return runRetainedContinuousLoop(ctx,o,pool,func()error{
+ return runLoop(func()error{
   if time.Since(lastGC)<o.PollInterval||!gcPending.CompareAndSwap(false,true){return nil}
   select{
   case pool.jobs<-func(worker liveWorker){

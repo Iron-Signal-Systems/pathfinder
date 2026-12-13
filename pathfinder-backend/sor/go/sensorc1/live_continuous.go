@@ -23,6 +23,10 @@ func(s *liveContinuousState)claim(key string)bool{
  s.owners[key]=struct{}{}
  return true
 }
+func(s *liveContinuousState)owned(key string)bool{
+ s.ownersMu.Lock();defer s.ownersMu.Unlock()
+ _,ok:=s.owners[key];return ok
+}
 func(s *liveContinuousState)release(key string){
  s.ownersMu.Lock();defer s.ownersMu.Unlock()
  delete(s.owners,key)

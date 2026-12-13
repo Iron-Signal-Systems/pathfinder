@@ -94,3 +94,35 @@ func TestRetainedContinuousQueueGrowthWithoutCompletions(t *testing.T){
  check(5000,6,6,6,true,false)
  check(6000,6,6,6,true,true)
 }
+
+func TestRetainedContinuousNativeCandidateGate(t *testing.T){
+ dir:=filepath.Join(t.TempDir(),"ready")
+ if e:=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
+ if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ observation:=v5.New()
+ observation.SensorID=sensorID
+ observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
+ observation.Observed.Network.Protocol="tcp"
+ raw,e:=v6.Encode(observation);if e!=nil{t.Fatal(e)}
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"native-eligible-gate",Payload:append(raw,'\n')}
+ if _,e=store.Preserve(batch);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ broot:=filepath.Join(t.TempDir(),"b")
+ if e=os.Mkdir(broot,0750);e!=nil{t.Fatal(e)}
+ if e=os.Chmod(broot,0750);e!=nil{t.Fatal(e)}
+ o:=LiveOptions{Side:"b",Directory:dir,StateDir:t.TempDir(),Relational:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ opts:=relationalDispatchOptions{BRoot:broot}
+ check:=func(want bool){t.Helper();got,e:=nativeCandidateEligible(o,opts,key);if e!=nil||got!=want{t.Fatal(got,want,e)}}
+ check(true)
+ o.Side="c";check(false)
+ meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
+ if e=sensoringest.PublishCorrelationVerificationProof(broot,key,meta);e!=nil{t.Fatal(e)}
+ check(true)
+ marker,e:=liveMarker(o,meta);if e!=nil{t.Fatal(e)}
+ if e=livePublish(filepath.Join(o.StateDir,key+".done"),marker);e!=nil{t.Fatal(e)}
+ check(false)
+ // A corrupt checkpoint must fail, rather than suppress work.
+ if e=os.WriteFile(filepath.Join(o.StateDir,key+".done"),[]byte(strings.Repeat("0",64)+"\n"),0600);e!=nil{t.Fatal(e)}
+ if _,e=nativeCandidateEligible(o,opts,key);e==nil{t.Fatal("corrupt checkpoint accepted")}
+}
