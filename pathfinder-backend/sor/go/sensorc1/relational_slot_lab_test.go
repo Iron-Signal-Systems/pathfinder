@@ -3,6 +3,9 @@ package sensorc1
 import (
  "context"
  "errors"
+ "os"
+ "time"
+ v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
  "strings"
  "testing"
 
@@ -59,4 +62,60 @@ func exerciseSlotLab(t *testing.T,ctx context.Context,conn *pgx.Conn,opts relati
  if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=4{t.Fatal("slot release",removed,e)}
  var left,legacy,retained int64
  if e=tx.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_slot_lab_1.sensor_observation),(SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid),(SELECT source_records FROM pathfinder_c_retained.batch_completion WHERE batch_id=$1::uuid)",id).Scan(&left,&legacy,&retained);e!=nil||left!=0||legacy!=4||retained!=4{t.Fatal("slot release conservation",left,legacy,retained,e)}
+}
+
+// Native V7 lab path: original READY -> binary COPY directly to slot ->
+// independent B readback from slot -> C reads slot -> proof-gated release.
+// No mirror into the shared A evidence tables.
+func TestRelationalSlotNativeV7Postgres(t *testing.T){
+ dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""||os.Getenv("PF_A_SLOT_LAB")!="1"{t.Skip("disposable slot fixture required")}
+ ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second);defer cancel()
+ admin,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer admin.Close(context.Background())
+ sensor:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
+ day:=time.Date(2026,12,12,0,0,0,0,time.UTC)
+ provisionObservationFixture(t,ctx,admin,day)
+ a,e:=prepareRelationalAStage(ctx,admin);if e!=nil{t.Fatal(e)}
+ a.slotLabTarget=1000000
+ bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
+ if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
+ b,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
+ c,e:=prepareRelationalCStage(ctx,admin);if e!=nil{t.Fatal(e)}
+ ready,broot,croot:=t.TempDir(),t.TempDir(),t.TempDir()
+ for _,p:=range []string{ready,broot,croot}{if e=os.Chmod(p,0750);e!=nil{t.Fatal(e)}}
+ custody,e:=sensoringest.OpenReadyCustodyV7(ready);if e!=nil{t.Fatal(e)}
+ var contract string
+ if e=admin.QueryRow(ctx,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{t.Fatal(e)}
+ if e=custody.EnableCorrelationRetirementCandidate(sensoringest.CorrelationRetirementConfig{BRoot:broot,CRoot:croot,ContractSHA256:contract});e!=nil{t.Fatal(e)}
+ o:=v5.New();o.SensorID=sensor.SensorID;o.Observed.Network.Protocol="udp";o.Observed.Network.Family="ipv4";o.Observed.Network.SourceIP="192.0.2.41";o.Observed.Network.DestinationIP="192.0.2.42";o.Observed.Transport.SourcePort=32123;o.Observed.Transport.DestinationPort=32124
+ var payload []byte
+ for i:=0;i<3;i++{
+  o.ObservedAt=day.Add(time.Duration(i)*time.Second)
+  if i==2{o.Observed.DNS.Questions=[]v5.DNSQuestion{{Name:"slot-native.invalid",Type:"A"}}}
+  raw,x:=retainedFixtureV7(o);if x!=nil{t.Fatal(x)};payload=append(payload,raw...);payload=append(payload,'\n')
+ }
+ batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"slot-native-v7-ci",Payload:payload}
+ if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensor.SensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(batch.Stream),batch.BatchID)
+ if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.NewRecords!=3{t.Fatal("native A",p,x)}
+ if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.ReplayedRecords!=3{t.Fatal("native A replay",p,x)}
+ var slot int;var gen int64;var legacy int
+ if e=admin.QueryRow(ctx,"SELECT slot_id,generation,(SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid) FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id).Scan(&slot,&gen,&legacy);e!=nil||legacy!=0{t.Fatal("A routing",slot,gen,legacy,e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen+1);e==nil{t.Fatal("B accepted stale generation")}
+ r,e:=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);if e!=nil{t.Fatal("native B",e)}
+ if e=publishStageB(ctx,ready,broot,key,r);e!=nil{t.Fatal(e)}
+ if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("C accepted stale generation")}
+ result,e:=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen);if e!=nil||result.Summarized!=2||result.Individual!=1{t.Fatal("native C",result,e)}
+ if e=c.publishCommitted(ctx,ready,broot,croot,key,contract,sensor);e!=nil{t.Fatal(e)}
+ if _,e=admin.Exec(ctx,"SELECT pathfinder_slot_lab.seal($1,$2)",slot,gen);e!=nil{t.Fatal(e)}
+ if n,e:=custody.ReapVerified(broot);e!=nil||n!=1{t.Fatal("receiver retirement",n,e)}
+ tx,e:=admin.Begin(ctx);if e!=nil{t.Fatal(e)};defer tx.Rollback(context.Background())
+ opts:=relationalDispatchOptions{ReadyRoot:ready,BRoot:broot,CRoot:croot,Contract:contract}
+ if e=authorizeSlotLab(ctx,tx,opts,key,sensor,slot,gen);e!=nil{t.Fatal(e)}
+ var removed int64
+ if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=3{t.Fatal("native release",removed,e)}
+ if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
+ var retained,remaining int64
+ schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
+ if e=admin.QueryRow(ctx,"SELECT (SELECT source_records FROM pathfinder_c_retained.batch_completion WHERE batch_id=$1::uuid),(SELECT count(*) FROM "+schema+".sensor_observation)",id).Scan(&retained,&remaining);e!=nil||retained!=3||remaining!=0{t.Fatal("native conservation",retained,remaining,e)}
 }

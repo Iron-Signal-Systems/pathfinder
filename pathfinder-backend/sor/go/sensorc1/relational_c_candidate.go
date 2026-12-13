@@ -26,6 +26,9 @@ func prepareRelationalCStage(ctx context.Context,conn *pgx.Conn)(*relationalCSta
  return &relationalCStage{conn:conn},nil
 }
 func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor LiveSensor)(relationalCResult,error){
+ return c.commitInSlot(ctx,dir,broot,key,sensor,0,0)
+}
+func(c *relationalCStage)commitInSlot(ctx context.Context,dir,broot,key string,sensor LiveSensor,slot int,generation int64)(relationalCResult,error){
  var result relationalCResult
  if ctx==nil||c==nil||c.conn==nil{return result,errors.New("missing C worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return result,e}
@@ -48,7 +51,15 @@ func(c *relationalCStage)commit(ctx context.Context,dir,broot,key string,sensor 
  tx,e:=c.conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.ReadCommitted});if e!=nil{return result,e};defer tx.Rollback(context.Background())
  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",retention.RetainedMaintenanceKey);e!=nil{return result,e}
  if e=lockBulkOriginals(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return result,e}
- if e=tx.QueryRow(ctx,query,plan.BatchUUID,strings.TrimSuffix(string(proof),"\n")).Scan(&result.Summarized,&result.Individual,&result.Expired,&result.Replay);e!=nil{return relationalCResult{},e}
+ pin:=strings.TrimSuffix(string(proof),"\n")
+ if slot!=0{
+  schema,x:=slotLabSchema(slot,generation);if x!=nil{return result,x}
+  if plan.Stream!="observations"||plan.SchemaVersion!="7"{return result,errors.New("slot lab supports V7 observations only")}
+  if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock_shared(731942,$1)",slot);e!=nil{return result,e}
+  if e=checkSlotLabMember(ctx,tx,plan.BatchUUID,pin,slot,generation);e!=nil{return result,e}
+  query="SELECT summarized,individual,expired,replay FROM "+schema+".commit_v7($1::text::uuid,$2)"
+ }
+ if e=tx.QueryRow(ctx,query,plan.BatchUUID,pin).Scan(&result.Summarized,&result.Individual,&result.Expired,&result.Replay);e!=nil{return relationalCResult{},e}
  if result.Summarized<0||result.Individual<0||result.Expired<0||result.Expired>int64(meta.RecordCount)||result.Individual>int64(meta.RecordCount)-result.Expired||result.Summarized!=int64(meta.RecordCount)-result.Individual-result.Expired{return relationalCResult{},errors.New("C primary count mismatch")}
  if e=tx.Commit(ctx);e!=nil{return relationalCResult{},e};return result,nil
 }

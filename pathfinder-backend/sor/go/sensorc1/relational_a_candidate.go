@@ -22,6 +22,8 @@ type relationalAStage struct{
  order []string
  schema map[string][]string
  types map[string][]uint32
+ // Nonzero only in the isolated slot-native regression; no runtime flag.
+ slotLabTarget int64
 }
 
 func prepareRelationalAStage(ctx context.Context,conn *pgx.Conn)(*relationalAStage,error){
@@ -75,6 +77,13 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
  // this candidate's completion fails on the unique key, not reprojected.
  if err=registerBulkSegment(ctx,tx,plan);err!=nil{return result,err}
  if err=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});err!=nil{return result,err}
+ sourceSchema:="pathfinder_a_stage"
+ if a.slotLabTarget>0{
+  if meta.Stream!=sensoringest.Observations{return result,errors.New("slot lab supports V7 observations only")}
+  var slot int;var generation int64
+  if err=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve($1::uuid,$2,$3)",plan.BatchUUID,pin,a.slotLabTarget).Scan(&slot,&generation);err!=nil{return result,err}
+  sourceSchema,err=slotLabSchema(slot,generation);if err!=nil{return result,err}
+ }
  result.CopyTables=make(map[string]localBulkTableMetrics)
  next:=1
  actual,err:=prepareLiveRelational(ctx,dir,key,sensor,false,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{
@@ -85,7 +94,7 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
    if !allowed&&base=="sensor_observation"&&meta.SchemaVersion=="7"{for _,v:=range sensorsor.CandidateControlCopyOrder{if name==v{allowed=true;break}}}
    if !allowed||t==nil||t.Table!=name||t.NativeRows==nil||len(t.Rows)!=0||!reflect.DeepEqual(t.Names,a.schema[name]){return fmt.Errorf("A staging invalid projection %s",name)}
   }
-  if err:=copyProjectionTablesInto(ctx,tx,e,&result,a.order,a.types,"pathfinder_a_stage");err!=nil{return err}
+  if err:=copyProjectionTablesInto(ctx,tx,e,&result,a.order,a.types,sourceSchema);err!=nil{return err}
   next+=e.Count;result.ProjectionWindows++;return nil
  })
  if err!=nil{return result,err}

@@ -21,3 +21,7 @@ Full typed table/FK cloning; bounded admin provisioning; exclusive reservation a
 ## Real-proof bridge regression
 
 The disposable CI database also provisions an empty lab for the existing V7 summary lifecycle test. A test-only bridge uses actual READY/retired receipts, B proof, C publication, exact SQL disposition (including wireless report fields), and the existing original lock. It must refuse a committed but unpublished C result, then release only after actual proof publication and receiver retirement. A mirrored typed slot tests the release path; A/B/C still operate on legacy staging during this fixture. Slot-native routing, leases, role grants and performance acceptance remain outstanding.
+
+## Slot-native V7 path
+
+A candidate-only target directs wired V7 COPY into a reserved slot in the same transaction as shared original metadata and A completion. B uses its actual read-only role and acquires a shared session lease before its repeatable-read snapshot. C checks membership under a shared transaction lease and invokes a lab-specialized copy of the existing V7 SQL function (only the physical source schema changes). Reclaim takes an exclusive generation lease before truncating. The native test verifies stale generation refusal, no shared A evidence rows, exact summary/individual conservation and receiver retirement. The lab remains non-deployable; production routing, other families, least-privilege authorization, shared completion checkpoint integration and adaptive allocation are still required.
