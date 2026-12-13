@@ -5,4 +5,6 @@ func TestParseRetainedStageConfig(t *testing.T){
  o,e:=ParseRetainedStageConfig([]byte(raw),"a",CloneWriteAuthorization);if e!=nil||o.Live.Side!="a"||o.Live.Role!="pf_retained_a"||o.MaxRecords!=4096{t.Fatal(o,e)}
  for _,bad:=range []string{strings.Replace(raw,"pf_retained_a","pf_retained_b",1),strings.Replace(raw,"\"min_workers\":1,","",1),strings.Replace(raw,"\"min_workers\":1","\"min_workers\":1,\"min_workers\":2",1),strings.Replace(raw,"\"key\":\"fixture\"","\"key\":\"fixture\",\"key\":\"other\"",1),strings.Replace(raw,"\"/mnt/pathfinder-retained-b\"","\"/mnt/pathfinder-retained-ready\"",1),raw+"{}",strings.Replace(raw,"\"projection_records\"","\"unknown\"",1)}{if _,e=ParseRetainedStageConfig([]byte(bad),"a",CloneWriteAuthorization);e==nil{t.Fatal("invalid config accepted",bad)}}
  if _,e=ParseRetainedStageConfig([]byte(raw),"b",CloneWriteAuthorization);e==nil{t.Fatal("wrong service side")}
+ reclaim:=strings.Replace(strings.Replace(raw,`"side":"a"`,`"side":"reclaim"`,1),"pf_retained_a","pf_retained_reclaim",1)
+ if r,e:=ParseRetainedStageConfig([]byte(reclaim),"reclaim",CloneWriteAuthorization);e!=nil||r.Live.MaxWorkers!=4{t.Fatal("adaptive reclaim bounds",r,e)}
 }

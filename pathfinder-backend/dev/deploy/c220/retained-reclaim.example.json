@@ -14,7 +14,7 @@
     }
   ],
   "min_workers": 1,
-  "max_workers": 1,
+  "max_workers": 4,
   "poll": "5s",
   "projection_records": 4096,
   "projection_bytes": 8388608,

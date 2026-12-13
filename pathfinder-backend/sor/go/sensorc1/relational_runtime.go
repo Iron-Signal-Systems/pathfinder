@@ -48,11 +48,24 @@ func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
  live:=o.Live
  opts:=relationalDispatchOptions{ReadyRoot:live.Directory,BRoot:o.BRoot,CRoot:o.CRoot,Contract:o.Contract,MaxRecords:o.MaxRecords,MaxBytes:o.MaxBytes,WirelessRecords:o.WirelessRecords}
  if live.Side=="reclaim"{
-  conn,e:=retainedRuntimeConnection(ctx,live);if e!=nil{return e};defer conn.Close(context.Background())
-  a,e:=prepareRelationalAReclaimer(ctx,conn);if e!=nil{return e}
-  if e=liveDirectory(live.StateDir,0700);e!=nil{return e}
+  if e:=liveDirectory(live.StateDir,0700);e!=nil{return e}
   unlock,e:=lockLiveState(live.StateDir);if e!=nil{return e};defer unlock()
-  return runRelationalReclaim(ctx,a,live,opts,o.ReclaimLimit,o.ReclaimTimeout,live.PollInterval,func(p relationalReclaimPass){
+  // Establish the exact database identity before creating any workers.
+  initial,e:=retainedRuntimeConnection(ctx,live);if e!=nil{return e}
+  oid,e:=liveRegister(ctx,live,initial.QueryRow)
+  closeReclaimConnection(&relationalAReclaimer{conn:initial})
+  if e!=nil{return e}
+  open:=func(c context.Context)(*relationalAReclaimer,error){
+   conn,e:=retainedRuntimeConnection(c,live);if e!=nil{return nil,e}
+   fail:=func(e error)(*relationalAReclaimer,error){closeReclaimConnection(&relationalAReclaimer{conn:conn});return nil,e}
+   actual,e:=liveRegister(c,live,conn.QueryRow);if e!=nil{return fail(e)}
+   var contract string
+   if e=conn.QueryRow(c,"SELECT pathfinder_c_retained.retained_contract()").Scan(&contract);e!=nil{return fail(e)}
+   if actual!=oid||contract!=o.Contract{return fail(errors.New("reclamation database or contract changed"))}
+   worker,e:=prepareRelationalAReclaimer(c,conn);if e!=nil{return fail(e)}
+   return worker,nil
+  }
+  return runAdaptiveRelationalReclaim(ctx,live,opts,o.ReclaimLimit,o.ReclaimTimeout,open,func(p relationalReclaimPass){
    if o.ReportReclaim!=nil{o.ReportReclaim(p.Examined,p.Deferred,p.Completed,p.Records,p.Replayed)}
   })
  }
