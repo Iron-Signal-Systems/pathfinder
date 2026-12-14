@@ -64,14 +64,16 @@ new intelligence != rewritten history
 
 ```mermaid
 flowchart TD
-  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
-  R --> A["A: atomic typed ingestion"]
-  A --> D[("Shared PostgreSQL SoR")]
-  R --> B["B: independent source verification"]
-  D --> B
-  B --> C["Exact proof / custody reclamation"]
-  D --> M["Scheduled correlation and retention"]
-  M --> T["FAST → WARM → COLD → expiry"]
+ S["Sensors"] --> R["Receiver: durable READY"]
+ R --> A["A: temporary native slots"]
+ R --> B["B: independent verification"]
+ A --> B
+ B --> C["C: retained evidence"]
+ C --> T["FAST / WARM / COLD"]
+ B --> X["Proof-gated reclamation"]
+ C --> X
+ X --> A
+ X --> R
 ```
 
 The evidence lifecycle is running in the isolated C220 development environment. The following diagram separates planned intelligence integration from the deployed evidence lifecycle.
@@ -115,7 +117,7 @@ Pathfinder does **not** silently collapse those facts into one truth value.
 
 ## Current Architecture
 
-The V7 integration branch contains the currently deployed development evidence pipeline: Gateway and Pi sensors share one authenticated receiver; A records typed evidence and B independently compares original records against committed SQL. Exact verification or an explicitly proven retention disposition permits transport reclamation. One SoR database contains partitioned observations, sparse V7 protocol children and scheduled name/address relationship correlation. Automatic FAST/WARM/COLD movement and expiration are enabled under the configurable 2/7/90-day policy. Native age-eligible transitions and sustained capacity remain acceptance gates. The integration branch is not yet merged or released.
+The current development backend uses one PostgreSQL evidence database: receiver durable original custody, A temporary native relational staging, B independent exact verification, C authoritative retained evidence, and proof-gated reclamation. No permanent duplicate A evidence. Receiver payloads are temporary. C retains individual events and eligible exact summaries; summaries preserve first/last timestamps and counts, not every intermediate timestamp. OPTIC and threat applicability remain separate. Target retention 7/14/90 days, expiration disabled in accepted lab. See [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
 
 See [backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md), [sensor data map](docs/SENSOR-DATA-MAP.md), [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md), [retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). External intelligence-source preservation remains separately governed; no general reporting or OPTIC integration is claimed.
 
@@ -294,7 +296,7 @@ Pathfinder deciding that the external assertion is applicable to that historical
 
 ## Permanent History
 
-> **The original record is maintained no matter what.**
+> **External intelligence history follows its preservation contract; retained sensor evidence follows its configured retention contract.**
 
 Pathfinder uses forward-moving historical semantics.
 

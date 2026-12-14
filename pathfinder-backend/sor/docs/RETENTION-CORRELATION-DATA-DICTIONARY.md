@@ -1,59 +1,26 @@
-# Active SoR retention and correlation dictionary
+# Active retained relational data dictionary
 
-This overlay supplements the [embedded migration dictionary](DB-DATA-DICTIONARY.md). Physical DDL in the guarded SQL scripts is authoritative. It is not an independently inventoried live catalog; reconcile against native catalog before release. The active observation/control roster is in the [sensor map](../../../docs/SENSOR-DATA-MAP.md). Embedded migrations 0017 and 0018 define sensor_control_cohort (provisioned membership) and sensor_control_demand (pending requests), both documented in the embedded dictionary.
+Physical DDL in [SQL directory](../sql/) and [package builder](../../dev/deploy/c220/build-retained-package.sh) governs exact types, constraints and generated children. [Foundation dictionary](DB-DATA-DICTIONARY.md) is wire column reference, not active writer roster.
 
-## pathfinder.sensor_retention_floor
+| Relation | Meaning |
+| --- | --- |
+| pathfinder.sensor_batch | Authenticated original identity, stream, record_count, preserved_at, custody_reference, digest/size |
+| pathfinder_a_stage.* | Typed parent/child templates; native physical slots generated from roster |
+| pathfinder_a_stage.batch_completion | batch_id UUID, receipt_proof text SHA256, source_records bigint, committed_at, reclaimed_at timestamptz |
+| pathfinder_slot_lab.slot | id, generation, enabled, state, source_records, source_bytes, opened_at |
+| pathfinder_slot_lab.member | batch_id, slot_id, generation, source_records, source_bytes, receipt_proof, native, authorized_at, reclaimed_at |
+| pathfinder_slot_lab.roster | Native typed table roster |
+| pathfinder_c_retained.batch_completion | batch_id, receipt_proof, contract_sha256, source_records, summarized_records, individual_records, expired_records, committed_at |
+| pathfinder_c_retained.observation_fact | fact_key bytea (32-byte SHA256), exact observation_fact_tuple |
+| pathfinder_c_retained.observation_summary | bucket_start_ns, fact_key, first_ns, last_ns, occurrence_count; 300s bucket, PK bucket/fact |
+| pathfinder_c_retained.observation_event | Individual typed V7 with exact original time, ordinal, identity and dependent DNS/enrichment/control children |
+| pathfinder_c_retained.sensor_conntrack_event | Individual conntrack |
+| pathfinder_c_retained.sensor_identity_snapshot / sensor_identity_endpoint | Individual identity and children |
+| pathfinder_c_retained.sensor_health / sensor_health_interface / sensor_health_storage / sensor_health_lifecycle | Individual health and children |
+| pathfinder_c_retained.sensor_wifi_fact / sensor_wifi_window | Exact Wi-Fi tuple and day/window/fact/event key; first/last ns, source_records, report_count |
+| pathfinder_c_retained.sensor_bt_classic_fact / sensor_bt_classic_window | Classic Bluetooth equivalent |
+| pathfinder_c_retained.sensor_ble_fact / sensor_ble_window | BLE equivalent |
+| pathfinder_c_retained.wireless_reports | batch_id, source_reports, represented_reports, expired_reports |
+| pathfinder_c_retained.expired_day / creation_floor | Durable expiry/no-resurrection boundary |
 
-Source: [retention-admission-fence.sql](../sql/retention-admission-fence.sql).
-
-| Column | Type | Nullability | Meaning |
-| --- | --- | --- | --- |
-| stream | text | PK | observations, conntrack, identity, health |
-| admitted_from | timestamptz | Required | Committed minimum admitted observation time; negative infinity allowed |
-
-A acquires the stream floor using a restricted SECURITY DEFINER function with a shared row lock through the original transaction. B reads the floor independently. Maintenance advances the floor through guarded retirement.
-
-## pathfinder.sensor_batch additions
-
-Source: [retention-mixed-admission.sql](../sql/retention-mixed-admission.sql).
-
-| Column | Type | Nullability | Meaning |
-| --- | --- | --- | --- |
-| retention_mixed_floor | timestamptz | Nullable | Stable committed floor used for mixed selection |
-| retention_original_records | bigint | Nullable | Original count before retained subset |
-| retention_ordinal_sha256 | text | Nullable | Exact retained ordinal digest |
-
-All three are absent for normal admission or present together for a valid mixed selection; original count exceeds retained count. V7 admission constraint permits compatible V6 and V7 observation records; other stream versions stay independent.
-
-## pathfinder_correlation.hourly_relationship
-
-Source: [retention-correlation-schema.sql](../sql/retention-correlation-schema.sql). Range partitioned by hour_start; UTC daily cohort management. Unique NULLS NOT DISTINCT on hour_start, ip, kind, name, sensor_id, interface_name, interface_index, vlan_id. Full-key name and IP indexes support scoped lookups.
-
-| Column | Type | Nullability | Meaning |
-| --- | --- | --- | --- |
-| hour_start | timestamptz | Required | UTC hour derived from observed nanoseconds |
-| sensor_id | uuid | Required | FK pathfinder.sensor |
-| interface_name | text | Required | Observation point |
-| interface_index | integer | Nullable | Source interface index |
-| vlan_id | integer | Nullable | Observed VLAN context |
-| kind | text | Required | sni_destination, dns_answer_a, dns_answer_aaaa |
-| name | text | Required | Normalized observed name |
-| ip | inet | Required | Host address |
-| sightings | bigint | Required | Positive count |
-| first_ns | bigint | Required | Earliest observed nanoseconds |
-| last_ns | bigint | Required | Latest observed nanoseconds |
-
-DNS owner/answer relationship is not evidence of contact. Identical DNS answers in one observation count once. SNI requires an observed ClientHello and destination IP. No threat or endpoint attribution is inferred.
-
-## pathfinder_correlation.batch_coverage
-
-| Column | Type | Nullability | Meaning |
-| --- | --- | --- | --- |
-| batch_id | uuid | PK | FK pathfinder.sensor_batch |
-| source_records | bigint | Required | Exact retained source count |
-| relationship_keys | bigint | Required | Nonnegative distinct relationship key count |
-| relationship_sightings | bigint | Required | Nonnegative projected sightings |
-| completed_at | timestamptz | Required | Server completion time |
-| projection_version | integer | Required | Version 1 |
-
-Coverage and rollup commit atomically. No permanent per-packet contribution copy. Retention coordinates coverage, source cohorts and relationship partitions. See [runtime architecture](../../docs/OBSERVATION-RETENTION.md).
+Wire field maps: [network](../../../docs/SENSOR-DATA-MAP.md), [wireless](../../../docs/WIRELESS-DATA-MAP.md). Exact summary tuple and eligibility: [relational-c-v7.sql](../sql/relational-c-v7.sql), [observation storage](../sql/relational-c-observation-storage.sql); generated V7 children from v7_children(). [Individual DDL](../sql/relational-c-individual.sql), [wireless DDL](../sql/relational-c-wireless.sql), [slot DDL](../sql/relational-a-slot-prototype.sql), [A completion](../sql/relational-a-completion.sql), [reclaim](../sql/relational-a-reclaim.sql), [expiry](../sql/relational-c-expiration.sql). Wireless all-zero event_id identifies summary; nonzero preserves individual batch/ordinal. Counts do not preserve intermediate times. B/C proof files and completion ledgers are not duplicate evidence. Fresh SQL order and slot upgrade are different; never replay on active database. Live catalog reconciliation remains required for release.

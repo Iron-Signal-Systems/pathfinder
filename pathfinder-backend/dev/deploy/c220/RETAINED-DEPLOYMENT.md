@@ -1,4 +1,10 @@
-# Retained backend — existing C220 development cutover
+# Retained backend deployment and operations
+
+## Current running C220 baseline
+
+See [acceptance](../../docs/SENSOR-SOR-ACCEPTANCE.md) for exact stage source and measured evidence. Existing native epoch, 16 enabled slots, A/B/C 1–16, reclaim 1–4, target 7/14/90, expiration disabled. Do not run fresh or additive slot SQL on the already-native database. Preserve runtime pins, configs, role-specific work_mem and rollback pointers. Documentation merge does not authorize runtime changes.
+
+## Fresh isolated deployment only
 
 Use the existing pathfinder-receiver and pathfinder-sor jails on C220, with their existing addresses, PostgreSQL instance and storage pools. No additional jails or clusters. The retained schema requires an empty target database and fresh READY epoch; it is not an in-place migration of old tables. Stop superseded services and establish a verified rollback point before switching. Do not discard unprocessed custody, alter PKI/firewall policy, or remove previous data without explicit approval. The build never installs or enables anything.
 
@@ -20,7 +26,7 @@ Receiver owns fresh READY (0750); B owns B proof root (0750); C owns C completio
 
 ## Gates before activation
 
-Native populated partition movement/expiration; historical partition demand and late-original handling; complete authenticated receiver-to-C runtime test; proof cleanup lifecycle; real FreeBSD startup/stop and peer/mount acceptance; storage headroom and backlog acceptance on C220. Do not enable expiration or deploy against existing evidence until these pass. Configured target retention 7/14/90, initial worker and maintenance budgets are adjustable. No measured throughput for this candidate yet. Target 50k source records/sec with realistic simultaneous capture, indexing and maintenance.
+Native populated partition movement/expiration; historical partition demand and late-original handling; complete authenticated receiver-to-C runtime test; proof cleanup lifecycle; real FreeBSD startup/stop and peer/mount acceptance; storage headroom and backlog acceptance on C220. Do not enable expiration or deploy against existing evidence until these pass. Configured target retention 7/14/90, initial worker and maintenance budgets are adjustable. See current acceptance record for actual throughput. Target 50k source records/sec with realistic simultaneous capture, indexing and maintenance.
 
 ## Additive file staging and mount preflight
 
@@ -48,11 +54,11 @@ After fresh schema preflight, dedicated account creation, explicit local peer-on
 
 Use the actual configured Unix socket directory (the runtime uses port 5432). This checks all five identities through real OS-user sessions, common database OID, PostgreSQL 18, local transport, read-only B, durable commit settings, restricted role attributes and denial of live database access. All twenty cross-role login attempts must fail. It does not provision or alter HBA rules, users, mounts or services. The package now includes this gate and checks its hash and shell syntax. Linux peer-runtime CI passed run 48426280291; target FreeBSD checks must still run on C220. The policy values 7/14/90 are editable in the maintenance JSON, and expiration can be disabled.
 
-The peer preflight explicitly disables libpq password and service files as well as interactive prompts, and the authenticated retained bulk test is individually visible in CI output. The prior complete candidate passed all three gates (run 48426928145). This preflight/logging hardening does not change the processing runtime. Actual FreeBSD deployment, mounted-file access and hardware throughput remain unverified.
+The peer preflight explicitly disables libpq password and service files as well as interactive prompts, and the authenticated retained bulk test is individually visible in CI output. The prior complete candidate passed all three gates (run 48426928145). This preflight/logging hardening does not change the processing runtime. Current native FreeBSD operation and throughput are documented in acceptance; clean-host install remains open.
 
 ## Existing-jail cutover decision
 
-The operator rejected additional jail environments. This package targets the existing development jail pair and preserves disabled additive staging, exact source hashes, fresh custody/SQL epoch, distinct OS/SQL authorities and read-only nullfs checks. Actual stopping, rollback backup, database admission and activation are explicit operator steps following inventory. No current service or host data was changed by this repository update. CI pending.
+The operator rejected additional jail environments. This package targets the existing development jail pair and preserves disabled additive staging, exact source hashes, fresh custody/SQL epoch, distinct OS/SQL authorities and read-only nullfs checks. Actual stopping, rollback backup, database admission and activation are explicit operator steps following inventory. No current service or host data was changed by this repository update. Historical cutover steps are not current runtime status.
 
 Use proof-b and proof-c as owner-published roots, separate from private state directories b and c. The stage parser rejects overlapping roots. Existing installed binaries do not need replacement for this configuration-only correction.
 

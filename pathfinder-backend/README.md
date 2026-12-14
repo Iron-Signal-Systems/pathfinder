@@ -1,10 +1,12 @@
 # Pathfinder backend
 
-Current isolated V7 server suite: receiver, relational A/B SoR, scheduled correlation and tiered retention, development/build tooling and platform runtime. One SoR, not a separate archive or correlation database. OPTIC remains independently developed until integration is accepted.
+The current development backend uses one PostgreSQL evidence database: receiver durable original custody, A temporary native relational staging, B independent exact verification, C authoritative retained evidence, and proof-gated reclamation. No permanent duplicate A evidence. Receiver payloads are temporary. C retains individual events and eligible exact summaries; summaries preserve first/last timestamps and counts, not every intermediate timestamp. OPTIC and threat applicability remain separate.
 
-- [Backend architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
-- [Observation retention](docs/OBSERVATION-RETENTION.md)
-- [Database dictionary](sor/docs/DB-DATA-DICTIONARY.md) and [active overlay](sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
-- [Native acceptance](docs/SENSOR-SOR-ACCEPTANCE.md)
+- [Architecture](docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
+- [Retention](docs/OBSERVATION-RETENTION.md)
+- [Active dictionary](sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
+- [Sensor field map](../docs/SENSOR-DATA-MAP.md)
+- [Deployment](dev/deploy/c220/RETAINED-DEPLOYMENT.md)
+- [Acceptance](docs/SENSOR-SOR-ACCEPTANCE.md)
 
-Correlation and retention are implemented under sor/go/retention and sor/sql. No standalone archive/correlation deployment component is shipped. Receiver policy-transition recovery remains fail-closed for existing custody; this does not authorize removal of any live data or old runtime files.
+Legacy foundation tools are not the active deployment path. Merging source does not authorize runtime changes.

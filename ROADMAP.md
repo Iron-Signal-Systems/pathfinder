@@ -6,7 +6,11 @@ The roadmap defines current implementation and remaining acceptance work. The ev
 
 ## Current backend milestone
 
-The receiver and independent relational A/B pipeline are live on C220 in `pathfinder_c1_clone`. Remaining gates: sustained concurrent receiver-to-B throughput of at least 50,000 records/s (100,000 stretch), B lag at most 60 seconds (preferred 30), controlled reboot recovery and extended stability. Evidence-only SoR; reporting and intelligence remain downstream. See [current backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) and [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Sensor readiness is a separate gate.
+The current development backend uses one PostgreSQL evidence database: receiver durable original custody, A temporary native relational staging, B independent exact verification, C authoritative retained evidence, and proof-gated reclamation. No permanent duplicate A evidence. Receiver payloads are temporary. C retains individual events and eligible exact summaries; summaries preserve first/last timestamps and counts, not every intermediate timestamp. OPTIC and threat applicability remain separate.
+
+C220 final catch-up 60,637,712 reclaimed in 24m03s (42,022/s); best aligned 5m 54,142/s, 10m 49,929/s. Physical count conservation passed. Remaining gates in [acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
+
+Separate planned development: dedicated pathfinder_telemetry PostgreSQL database for the whole platform. Independent 15-second samples and durable five-minute delivery; logical identities pathfinder-db, pathfinder-receiver, pathfinder-optic, pathfinder-frontend, pathfinder-sensor-* and host. Stage counters (including B), worker occupancy, queue/custody, PostgreSQL and resource metrics; reports at 15s/1m/5m/hour/day. No collector or database delivered by this integration.
 
 ## Product Objective
 
@@ -166,7 +170,7 @@ Authenticated mTLS receiver, bounded adaptive admission, immutable READY custody
 
 ### 1.9 Sensor Evidence SoR — IMPLEMENTED, ACCEPTANCE IN PROGRESS
 
-Independent A and B services, native typed evidence, atomic original commits, exact read-only verification and proof-gated retirement. Current schema and physical layout are defined in the [database dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md). Scheduled scoped name/address relationship correlation runs in a separate derived schema within the same SoR. General reporting and threat assessment require governed access; no unrestricted ingest-table reporting. Complete the remaining [acceptance gates](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md).
+Independent A/B/C services and native slot reclamation. A stages exact typed originals, B verifies independently, C retains evidence, and reclamation releases authorized slots. See [active dictionary](pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md). General reporting and threat assessment require governed access.
 
 ### 1.10 High-Context Network Intelligence Source
 
