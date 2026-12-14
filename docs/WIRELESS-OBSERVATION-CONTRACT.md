@@ -1,5 +1,7 @@
 # Wireless observation contract
 
+**Backend integration status:** the current retained C220 pipeline and measured evidence acceptance are documented in [backend acceptance](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Backend acceptance does not certify sensor devices. Earlier candidate statements below describe their original test scope, not the active deployment.
+
 Status: initial typed Go implementation under development; no runtime admission, schema migration or sensor activation. Base: current main (86a920476a38c9788d32be8358512c1070c103d2).
 
 ## Governing rule

@@ -1,5 +1,7 @@
 # Managed sensor data map
 
+**Current retained mapping:** Source wire fields below are the field reference. A uses temporary typed native slot tables; C uses individual typed events/children or eligible exact scoped summary facts/windows, not legacy observation writer tables. See [retained data dictionary](../pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md). Summaries preserve first/last/count, not every intermediate time. Exact physical names and types follow the current DDL and COPY roster.
+
 This map applies to both deployed sensor profiles. The wire record defines evidence, not inferred ownership or topology. PostgreSQL schema and implementation are authoritative for exact types and conversion semantics.
 
 | Stream / wire schema | Gateway | Pi Zero 2 W | Relational destinations |

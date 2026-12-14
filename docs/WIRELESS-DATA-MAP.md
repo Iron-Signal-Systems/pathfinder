@@ -1,5 +1,7 @@
 # Wireless proposed V1 data map
 
+**Current retained mapping:** Source wire fields below are the field reference. A uses temporary typed native slot tables; C uses individual typed events/children or eligible exact scoped summary facts/windows, not legacy observation writer tables. See [retained data dictionary](../pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md). Summaries preserve first/last/count, not every intermediate time. Exact physical names and types follow the current DDL and COPY roster.
+
 Status: staged SQL roster, not installed on C220 or a generated COPY map. Common window fields are defined in [wire contract](WIRELESS-OBSERVATION-CONTRACT.md). All optional scalar facts preserve absence with NULL; empty bytes, zero and false are valid values. Each ordered list has an explicit presence/count field on its parent (NULL absent, 0 present-empty) plus zero-based child ordinal. Duplicate child values are preserved. No raw JSONB, arbitrary payload or opaque configuration blobs.
 
 ## Common relational mapping (all three parent tables)

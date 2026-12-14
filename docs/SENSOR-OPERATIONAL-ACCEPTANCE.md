@@ -1,5 +1,7 @@
 # Sensor operational acceptance
 
+**Backend integration status:** the current retained C220 pipeline and measured evidence acceptance are documented in [backend acceptance](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Backend acceptance does not certify sensor devices. Earlier candidate statements below describe their original test scope, not the active deployment.
+
 Status: isolated development, not general release. Native C220 observations supplied by the operator on 2026-12-07 at 09:11 UTC:
 
 | Sensor | Stream | Schema | Batches | Records | A indexed | Correlated |

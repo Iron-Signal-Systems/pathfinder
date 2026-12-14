@@ -1,5 +1,7 @@
 # Pathfinder SoR Database Data Dictionary
 
+**Foundation/compatibility reference only.** Active writer and retention roster: [retained dictionary](RETENTION-CORRELATION-DATA-DICTIONARY.md). Embedded physical names below are not current retained targets.
+
 **Scope:** Embedded migration column roster (0001–0018) for the isolated C220 V7 development SoR `pathfinder_c1_clone`. The V7 control schema is deployed in the reported lab. Additional guarded retention and correlation SQL is documented in the [active overlay dictionary](RETENTION-CORRELATION-DATA-DICTIONARY.md). This dictionary includes retained foundation and physically present inactive tables; they are not evidence writer targets. Reporting/view definitions are separate.
 
 **Authoritative source:** `pathfinder-backend/platform/go/cmd/pathfinder/migrations/*.sql`, 0001–0010 registered by `pathfinder-backend/platform/go/cmd/pathfinder/migrations.go`; 0011–0014 explicit guarded clone steps; 0015–0018 explicitly guarded V7 control schema, cohort membership and demand steps. This dictionary documents intended types, nullability, purpose and sensor field mappings; physical DDL is the final authority.

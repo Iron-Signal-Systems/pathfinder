@@ -1,5 +1,7 @@
 # C220 wireless backend upgrade candidate
 
+**Legacy isolated compatibility procedure — not the current C220 backend.** Use [RETAINED-DEPLOYMENT.md](RETAINED-DEPLOYMENT.md) for current operations. Do not execute these legacy commands against the active retained database or custody.
+
 Status: development only. Source-pinned FreeBSD amd64 build, not an approval to install on the running backend.
 
 Build from a clean checkout at an explicitly selected commit:
