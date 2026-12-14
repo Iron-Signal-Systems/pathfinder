@@ -53,7 +53,10 @@ type ReadyCustody struct {
     hintFailed bool
     retireMu sync.RWMutex
     retirement bool
+    wirelessCandidate bool
+    wirelessAdmission bool
     tiered *TieredRetirementConfig
+    correlation *CorrelationRetirementConfig
 }
 
 // Provision the directory with receiver ownership and a dedicated reader
@@ -62,6 +65,7 @@ func OpenReadyCustody(directory string)(*ReadyCustody,error){
     if !filepath.IsAbs(directory)||filepath.Clean(directory)!=directory{return nil,errors.New("ready custody: canonical absolute directory required")}
     info,err:=os.Lstat(directory);if err!=nil{return nil,err}
     if !info.IsDir()||info.Mode()&os.ModeSymlink!=0||info.Mode().Perm()!=0750{return nil,errors.New("ready custody: receiver-owned directory must have mode 0750")}
+    if _,e:=os.Lstat(filepath.Join(directory,wirelessCandidateMarker));e==nil{return nil,ErrUnsupported}else if !errors.Is(e,os.ErrNotExist){return nil,e}
     return &ReadyCustody{directory:directory},nil
 }
 
@@ -82,7 +86,7 @@ func OpenReadyCustodyV7(directory string)(*ReadyCustody,error){
 
 func ReadyKey(sensor string,stream Stream,batch string)(string,error){
     if !safeIdentity.MatchString(sensor)||!safeIdentity.MatchString(batch){return "",ErrInvalidBatch}
-    switch stream{case Observations,Conntrack,Identity,Health:default:return "",ErrUnsupported}
+    switch stream{case Observations,Conntrack,Identity,Health:default:if !bulk.IsWirelessStream(string(stream)){return "",ErrUnsupported}}
     h:=sha256.Sum256([]byte(ReadyFormat+"\x00"+sensor+"\x00"+string(stream)+"\x00"+batch))
     return hex.EncodeToString(h[:]),nil
 }
@@ -133,6 +137,8 @@ func (s *ReadyCustody) PreservePinned(batch Batch,expectedSHA string,expectedCou
 func (s *ReadyCustody) prepareReady(batch Batch,expectedSHA string,expectedCount int)(pendingReady,error){
     var zero pendingReady
     if s==nil{return zero,errors.New("ready custody not configured")}
+    if s.wirelessCandidate{return zero,ErrUnsupported}
+    if s.correlation!=nil&&batch.Stream==Observations{return zero,ErrUnsupported} // retained observations use V7 streaming bulk only
     key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
     if len(batch.Payload)==0||len(batch.Payload)>MaxBatchBytes||batch.Payload[len(batch.Payload)-1]!='\n'{return zero,ErrInvalidBatch}
     count,err:=validateBatchProfile(batch,s.allowV6);if err!=nil{return zero,err}
@@ -240,6 +246,7 @@ func readReceiptAt(path,key string)(ReadyReceipt,error){
     var extra any;if err=dec.Decode(&extra);err!=io.EOF{return r,ErrCustodyCorrupt}
     expected,err:=ReadyKey(r.SensorID,r.Stream,r.BatchID)
     if err!=nil||key!=expected||r.Format!=ReadyFormat||r.AlreadyPreserved||r.PreservedAt.IsZero()||r.RecordCount<1||r.RecordCount>bulk.MaxMemberRecords||r.PayloadBytes<1||r.PayloadBytes>bulk.MaxMemberBytes||!r.validObservedRange(){return r,ErrCustodyCorrupt}
+    if bulk.IsWirelessStream(string(r.Stream))&& (r.SchemaVersion!="1"||!r.HasObservedRange()){return r,ErrCustodyCorrupt}
     return r,nil
 }
 
@@ -280,3 +287,10 @@ func(s *ReadyCustody)publishHint(key string){
         fmt.Fprintf(os.Stderr,"PATHFINDER_RECEIVER_HINT_UNAVAILABLE err=%v\n",err)
     }
 }
+
+ // OpenReadyCustodyV7Wireless is an explicit mixed-stream profile. The
+ // operator must install matching A/B, retention and schema before use.
+ func OpenReadyCustodyV7Wireless(directory string)(*ReadyCustody,error){
+  s,e:=OpenReadyCustodyV7(directory);if e!=nil{return nil,e};s.wirelessAdmission=true;return s,nil
+ }
+ func(s *ReadyCustody) WirelessAdmissionEnabled()bool{return s!=nil&&s.wirelessAdmission&&s.retirement}

@@ -15,6 +15,7 @@ import(
  "os"
  "path/filepath"
  "strings"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 const RetiredDirectory="retired"
 const VerifiedSuffix=".verified"
@@ -83,6 +84,10 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
  retired:=e==nil
  if errors.Is(e,os.ErrNotExist){r,e=ReadReadyReceipt(s.directory,key)}
  if e!=nil{return false,e}
+ wireless:=bulk.IsWirelessStream(string(r.Stream))
+ if wireless&&!s.wirelessCandidate&&!s.wirelessAdmission||!wireless&&s.wirelessCandidate{return false,ErrUnsupported}
+ if wireless&&s.tiered!=nil{return false,ErrUnsupported}
+ if s.wirelessCandidate&&(kind!=VerifiedSuffix||s.tiered!=nil){return false,ErrUnsupported}
  want,e:=VerificationProof(r);if e!=nil{return false,e}
  if kind==ExpiredSuffix||kind==MixedSuffix{
   if s.tiered!=nil{return false,ErrInvalidBatch}
@@ -90,6 +95,11 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
   if kind==ExpiredSuffix{want,e=ExpirationProof(r);if e!=nil{return false,e}}else{if _,e=parseMixedDisposition(proof,r);e!=nil{return false,e};want=proof}
  }else if kind!=VerifiedSuffix{return false,ErrInvalidBatch}
  if !bytes.Equal(proof,want){return false,fmt.Errorf("%w: B proof differs from exact custody receipt",ErrCustodyCorrupt)}
+ if s.correlation!=nil{
+  if kind!=VerifiedSuffix{return false,ErrUnsupported}
+  ok,x:=s.requireCorrelationCommit(key,r,want,retired)
+  if x!=nil||!ok{return false,x}
+ }
  if s.tiered!=nil{
   pending,x:=s.hasTieredRecovery(key,r);if x!=nil{return false,x}
   if pending&&!retired{return false,ErrCustodyCorrupt}
@@ -141,6 +151,9 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
   if e=os.Remove(filepath.Join(s.directory,key+suffix));e!=nil&&!errors.Is(e,os.ErrNotExist){return false,e}
  }
  if e=syncDirectory(s.directory);e!=nil{return false,e}
+ if s.correlation!=nil{
+  if e=s.publishCorrelationRetired(key,r);e!=nil{return false,e}
+ }
  if s.tiered!=nil{
   if e=s.publishTieredCompletion(key,r);e!=nil{return false,e}
   if e=s.endTieredRecovery(key);e!=nil{return false,e}
@@ -153,6 +166,7 @@ func(s *ReadyCustody)retireWithProof(key string,proof []byte,kind string)(bool,e
 func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
  if s==nil||!s.retirement{return 0,ErrInvalidBatch}
  if s.tiered!=nil&&proofRoot!=s.tiered.BRoot{return 0,ErrInvalidBatch}
+ if s.correlation!=nil&&proofRoot!=s.correlation.BRoot{return 0,ErrInvalidBatch}
  if !filepath.IsAbs(proofRoot)||filepath.Clean(proofRoot)!=proofRoot||proofRoot==s.directory||strings.HasPrefix(proofRoot,s.directory+"/"){return 0,ErrInvalidBatch}
  info,e:=os.Lstat(proofRoot);if e!=nil{return 0,e}
  if !info.IsDir()||info.Mode().Perm()!=0750{return 0,ErrCustodyCorrupt}
@@ -162,11 +176,13 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
   entries,err:=f.ReadDir(128)
   for _,entry:=range entries{
    suffix:=""
-   for _,candidate:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{if strings.HasSuffix(entry.Name(),candidate){suffix=candidate;break}}
+   candidates:=[]string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}
+   if s.correlation!=nil{candidates=[]string{CorrelationVerificationSuffix}}
+   for _,candidate:=range candidates{if strings.HasSuffix(entry.Name(),candidate){suffix=candidate;break}}
    if suffix==""{continue}
    key:=strings.TrimSuffix(entry.Name(),suffix)
    if !validRetirementKey(key){return n,ErrCustodyCorrupt}
-   for _,other:=range []string{VerifiedSuffix,ExpiredSuffix,MixedSuffix}{
+   for _,other:=range candidates{
     if other==suffix{continue}
     if _,e:=os.Lstat(filepath.Join(proofRoot,key+other));e==nil{return n,ErrCustodyCorrupt}else if !errors.Is(e,os.ErrNotExist){return n,e}
    }
@@ -174,8 +190,15 @@ func(s *ReadyCustody)ReapVerified(proofRoot string)(int,error){
    proof,e:=readReadyFile(filepath.Join(proofRoot,entry.Name()),max)
    if errors.Is(e,os.ErrNotExist){continue};if e!=nil{return n,e}
    already,e:=RetiredComplete(s.directory,key);if e!=nil{return n,e}
-   if already{continue}
-   done,e:=s.retireWithProof(key,proof,suffix);if e!=nil{return n,e}
+   if already{
+    if s.correlation==nil{continue}
+    // Crash after READY fsync but before final retirement publication:
+    // re-enter the idempotent receiver-owned authorization path.
+    _,_,final,x:=ReadCorrelationRetired(s.directory,key,s.correlation.ContractSHA256)
+    if x!=nil{return n,x};if final{continue}
+   }
+   kind:=suffix;if kind==CorrelationVerificationSuffix{kind=VerifiedSuffix}
+   done,e:=s.retireWithProof(key,proof,kind);if e!=nil{return n,e}
    if done{n++}
   }
   if err!=nil{if errors.Is(err,io.EOF){return n,nil};return n,err}
@@ -193,6 +216,10 @@ func CheckVerificationRoot(root string)error{
  return nil
 }
 func PublishVerificationProof(root,key string,r ReadyReceipt)error{
+ if bulk.IsWirelessStream(string(r.Stream)){return ErrUnsupported}
+ return publishExactVerificationProof(root,key,r)
+}
+func publishExactVerificationProof(root,key string,r ReadyReceipt)error{
  if !validRetirementKey(key){return ErrInvalidBatch}
  expected,e:=ReadyKey(r.SensorID,r.Stream,r.BatchID);if e!=nil||expected!=key{return ErrInvalidBatch}
  proof,e:=VerificationProof(r);if e!=nil{return e}

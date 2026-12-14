@@ -29,10 +29,12 @@ threat source
 
 ## Current Evidence Backend
 
+- [Active retained data dictionary](../pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
+
 - [Backend architecture and diagrams](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
-- [Database dictionary, current relational profile](../pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
+- [Foundation dictionary (not active retained roster)](../pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
 - [Live acceptance and remaining gates](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md)
-- [C220 deployment and boot configuration](../pathfinder-backend/dev/deploy/c220/INSTALL.md)
+- [C220 retained deployment](../pathfinder-backend/dev/deploy/c220/RETAINED-DEPLOYMENT.md)
 - [Receiver trust and custody](../pathfinder-backend/receiver/docs/SENSOR-RECEIVER.md)
 - [Native efficiency and worker policy](../pathfinder-backend/docs/EVIDENCE-BACKEND-EFFICIENCY.md)
 - [Relational SoR contract](../pathfinder-backend/sor/docs/RELATIONAL-SOR.md)

@@ -17,7 +17,8 @@ type localAdaptiveGroup struct {
     pending func() int
     run func(<-chan struct{},func(bool))
     sample func() localCPUSample
-    growthCPU float64 // per-pool host CPU growth threshold
+    growthCPU float64 // host CPU growth threshold
+    retainedPhase int // -1 for existing independent callers; 0..3 for retained stages
     feedback func(time.Time,int,int,int,bool)(bool,bool) // optional SQL-only performance feedback
     mu sync.Mutex
     wg sync.WaitGroup
@@ -35,6 +36,7 @@ const (
     localAdaptiveDefaultGrowthCPU = 75.0
     localAdaptiveHighCPU = 85.0
     localUnifiedAGrowthCPU = 85.0
+    retainedGrowthCPU = 82.0 // leave 3 points of margin below the 85% pressure threshold
 )
 // One fresh sample per decision interval. A cached observation must not
 // repeatedly retire workers. Once pressure has caused retirement, wait
@@ -86,7 +88,21 @@ func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending f
 // Only READY unified A opts in to the higher growth threshold. Other
 // callers retain the original 75% behavior and the same pressure guard.
 func newLocalAdaptiveGroupWithGrowthCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool),growthCPU float64)*localAdaptiveGroup{
-    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,growthCPU:growthCPU,
+    return newLocalAdaptiveGroupMode(ctx,min,max,pending,run,sample,feedback,growthCPU,-1)
+}
+
+// Each retained stage owns one second of a shared four-second adjustment
+// cycle. Decisions use the same host CPU resource, not per-process CPU.
+// No service or durable shared control state is introduced.
+func retainedAdjustmentPhase(side string)int{
+    switch side{case "a":return 0;case "b":return 1;case "c":return 2;case "reclaim":return 3}
+    return -1
+}
+func retainedAdjustmentTurn(now time.Time,phase int)bool{
+    return phase>=0&&phase<4&&int(now.Unix()%4)==phase
+}
+func newLocalAdaptiveGroupMode(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool),growthCPU float64,phase int)*localAdaptiveGroup{
+    g:=&localAdaptiveGroup{ctx:ctx,min:min,max:max,pending:pending,run:run,sample:sample,feedback:feedback,growthCPU:growthCPU,retainedPhase:phase,
         active:make(map[chan struct{}]*localAdaptiveWorker),stop:make(chan struct{}),done:make(chan struct{})}
     g.mu.Lock()
     for i:=0;i<min;i++{g.startLocked()}
@@ -117,13 +133,32 @@ func(g *localAdaptiveGroup)retireLocked(){
         if !state.retiring&&!state.busy{state.retiring=true;close(ch);g.stats.Retired++;return}
     }
 }
+// A retained worker exits only after its current job. Never cancel a
+// transaction. At most one retirement is outstanding per pool.
+func(g *localAdaptiveGroup)retireRetainedLocked(allowBusy bool)bool{
+    live:=0
+    for _,state:=range g.active{
+        if state.retiring{return false}
+        live++
+    }
+    if live<=g.min{return false}
+    for _,busy:=range []bool{false,true}{
+        if busy&&!allowBusy{break}
+        for ch,state:=range g.active{
+            if state.busy==busy{
+                state.retiring=true;close(ch);g.stats.Retired++;return true
+            }
+        }
+    }
+    return false
+}
 func(g *localAdaptiveGroup)control(){
     defer close(g.done)
     tick:=time.NewTicker(100*time.Millisecond)
     defer tick.Stop()
     pressure,idle:=0,0
     var feedback localAdaptiveCPUFeedback
-    var lastReport time.Time
+    var lastReport,lastAdjustment time.Time
     closing:=g.stop
     draining:=false
     for{
@@ -142,7 +177,10 @@ func(g *localAdaptiveGroup)control(){
                 if state.busy{busy++}else if !state.retiring{available++}
             }
             if pending>available{pressure++}else{pressure=0}
-            if pending==0&&busy==0{idle++}else{idle=0}
+            if g.retainedPhase>=0{
+                // Retire surplus capacity even if another worker is busy.
+                if pending==0&&available>0{idle++}else{idle=0}
+            }else if pending==0&&busy==0{idle++}else{idle=0}
             // Sustained pressure alone cannot authorize additional workers.
             // Reserve headroom for the rest of the host; unavailable CPU
             // telemetry suppresses growth, but existing work still drains.
@@ -152,7 +190,27 @@ func(g *localAdaptiveGroup)control(){
             // productive capacity during an active queue drain. Retire only
             // after the entire pool has remained idle for its idle interval.
             before:=len(g.active)
-            if time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
+            retiredBefore:=g.stats.Retired
+            if g.retainedPhase>=0{
+                // One adjustment per stage turn, with at least four
+                // seconds between changes. Sustained >=85% host pressure
+                // drains a worker at its next original boundary. Growth
+                // needs real queued demand, sustained headroom and no
+                // previous retirement still in flight.
+                if retainedAdjustmentTurn(now,g.retainedPhase)&&now.Sub(lastAdjustment)>=4*time.Second{
+                    high:=sample.known&&sample.busy>=localAdaptiveHighCPU&&feedback.recovering
+                    switch{
+                    case high:
+                        if g.retireRetainedLocked(true){lastAdjustment=now;pressure=0;idle=0}
+                    case time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire:
+                        if g.retireRetainedLocked(false){lastAdjustment=now;idle=0;pressure=0}
+                    case grow&&!retire&&pressure>=10:
+                        retiring:=false
+                        for _,state:=range g.active{if state.retiring{retiring=true;break}}
+                        if !retiring&&before<g.max{g.startLocked();lastAdjustment=now;pressure=0}
+                    }
+                }
+            }else if time.Duration(idle)*100*time.Millisecond>=localAdaptiveIdleRetire{
                 g.retireLocked()
                 idle=0;pressure=0
             }else if grow&&sqlGrow&&!retire&&!sqlRetire&&pressure>=2{
@@ -160,11 +218,12 @@ func(g *localAdaptiveGroup)control(){
                 pressure=0
             }
             after:=len(g.active)
-            report:=g.feedback!=nil&&(after!=before||now.Sub(lastReport)>=5*time.Second)
+            retired:=g.stats.Retired!=retiredBefore
+            report:=g.feedback!=nil&&(after!=before||retired||now.Sub(lastReport)>=5*time.Second)
             g.mu.Unlock()
             if report{
                 lastReport=now
-                fmt.Printf("PATHFINDER_C1_SQL_ADAPTIVE workers=%d busy=%d eligible=%d available=%d cpu_percent=%.1f cpu_known=%t cpu_growth=%t throughput_growth=%t added=%t growth_cpu_threshold=%.1f\n",after,busy,pending,available,sample.busy,sample.known,grow&&!retire,sqlGrow&&!sqlRetire,after>before,g.growthCPU)
+                fmt.Printf("PATHFINDER_C1_SQL_ADAPTIVE workers=%d busy=%d eligible=%d available=%d cpu_percent=%.1f cpu_known=%t cpu_growth=%t throughput_growth=%t added=%t growth_cpu_threshold=%.1f retired=%t round_phase=%d\n",after,busy,pending,available,sample.busy,sample.known,grow&&!retire,sqlGrow&&!sqlRetire,after>before,g.growthCPU,retired,g.retainedPhase)
             }
         }
     }

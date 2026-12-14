@@ -72,18 +72,29 @@ func(w *readyStreamWriter) Write(chunk []byte)(int,error){
 // lengths, both digests, gzip integrity, framing, count and source
 // schema have been proven. A failure removes only its own private temp.
 func(s *ReadyCustody) prepareReadyStream(ctx context.Context,d bulk.Descriptor,encoded io.Reader)(pendingReady,error){
+ return s.prepareReadyStreamProfile(ctx,d,encoded,false)
+}
+func(s *ReadyCustody) prepareReadyStreamProfile(ctx context.Context,d bulk.Descriptor,encoded io.Reader,wireless bool)(pendingReady,error){
  var zero pendingReady
  if ctx==nil||encoded==nil||d.PayloadBytes<1||d.PayloadBytes>bulk.MaxMemberBytes||d.RecordCount<1||d.RecordCount>bulk.MaxMemberRecords||(!s.allowV6&&(d.PayloadBytes>MaxBatchBytes||d.RecordCount>MaxBatchRecords)){return zero,ErrInvalidBatch}
+ if wireless!=bulk.IsWirelessStream(d.Stream)||wireless&&d.SchemaVersion!="1"{return zero,ErrUnsupported}
  batch:=Batch{SensorID:d.SensorID,Stream:Stream(d.Stream),SchemaVersion:d.SchemaVersion,BatchID:d.BatchID}
  key,err:=ReadyKey(batch.SensorID,batch.Stream,batch.BatchID);if err!=nil{return zero,err}
  f,err:=os.CreateTemp(s.directory,".pending-ready-");if err!=nil{return zero,err}
  defer os.Remove(f.Name())
  defer f.Close()
  w:=&readyStreamWriter{ctx:ctx,dst:f,batch:batch,allowV6:s.allowV6,allowV7:s.allowV7}
- if err=bulk.DecodeMemberTo(d,encoded,w);err!=nil{
+ var sink io.Writer=w
+ var proof *wirelessLineProof
+ if wireless{proof=&wirelessLineProof{ctx:ctx,stream:d.Stream,sensor:d.SensorID};sink=io.MultiWriter(proof,f)}
+ if err=bulk.DecodeMemberTo(d,encoded,sink);err!=nil{
   if w.diskErr!=nil{return zero,w.diskErr}
   if ctx.Err()!=nil{return zero,ctx.Err()}
   return zero,fmt.Errorf("%w: bulk stream: %w",ErrInvalidBatch,err)
+ }
+ if wireless{
+  if len(proof.tail)!=0||proof.summary.Records!=int64(d.RecordCount){return zero,ErrInvalidBatch}
+  w.count=d.RecordCount;w.first=proof.summary.FirstObservedAt();w.last=proof.summary.LastObservedAt()
  }
  if len(w.tail)!=0||w.count!=d.RecordCount{return zero,ErrInvalidBatch}
  if err=ctx.Err();err!=nil{return zero,err}

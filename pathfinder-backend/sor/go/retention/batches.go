@@ -7,6 +7,7 @@ import (
  "time"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
  "github.com/jackc/pgx/v5"
 )
 
@@ -33,7 +34,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  }
  switch stream{
  case sensoringest.Observations,sensoringest.Conntrack,sensoringest.Identity,sensoringest.Health:
- default:return out,errors.New("unsupported retention stream")
+ default:if !bulk.IsWirelessStream(string(stream)){return out,errors.New("unsupported retention stream")}
  }
  rows,e:=tx.Query(ctx,`SELECT s.sensor_key,b.stream,b.wire_batch_id,b.schema_version,
  b.payload_sha256::text,b.payload_bytes,b.record_count,
@@ -41,7 +42,7 @@ func CheckRangeBatches(ctx context.Context, tx pgx.Tx, ready string, stream sens
  FROM pathfinder.sensor_batch b
  JOIN pathfinder.sensor s ON s.sensor_id=b.sensor_id
  LEFT JOIN pathfinder.sensor_batch_index_completion c ON c.batch_id=b.batch_id
- WHERE b.stream=$1 AND b.first_observed_at<$3 AND b.last_observed_at>=$2
+ WHERE b.stream=$1 AND b.first_observed_at < $3::timestamptz + CASE WHEN b.stream IN ('wifi','bluetooth_classic','bluetooth_le') THEN interval '1 microsecond' ELSE interval '0' END AND b.last_observed_at>=$2
  ORDER BY b.batch_id LIMIT $4`,string(stream),start.UTC(),end.UTC(),limit+1)
  if e!=nil{return out,e}
  defer rows.Close()

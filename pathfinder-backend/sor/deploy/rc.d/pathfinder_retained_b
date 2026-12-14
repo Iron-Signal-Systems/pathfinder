@@ -1,0 +1,32 @@
+#!/bin/sh
+# PROVIDE: pathfinder_retained_b
+# REQUIRE: NETWORKING postgresql
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=pathfinder_retained_b
+rcvar=${name}_enable
+load_rc_config "$name"
+: ${pathfinder_retained_b_enable:=NO}
+: ${pathfinder_retained_b_runtime:=""}
+: ${pathfinder_retained_b_config:=""}
+pidfile="/var/run/${name}.pid"
+logfile="/var/log/${name}.log"
+command=/usr/sbin/daemon
+procname="${pathfinder_retained_b_runtime}/sensor-retained-stage"
+start_precmd=validate_start
+validate_start(){
+ case "$pathfinder_retained_b_runtime" in /usr/local/libexec/pathfinder-retained-*) ;; *) return 1;; esac
+ case "$pathfinder_retained_b_config" in /usr/local/etc/pathfinder/*) ;; *) return 1;; esac
+ case "$pathfinder_retained_b_runtime$pathfinder_retained_b_config" in *[!A-Za-z0-9_./-]*) return 1;; esac
+ [ -x "$procname" ] && [ ! -L "$procname" ] && [ -f "$pathfinder_retained_b_config" ] && [ ! -L "$pathfinder_retained_b_config" ] || return 1
+ [ "$(stat -f '%u:%g:%Lp' "$procname")" = "0:0:555" ] || return 1
+ [ "$(id -u pf_retained_b)" -gt 0 ] || return 1
+ [ ! -L "$logfile" ] || return 1
+ if [ ! -e "$logfile" ]; then install -o root -g wheel -m 0600 /dev/null "$logfile" || return 1; fi
+ [ -f "$logfile" ] && [ "$(stat -f '%u:%g:%Lp' "$logfile")" = "0:0:600" ]
+}
+# Do not accept arbitrary rc flags or a role override.
+pathfinder_retained_b_flags=""
+unset pathfinder_retained_b_user
+command_args="-p $pidfile -o $logfile -m 3 -u pf_retained_b $procname -config $pathfinder_retained_b_config -side b -authorization I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE"
+run_rc_command "$1"

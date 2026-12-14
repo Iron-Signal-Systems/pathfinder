@@ -28,6 +28,7 @@ type RuntimeConfig struct {
  CorrelationBatches *int `json:"correlation_batches_per_pass"`
  Interval string `json:"interval"`
  PassTimeout string `json:"pass_timeout"`
+ WirelessAdmission bool `json:"wireless_admission"`
 }
 
 var rolePattern=regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]{0,62}$")
@@ -52,7 +53,10 @@ func ParseRuntime(data []byte)(RuntimeConfig,MaintenanceSettings,time.Duration,t
  if _,e=d.Token();e!=io.EOF{return fail(errors.New("trailing maintenance configuration"))}
  d=json.NewDecoder(bytes.NewReader(data));d.DisallowUnknownFields()
  if e=d.Decode(&r);e!=nil{return fail(e)}
- if (len(seen)!=13&&!(len(seen)==14&&seen["max_expirations_per_pass"]))||r.AheadDays==nil||r.MaxMoves==nil||r.BatchLimit==nil||r.CorrelationBatches==nil{return fail(errors.New("all maintenance fields required"))}
+ for _,k:=range []string{"retention","ready_dir","socket","role","fast_tablespace","warm_tablespace","cold_tablespace","ahead_days","max_moves_per_pass","batch_limit","correlation_batches_per_pass","interval","pass_timeout"}{
+  if !seen[k]{return fail(errors.New("all maintenance fields required"))}
+ }
+ if r.AheadDays==nil||r.MaxMoves==nil||r.BatchLimit==nil||r.CorrelationBatches==nil{return fail(errors.New("all maintenance fields required"))}
  for _,p:=range []string{r.ReadyDir,r.Socket}{
   if !filepath.IsAbs(p)||filepath.Clean(p)!=p||p=="/"{return fail(errors.New("canonical absolute maintenance paths required"))}
  }

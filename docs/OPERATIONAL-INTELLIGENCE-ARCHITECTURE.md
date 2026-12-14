@@ -4,17 +4,19 @@
 
 ```mermaid
 flowchart TD
-  S["Gateway + Pi sensors"] --> R["mTLS receiver / durable READY"]
-  R --> A["A: atomic typed ingestion"]
-  A --> D[("Shared PostgreSQL SoR")]
-  R --> B["B: independent source verification"]
-  D --> B
-  B --> C["Exact proof / custody reclamation"]
-  D --> M["Scheduled correlation and retention"]
-  M --> T["FAST → WARM → COLD → expiry"]
+ S["Sensors"] --> R["Receiver: durable READY"]
+ R --> A["A: temporary native slots"]
+ R --> B["B: independent verification"]
+ A --> B
+ B --> C["C: retained evidence"]
+ C --> T["FAST / WARM / COLD"]
+ B --> X["Proof-gated reclamation"]
+ C --> X
+ X --> A
+ X --> R
 ```
 
-The V7 development deployment has one SoR and scheduled local relationship projection and retention. A and B remain independent; B uses separate decoding and exact row comparison, with shared typed mapping. Correlation is a derived relationship layer, not threat judgment. No separate archive or correlation database is required. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md).
+The current development backend uses one PostgreSQL evidence database: receiver durable original custody, A temporary native relational staging, B independent exact verification, C authoritative retained evidence, and proof-gated reclamation. No permanent duplicate A evidence. Receiver payloads are temporary. C retains individual events and eligible exact summaries; summaries preserve first/last timestamps and counts, not every intermediate timestamp. OPTIC and threat applicability remain separate. See [backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md).
 
 ## Purpose and integration boundary
 

@@ -12,7 +12,7 @@ For current operational architecture, these documents govern their defined bound
 
 - [`docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md`](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
 - [`pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md`](pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
-- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; scheduled relationship projection in a separate schema within the SoR; no unrestricted reporting or threat assessment in ingest tables
+- [`pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md`](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md) — current live evidence backend; temporary native A slots, independent B, authoritative retained C and proof-gated reclamation; no unrestricted reporting or threat assessment in ingest tables
 - [`docs/CORRELATION-HISTORICAL-REPROCESSING.md`](docs/CORRELATION-HISTORICAL-REPROCESSING.md)
 
 The Phase 0 reconciliation remains the authority for conflicts among earlier Phase 0 semantic wording:

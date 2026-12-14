@@ -83,7 +83,7 @@ const CandidateObservationVersion = "7"
 func supported(stream,version string) bool {
     switch stream {
     case "observations": return version=="5"||version==ManagedObservationVersion||version==CandidateObservationVersion
-    case "conntrack","identity": return version=="1"
+    case "conntrack","identity","wifi","bluetooth_classic","bluetooth_le": return version=="1"
     case "health": return version=="2"
     default:return false
     }
@@ -107,6 +107,7 @@ func (d Descriptor) validate() error {
 // The receiver validates the actual source schema and identity of every record.
 func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error){
     var d Descriptor
+    if bulk.IsWirelessStream(stream){return d,nil,errors.New("sender: wireless legacy sealing disabled")}
     // Local candidate release metadata is not transport admission.
     if stream=="observations"&&version==CandidateObservationVersion{return d,nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)==0||len(raw)>MaxBatchBytes||raw[len(raw)-1]!='\n'{
@@ -129,6 +130,7 @@ func Seal(sensor,stream,version,batch string,raw []byte)(Descriptor,[]byte,error
 // Private helper only for raw bytes proven by Seal or ReleaseSpool.load.
 // Descriptor's raw facts are immutable, and receiver validates them again.
 func sealVerifiedRelease(d Descriptor,raw []byte)(Descriptor,[]byte,error){
+    if bulk.IsWirelessStream(d.Stream){return Descriptor{},nil,errors.New("sender: wireless legacy sealing disabled")}
     if d.Stream=="observations"&&d.SchemaVersion==CandidateObservationVersion{return Descriptor{},nil,errors.New("sender: V7 transport sealing not enabled")}
     if len(raw)!=d.PayloadBytes||len(raw)==0||len(raw)>MaxBatchBytes||d.RecordCount>MaxBatchRecords{return Descriptor{},nil,ErrConflict}
     var buf bytes.Buffer
@@ -236,6 +238,7 @@ func(c *Client) Deliver(ctx context.Context,d Descriptor,encoded []byte)(Receipt
         var cancel context.CancelFunc
         ctx,cancel=context.WithDeadline(ctx,c.expires);defer cancel()
     }
+    if bulk.IsWirelessStream(d.Stream){return zero,errors.New("sender: wireless network delivery not enabled")}
     if d.SchemaVersion==CandidateObservationVersion&&d.Stream=="observations"{return zero,errors.New("sender: V7 network delivery not enabled")}
     if e:=d.validate();e!=nil{return zero,e}
     if len(encoded)!=d.EncodedBytes||digest(encoded)!=d.EncodedSHA256{return zero,errors.New("sender: staged bytes changed")}

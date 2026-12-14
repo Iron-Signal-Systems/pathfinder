@@ -1,3 +1,5 @@
 # Evidence SoR
 
-Owns independent A/B services, relational projection and verification, and SQL diagnostics. Embedded migration bytes and the existing migration ledger remain under the platform runtime until a separately tested migration-authority change.
+The current development backend uses one PostgreSQL evidence database: receiver durable original custody, A temporary native relational staging, B independent exact verification, C authoritative retained evidence, and proof-gated reclamation. No permanent duplicate A evidence. Receiver payloads are temporary. C retains individual events and eligible exact summaries; summaries preserve first/last timestamps and counts, not every intermediate timestamp. OPTIC and threat applicability remain separate.
+
+See [active dictionary](docs/RETENTION-CORRELATION-DATA-DICTIONARY.md) and [architecture](../docs/EVIDENCE-BACKEND-ARCHITECTURE.md).

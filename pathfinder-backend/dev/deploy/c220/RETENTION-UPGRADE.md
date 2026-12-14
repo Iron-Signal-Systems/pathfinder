@@ -1,5 +1,7 @@
 # C220 retention and correlation upgrade — isolated development
 
+**Legacy isolated compatibility procedure — not the current C220 backend.** Use [RETAINED-DEPLOYMENT.md](RETAINED-DEPLOYMENT.md) for current operations. Do not execute these legacy commands against the active retained database or custody.
+
 This package is additive and source-pinned. It is NOT an automatic cutover or production release. No new jail or database. Do not run migration 0014 on populated data.
 
 1. Verify the exact CI source and package checksums. Keep current binaries, rc settings, database, receiver custody, and archive data intact. Run retention-inventory.sql in pathfinder_c1_clone. Verify live PostgreSQL owner, all existing date ranges, current free space and mount paths.
