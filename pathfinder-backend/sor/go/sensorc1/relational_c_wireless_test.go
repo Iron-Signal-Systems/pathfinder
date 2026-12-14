@@ -55,7 +55,7 @@ func TestRelationalCWirelessPostgres(t *testing.T){
  address:="001122334455"
  classic:=w.ClassicRecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"active_discovery",TimestampSource:"api_report",Kind:"inquiry_result",DecodeState:"complete",WindowSeconds:300,Facts:w.ClassicFacts{Address:&w.Address{Kind:"classic_bdaddr",ValueHex:&address}}}
  runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"bluetooth_classic",classic,eligible,expired)
- le:=w.LERecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"passive_report",TimestampSource:"api_report",Kind:"advertisement",DecodeState:"complete",WindowSeconds:300,Facts:w.LEFacts{Address:&w.Address{Kind:"public",ValueHex:&address},Services:[]w.ServiceUUID{{16,"180f"},{16,"180f"}}}}
+ le:=w.LERecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"hci0",CaptureMethod:"passive_report",TimestampSource:"api_report",Kind:"advertisement",DecodeState:"complete",WindowSeconds:300,Facts:w.LEFacts{Address:&w.Address{Kind:"public",ValueHex:&address},Services:[]w.ServiceUUID{{Width:16,BytesHex:"180f"},{Width:16,BytesHex:"180f"}}}}
  runWirelessTerminalFixture(t,ctx,conn,a,v,sensor,"bluetooth_le",le,eligible,expired)
 
 }
