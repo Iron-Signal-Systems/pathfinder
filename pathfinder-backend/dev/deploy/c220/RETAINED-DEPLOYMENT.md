@@ -2,7 +2,7 @@
 
 ## Current running C220 baseline
 
-See [acceptance](../../docs/SENSOR-SOR-ACCEPTANCE.md) for exact stage source and measured evidence. Existing native epoch, 16 enabled slots, A/B/C 1–16, reclaim 1–4, target 7/14/90, expiration disabled. Do not run fresh or additive slot SQL on the already-native database. Preserve runtime pins, configs, role-specific work_mem and rollback pointers. Documentation merge does not authorize runtime changes.
+See [acceptance](../../../docs/SENSOR-SOR-ACCEPTANCE.md) for exact stage source and measured evidence. Existing native epoch, 16 enabled slots, A/B/C 1–16, reclaim 1–4, target 7/14/90, expiration disabled. Do not run fresh or additive slot SQL on the already-native database. Preserve runtime pins, configs, role-specific work_mem and rollback pointers. Documentation merge does not authorize runtime changes.
 
 ## Fresh isolated deployment only
 
