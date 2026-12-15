@@ -1,3 +1,4 @@
+// Temporary serialized bundle fixtures for isolated regression tests only.
 package sensorc1
 
 import (

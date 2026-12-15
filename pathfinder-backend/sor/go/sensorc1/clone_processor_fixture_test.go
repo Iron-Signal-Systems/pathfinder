@@ -11,32 +11,8 @@ import (
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
-// OriginalSourceReader runs in pathfinder-sor. It must re-open actual
-// immutable source custody (or the operator-controlled frozen replay source
-// in clone tests) independently of the RAM contents.
-type OriginalSourceReader interface {
-    OpenOriginal(context.Context,Prepared)(OriginalBatch,error)
-}
-
-// SQLBatchState comes from PostgreSQL, never from a process-local flag.
-type SQLBatchState string
-const (
-    SQLNew SQLBatchState="new"
-    SQLComplete SQLBatchState="complete"
-    SQLPartial SQLBatchState="partial"
-    SQLConflict SQLBatchState="conflict"
-)
-
-// SoRSQLExecutor is an in-jail PostgreSQL SQL owner. Implementations must
-// enforce exact sensor, stream, batch ID, hash, bytes, record count, child
-// coverage and receipt provenance against committed SQL, not only marker
-// existence. Production implementations must use only local PostgreSQL.
-type SoRSQLExecutor interface {
-    Inspect(context.Context,sensorsor.BatchSQL)(SQLBatchState,error)
-    Execute(context.Context,[]byte)error
-    Verify(context.Context,sensorsor.BatchSQL)error
-}
-
+// The predecessor bundle processor exists only for isolated regression tests.
+// Retained runtime uses its dedicated relational stages, not this processor.
 // A fixed-size set of in-process SQL gates coordinates the exact
 // Inspect→Execute→Inspect sequence for duplicate natural source keys.
 // No per-batch map, journal, or unbounded lock collection is retained.

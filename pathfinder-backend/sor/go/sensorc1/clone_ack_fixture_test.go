@@ -1,3 +1,4 @@
+// Exact commit-result assertions for isolated clone regression tests only.
 package sensorc1
 
 import (
