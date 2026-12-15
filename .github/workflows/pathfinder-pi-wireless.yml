@@ -169,10 +169,12 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Verify explicit cache-read admission and independent readback on authoritative backend
+      - name: Historical cache-read admission regression (pinned pre-retained schema)
         run: |
           set -eu
-          git worktree add --detach "$RUNNER_TEMP/c220-cache-authority" "$GITHUB_SHA"
+          # Historical schema fixture only; the current retained backend has its own PR gate.
+          git fetch origin f165d20556dd8147d5059a384f96dfa270336da9
+          git worktree add --detach "$RUNNER_TEMP/c220-cache-authority" f165d20556dd8147d5059a384f96dfa270336da9
           here="$GITHUB_WORKSPACE/pathfinder-sensors/linux/pi-zero2w/deploy/"
           cd "$RUNNER_TEMP/c220-cache-authority"
           cp "$GITHUB_WORKSPACE/pathfinder-framework/go/wire/wirelessv1/validate.go" pathfinder-framework/go/wire/wirelessv1/validate.go

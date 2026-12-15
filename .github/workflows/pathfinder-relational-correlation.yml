@@ -1,7 +1,12 @@
 name: Pathfinder relational correlation gates
 on:
   push:
-    branches: [dev/backend, dev/backend-relational-correlation-20261208]
+    branches: [main, dev/backend, dev-backend, dev/backend-relational-correlation-20261208, integrate/sensors-deployed]
+    paths: ['pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', 'pathfinder-backend/platform/**', 'pathfinder-backend/dev/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', '.github/workflows/pathfinder-relational-correlation.yml']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', 'pathfinder-backend/platform/**', 'pathfinder-backend/dev/**', 'pathfinder-framework/**', 'pathfinder-sensors/**', '.github/workflows/pathfinder-relational-correlation.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
