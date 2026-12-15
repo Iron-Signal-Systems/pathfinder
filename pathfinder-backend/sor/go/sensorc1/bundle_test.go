@@ -4,7 +4,6 @@ import (
     "os"
     "path/filepath"
     "testing"
-    "syscall"
 
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
@@ -67,29 +66,21 @@ func TestFamilyBundleRejectsConflicts(t *testing.T){
     }
 }
 
-func TestFreeBSDStyleSharedRAMGroupPublication(t *testing.T){
+// Exercise the remaining fixture boundary instead of the retired single-record
+// handoff or cross-jail group publication.
+func TestBundleRefusesUnsafeRootAndChangedObject(t *testing.T){
     root:=t.TempDir()
-    if err:=os.Chmod(root,0750);err!=nil{t.Fatal(err)}
     p,err:=Prepare(inputFor(sensoringest.Health))
     if err!=nil{t.Fatal(err)}
     b:=Bundle{Format:BundleFormat,Stream:p.Stream,Batches:[]Prepared{p},
         SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
-    if _,err:=PublishBundleWithGroup(root,b,0);err==nil{
-        t.Fatal("accepted root/wheel as shared RAM GID")
-    }
-    gid:=os.Getgid()
-    if gid<1{t.Skip("CI is root group: no safe non-root shared GID to exercise")}
-    ref,err:=PublishBundleWithGroup(root,b,gid)
-    if err!=nil{t.Fatal(err)}
-    st,err:=os.Stat(filepath.Join(root,ref.Name))
-    if err!=nil{t.Fatal(err)}
-    if st.Mode().Perm()!=0640{t.Fatalf("group-only RAM object permissions: %04o",st.Mode().Perm())}
-    native,ok:=st.Sys().(*syscall.Stat_t)
-    if !ok{t.Fatal("no native Unix file group metadata")}
-    if int(native.Gid)!=gid{t.Fatalf("published file GID=%d want=%d",native.Gid,gid)}
-    got,err:=ReadBundle(root,ref)
-    if err!=nil{t.Fatal(err)}
-    if len(got.Batches)!=1||got.Batches[0].BatchUUID!=p.BatchUUID{
-        t.Fatal("shared-group publication lost source identity")
-    }
+    if err:=os.Chmod(root,0777);err!=nil{t.Fatal(err)}
+    if _,err:=PublishBundle(root,b);err==nil{t.Fatal("accepted world-accessible root")}
+    if err:=os.Chmod(root,0700);err!=nil{t.Fatal(err)}
+    ref,err:=PublishBundle(root,b);if err!=nil{t.Fatal(err)}
+    path:=filepath.Join(root,ref.Name)
+    raw,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
+    raw[len(raw)-1]^=1
+    if err:=os.WriteFile(path,raw,0640);err!=nil{t.Fatal(err)}
+    if _,err:=ReadBundle(root,ref);err==nil{t.Fatal("accepted modified fixture")}
 }

@@ -10,15 +10,55 @@ import (
     "io"
     "os"
     "path/filepath"
+    "regexp"
 
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
 )
 
-// A Bundle contains complete batch projections from exactly one processing
-// family. There is no batch-boundary flush: each family's buffer may contain
-// several independently attributable source batches.
+// Bundle is an isolated regression fixture containing complete projections
+// of original batches from a single family. It is not a retained-runtime
+// queue, transport or custody authority.
 const BundleFormat = "pathfinder-c1-family-bundle-v1"
 const MaxBundleBatches = 256
+
+// Bound temporary serialized fixtures and reject arbitrary filenames.
+const MaxHandoffBytes = 128 << 20
+var handoffName = regexp.MustCompile(`^pf-c1-[0-9a-f]{32}\.readypackage sensorc1
+
+import (
+    "crypto/rand"
+    "crypto/sha256"
+    "encoding/hex"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "io"
+    "os"
+    "path/filepath"
+    "regexp"
+
+    "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+)
+
+// Bundle is an isolated regression fixture containing complete projections
+// of original batches from a single family. It is not a retained-runtime
+// queue, transport or custody authority.
+const BundleFormat = "pathfinder-c1-family-bundle-v1"
+)
+
+// checkRoot accepts only a non-world-accessible real directory. Regression
+// callers own the temporary directory and its ancestors.
+func checkRoot(root string) error {
+    if !filepath.IsAbs(root) || filepath.Clean(root)=="/" {
+        return errors.New("C1 RAM: require a non-root absolute mount")
+    }
+    info,err:=os.Lstat(root)
+    if err != nil { return fmt.Errorf("C1 RAM: mount: %w",err) }
+    if !info.IsDir() || info.Mode()&os.ModeSymlink!=0 || info.Mode().Perm()&0007!=0 {
+        return errors.New("C1 RAM: mount must be a real non-world-accessible directory")
+    }
+    return nil
+}
 
 type Bundle struct {
     Format       string                `json:"format"`
@@ -47,8 +87,8 @@ func (b Bundle) Validate() error {
     return nil
 }
 
-// BundleReference is an authenticated-control-plane value in the eventual
-// two-jail service. It does NOT represent SQL COMMIT or source custody.
+// BundleReference identifies an exact temporary regression object.
+// It does not establish SQL commit or source custody.
 type BundleReference struct {
     Name    string             `json:"name"`
     SHA256  string             `json:"sha256"`
@@ -63,33 +103,17 @@ func (r BundleReference) validate()error{
        r.Batches<=0 || r.Batches>MaxBundleBatches ||
        r.Records<=0 || r.Records>MaxBundleBatches*sensoringest.MaxBatchRecords ||
        len(r.SHA256)!=64 { return errors.New("C1 bundle: invalid reference") }
-    _,err:=hex.DecodeString(r.SHA256)
+    decoded,err:=hex.DecodeString(r.SHA256)
     if err!=nil{return err}
-    if hex.EncodeToString(mustSHABytes(r.SHA256))!=r.SHA256 {
+    if hex.EncodeToString(decoded)!=r.SHA256 {
         return errors.New("C1 bundle: noncanonical checksum")
     }
     return nil
 }
-func mustSHABytes(hexDigest string)[]byte{
-    b,_:=hex.DecodeString(hexDigest);return b
-}
 
-// PublishBundle is intentionally volatile, with an atomic no-overwrite link.
-// Before jail deployment, an independent native FreeBSD check must prove
-// root is host tmpfs presented RW only to the ingest jail.
-// PublishBundle is for single-process isolated tests; it inherits the
-// producer group. FreeBSD cross-jail services use PublishBundleWithGroup.
+// PublishBundle atomically publishes an isolated temporary fixture with no
+// overwrite. It never creates durable receiver custody or confirms SQL commit.
 func PublishBundle(root string,b Bundle)(BundleReference,error){
-    return publishBundleWithGroup(root,b,-1)
-}
-
-// PublishBundleWithGroup assigns the SoR-readable shared group before the
-// object becomes visible. Never fall back to world-readable permissions.
-func PublishBundleWithGroup(root string,b Bundle,sharedGID int)(BundleReference,error){
-    if sharedGID<1{return BundleReference{},errors.New("C1 bundle: non-root shared RAM GID required")}
-    return publishBundleWithGroup(root,b,sharedGID)
-}
-func publishBundleWithGroup(root string,b Bundle,sharedGID int)(BundleReference,error){
     var zero BundleReference
     if err:=checkRoot(root);err!=nil{return zero,err}
     if err:=b.Validate();err!=nil{return zero,err}
@@ -105,12 +129,6 @@ func publishBundleWithGroup(root string,b Bundle,sharedGID int)(BundleReference,
     tmp,err:=os.CreateTemp(root,".pf-c1-part-")
     if err!=nil{return zero,err}
     defer os.Remove(tmp.Name())
-    if sharedGID>=0 {
-        if err:=tmp.Chown(-1,sharedGID);err!=nil{
-            tmp.Close()
-            return zero,fmt.Errorf("C1 bundle: cannot set shared RAM group: %w",err)
-        }
-    }
     if err:=tmp.Chmod(0640);err!=nil{tmp.Close();return zero,err}
     n,err:=tmp.Write(raw)
     if err!=nil||n!=len(raw){tmp.Close();return zero,fmt.Errorf("C1 bundle: temporary write failed: %v",err)}
@@ -119,8 +137,8 @@ func publishBundleWithGroup(root string,b Bundle,sharedGID int)(BundleReference,
     return ref,nil
 }
 
-// ReadBundle runs in the eventual SoR service, using its RO nullfs view.
-// Rechecking typed evidence binds all projected children to original JSONL.
+// ReadBundle validates the temporary fixture's bytes, identity and typed
+// projection before a regression processor independently reads originals.
 func ReadBundle(root string,r BundleReference)(Bundle,error){
     var zero Bundle
     if err:=checkRoot(root);err!=nil{return zero,err}
@@ -146,9 +164,9 @@ func ReadBundle(root string,r BundleReference)(Bundle,error){
     return b,nil
 }
 
-// ReclaimCommittedBundle is the ONLY publication-side unlink path. It must
-// be called exclusively after verifying an authentic matching SoR SQL COMMIT
-// ACK for the exact reference. It does not itself verify that external ACK.
+// ReclaimCommittedBundle removes a temporary regression fixture only after
+// its caller validates the exact commit result. This is not retained
+// reclamation and cannot delete receiver custody.
 func ReclaimCommittedBundle(root string,ref BundleReference)error{
     if err:=checkRoot(root);err!=nil{return err}
     if err:=ref.validate();err!=nil{return err}
