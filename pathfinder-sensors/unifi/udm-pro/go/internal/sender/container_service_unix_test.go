@@ -4,6 +4,8 @@ package sender
 
 import(
  "context"
+ "bytes"
+ "os"
  "io"
  "path/filepath"
  "testing"
@@ -55,4 +57,36 @@ func testContainerRuntimeLanes(t *testing.T,streams []string){
  found:=false
  for len(statuses)>0{if s:=<-statuses;s.Final{found=true;if s.Containers==nil||s.Containers.Settled!=uint64(len(streams)){t.Fatal(s)}}}
  if !found{t.Fatal("missing final snapshot")}
+}
+
+type rejectingContainerTransport struct{bad string; good chan string}
+func(t rejectingContainerTransport) DeliverBulkBody(ctx context.Context,p bulk.Plan,open func()(io.ReadCloser,error))(bulk.Response,error){
+ if p.ID==t.bad{return bulk.Response{},&bulkReceiverError{status:422,code:"invalid_bulk_member"}}
+ r,e:=containerServiceTransport{}.DeliverBulkBody(ctx,p,open)
+ if e==nil{t.good<-p.ID}
+ return r,e
+}
+func TestContainerRejectionDoesNotBlockOtherCustody(t *testing.T){
+ p,e:=OpenContainerPool(filepath.Join(t.TempDir(),"pool"),64<<20,8<<20,nil,"Gateway");if e!=nil{t.Fatal(e)}
+ defer p.Close()
+ publish:=func(stream,version,id string)DurableContainer{
+  t.Helper();d,b,e:=Seal("Gateway",stream,version,id,[]byte("{}\n"));if e!=nil{t.Fatal(e)}
+  c,e:=p.Publish(bulk.Manifest{Members:[]bulk.Descriptor{bulk.Descriptor(d)}},func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(b)),nil});if e!=nil{t.Fatal(e)}
+  return c
+ }
+ bad:=publish("observations","6","bad")
+ // Force deterministic ordering in the in-memory index.
+ bad.StagedAt=time.Unix(1,0);p.pending[bad.Plan.ID]=bad
+ good:=publish("health","2","good")
+ counters:=&containerCounters{serviceCounters:serviceCounters{lanes:map[string]*LaneStatus{"observations":{Stream:"observations"},"health":{Stream:"health"}}}}
+ ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second);defer cancel()
+ done:=make(chan error,1)
+ tr:=rejectingContainerTransport{bad:bad.Plan.ID,good:make(chan string,1)}
+ go func(){done<-p.deliverContainers(ctx,DeliveryConfig{PollInterval:time.Millisecond,RetryBackoff:time.Millisecond,TransferTimeout:time.Second},tr,counters)}()
+ select{case id:=<-tr.good:if id!=good.Plan.ID{t.Fatal(id)};cancel()
+ case <-ctx.Done():t.Fatal("valid container blocked")}
+ if e=<-done;e!=nil{t.Fatal(e)}
+ pending,e:=p.PendingContainers();if e!=nil||len(pending)!=1||pending[0].Plan.ID!=bad.Plan.ID{t.Fatal(pending,e)}
+ if _,e=os.Stat(bad.Path);e!=nil{t.Fatal("rejected custody removed",e)}
+ if counters.lastFailedManifest!=bad.Plan.ID||counters.lastFailureClass!="receiver_http_422_invalid_bulk_member"||counters.settled!=1{t.Fatal("incorrect failure telemetry",counters.lastFailureClass,counters.settled)}
 }
