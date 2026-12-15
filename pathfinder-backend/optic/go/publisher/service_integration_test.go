@@ -29,7 +29,7 @@ func TestPublisherSocketIntegration(t *testing.T){
  binding:=projection.Binding{Authority:c.Authority,Scope:c.Scope,Epoch:c.Epoch,PublicKey:key.Public().(ed25519.PublicKey)}
  q:=Request{Authority:c.Authority,Scope:c.Scope,Epoch:c.Epoch,Sequence:1,PreviousSHA256:projection.InitialCursor().SHA256,FirstOrdinal:1,MaxRecords:1}
  for _,schema:=range []string{"6","7"}{
-  receipt:=RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-ci",Stream:"observations",BatchID:"wire-"+schema,SchemaVersion:schema,SHA256:strings.Repeat("a",64),RecordCount:2,PayloadBytes:100,PreservedAt:time.Date(2026,12,6,12,0,0,0,time.UTC)}
+  receipt:=RetiredReceipt{Format:"pathfinder-receiver-ready-v1",SensorID:"sensor-ci",Stream:"observations",BatchID:"wire-"+schema,SchemaVersion:schema,SHA256:strings.Repeat("a",64),RecordCount:2,PayloadBytes:100,PreservedAt:time.Date(2026,12,6,12,0,0,map[string]int{"6":84956207,"7":84956707}[schema],time.UTC)}
   k:=keyFor(receipt);raw,e:=json.Marshal(receipt);if e!=nil{t.Fatal(e)}
   path:=filepath.Join(root,k+".receipt.json");if e=os.WriteFile(path,raw,0440);e!=nil{t.Fatal(e)}
   proof,e:=ReadRetired(root,k);if e!=nil{t.Fatal(e)}
@@ -43,5 +43,11 @@ func TestPublisherSocketIntegration(t *testing.T){
   if _,e=exporter.Window(ctx,bad,q);e==nil{t.Fatal("wrong schema accepted")}
   bad=proof;bad.receipt.SHA256=strings.Repeat("b",64)
   if _,e=exporter.Window(ctx,bad,q);e==nil{t.Fatal("wrong digest accepted")}
+  bad=proof;bad.receipt.PreservedAt=bad.receipt.PreservedAt.Add(time.Microsecond)
+  if _,e=exporter.Window(ctx,bad,q);e==nil{t.Fatal("adjacent stored microsecond accepted")}
+  bad=proof;bad.receipt.RecordCount++
+  if _,e=exporter.Window(ctx,bad,q);e==nil{t.Fatal("wrong record count accepted")}
+  bad=proof;bad.receipt.PayloadBytes++
+  if _,e=exporter.Window(ctx,bad,q);e==nil{t.Fatal("wrong payload size accepted")}
  }
 }

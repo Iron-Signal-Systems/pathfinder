@@ -9,7 +9,7 @@ import(
 func TestDispatchSocketIntegration(t *testing.T){
  dir:=os.Getenv("OPTIC_TEST_SOCKET_DIR");if dir==""{t.Skip("requires disposable dispatch fixture")}
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
- db,e:=Connect(ctx,dir,5432,2,10*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
+ db,e:=connectRevision(ctx,dir,5432,2,10*time.Second,27);if e!=nil{t.Fatal(e)};defer db.Close()
  j:=DispatchJournal{DB:db}
  if _,ok,e:=j.Claim(ctx,[]string{"missing-profile"},120*time.Second,time.Minute,3);e!=nil||ok{t.Fatal(ok,e)}
  w,ok,e:=j.Claim(ctx,[]string{"fixture-v1"},120*time.Second,time.Minute,3);if e!=nil||!ok||w.Job.JobID!=9001||!w.Sealed{t.Fatal(w,ok,e)}

@@ -9,6 +9,7 @@ import (
  "io"
  "regexp"
  "time"
+ "unicode/utf8"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/observable"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/optic/go/internal/processing"
@@ -56,7 +57,7 @@ func NewDropParser(profile string)(*DropParser,error){
 // decodeObject rejects duplicate keys, trailing JSON, unknown structures and
 // non-object records. A provider schema change must fail closed.
 func decodeObject(line []byte)(map[string]json.RawMessage,error){
- if len(line)==0||len(line)>65536{return nil,errors.New("invalid DROP record size")}
+ if len(line)==0||len(line)>65536||!utf8.Valid(line){return nil,errors.New("invalid DROP record size")}
  d:=json.NewDecoder(bytes.NewReader(line))
  first,e:=d.Token();if e!=nil||first!=json.Delim('{'){return nil,errors.New("DROP record must be an object")}
  out:=make(map[string]json.RawMessage)
@@ -76,7 +77,8 @@ func intField(m map[string]json.RawMessage,k string)(int64,error){
  var v *int64;b,ok:=m[k];if !ok||json.Unmarshal(b,&v)!=nil||v==nil||*v<0{return 0,errors.New("invalid DROP numeric field")};return *v,nil
 }
 func (p *DropParser)Parse(line []byte)(out processing.Parsed,err error){
- if p==nil||p.failed||p.footer!=nil{return out,errors.New("DROP parser is terminal")}
+ if p==nil||p.failed{return out,errors.New("DROP parser is terminal")}
+ if p.footer!=nil{p.failed=true;return out,errors.New("DROP record after terminal footer")}
  defer func(){if err!=nil{p.failed=true}}()
  fields,e:=decodeObject(line);if e!=nil{return out,e}
  if _,ok:=fields["type"];ok{

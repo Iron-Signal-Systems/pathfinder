@@ -1,6 +1,8 @@
 # Pathfinder OPTIC — Operational Threat Intelligence Engine
 
-Status: independent pre-release implementation; not deployed or accepted.
+Status: independent pre-release threat intelligence repository; C220 operational testing, not production accepted.
+
+**Current scope decision — 2026-12-07:** OPTIC is exclusively a relational threat intelligence repository. Acquire, validate, preserve, normalize, deduplicate, version and retain approved provider intelligence independently of Pathfinder collection and SoR. No sensor observation projection, SoR read access, observation publisher, Engine A/B correlation, evidence assessment or finding generation is in the current operational scope. Correlation is deferred to a separate future engineering effort. Existing experimental projection/correlation implementation and its acceptance results below describe superseded development work, not the target deployment. Revision 28 removes active runtime access and work generation, excludes publisher packaging, and preserves experimental custody in the legacy schemas with a static evidence pin. Physical legacy schema retirement is a separate reviewed archival operation. New installations use threat-only foundation version 2; legacy version 1 remains accepted for upgrade compatibility. Retain provider acquisition, typed intelligence, snapshot lifecycle and provider retention. Do not merge this development branch into main until the revised scope and acceptance tests are complete. See [threat-only acceptance](THREAT-ONLY-ACCEPTANCE.md).
 Branch: `dev/optic-engine-20261205`; synchronized with main `03015e131dad169bbf73c5615cac99964cd6aefc`.
 
 ## Current implementation
@@ -245,3 +247,11 @@ The independent CI acceptance exercises the real restricted PostgreSQL source ex
 ## Existing installation upgrade boundary
 
 Existing OPTIC installations at revision 12 or newer use a pinned, explicitly quiescent incremental migration path to revision 27, not fresh database provisioning. The upgrade plan is read-only; apply requires zero open work and other database clients, validates existing configuration, preserves a logical database/file backup, applies sequential guarded migrations and restricted grants, and leaves runtime stopped. A full consistent custody backup is an independent operator requirement. No SoR, receiver, provider policy, existing mount or signing key changes are part of this upgrade. Live acceptance and performance testing remain mandatory.
+
+## Existing source Unix socket compatibility
+
+The source publisher may use the exact canonical root-owned sticky /tmp directory when the Unix socket is owned by the local postgres OS identity. It revalidates the filesystem contract on dial; peer HBA and explicit database identity remain required. No writable custody directory is permitted and no SoR restart is needed for this compatibility path. The target's native batch/ordinal index supports bounded export; live execution cost, archive partitions and overall catch-up rate still require target acceptance.
+
+### Native receipt timestamp precision
+
+Receiver receipts retain nanosecond RFC3339 timestamps. Native SoR PostgreSQL timestamptz storage rounds textual input to microsecond precision. The publisher compares the stored timestamp to the receipt timestamp converted by PostgreSQL itself via a bound text parameter, not Go truncation or an approximate tolerance. Source digest, byte count, record count and completion remain exact. Original observation timestamps retain nanoseconds from observed_at_ns. The regression fixtures exercise both rounding directions and reject an adjacent stored microsecond.

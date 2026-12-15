@@ -20,6 +20,7 @@ func TestRuntimeDecode(t *testing.T){
  for _,s:=range []string{
  strings.Replace(string(data),`"version":1`,`"version":1,"version":1`,1),
  strings.Replace(string(data),`"version":1`,`"version":1,"dsn":"remote"`,1),
+ strings.Replace(string(data),`"version":1`,`"version":1,"projection":{"authority":"retired"}`,1),
  strings.Replace(string(data),`"collections":[]`,`"collections":null`,1),
  strings.Replace(string(data),`"/data/optic/receipts"`,`"/data/optic/lock"`,1),
  strings.Replace(string(data),`"sample_max_age_seconds":20`,`"sample_max_age_seconds":1`,1),

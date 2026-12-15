@@ -14,7 +14,7 @@ import(
 func TestStageSocketIntegration(t *testing.T){
  dir:=os.Getenv("OPTIC_TEST_SOCKET_DIR");if dir==""{t.Skip("requires disposable PostgreSQL staging fixture")}
  ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
- db,e:=Connect(ctx,dir,5432,2,5*time.Second);if e!=nil{t.Fatal(e)};defer db.Close()
+ db,e:=connectRevision(ctx,dir,5432,2,5*time.Second,27);if e!=nil{t.Fatal(e)};defer db.Close()
  raw:="#driver\nexample.org\n"
  j:=processing.Job{JobID:9001,RetrievalID:9001,CollectionID:9001,ArtifactID:9001,ArtifactSHA256:sha256.Sum256([]byte(raw)),OriginalBytes:int64(len(raw)),ParserProfile:"fixture-v1"}
  sink:=StageSink{DB:db,Job:j}

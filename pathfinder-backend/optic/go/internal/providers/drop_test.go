@@ -17,6 +17,7 @@ func TestDropProfiles(t *testing.T){
   if e=p.Finish();e!=nil{t.Fatal(e)}
   meta,ok:=p.Metadata();if !ok||meta.Records!=1||meta.GeneratedAt().Unix()!=1796500000{t.Fatal(meta,ok)}
   if _,e=p.Parse([]byte(tc.record));e==nil{t.Fatal("record after footer accepted")}
+  if p.Finish()==nil{t.Fatal("trailing record did not invalidate footer proof")}
  }
 }
 func TestDropRejectsAmbiguity(t *testing.T){
@@ -35,4 +36,11 @@ func TestDropEmptySnapshot(t *testing.T){
  p,_:=NewDropParser(DropV4Profile)
  _,e:=p.Parse([]byte(`{"type":"metadata","timestamp":1796500000,"records":0,"copyright":"fixture","terms":"fixture"}`));if e!=nil||p.Finish()!=nil{t.Fatal(e)}
  // Empty proof does not imply removal of any previously accepted assertion.
+}
+
+func TestDropRejectsInvalidUTF8(t *testing.T){
+ p,_:=NewDropParser(DropV4Profile)
+ raw:=[]byte(`{"type":"metadata","timestamp":1796500000,"records":0,"copyright":"fixture","terms":"fixture"}`)
+ for i:=range raw{if raw[i]=='f'{raw[i]=0xff;break}}
+ if _,e:=p.Parse(raw);e==nil||p.Finish()==nil{t.Fatal("invalid UTF-8 accepted")}
 }

@@ -85,15 +85,14 @@ func(c ServiceConfig)Supervisor()(Supervisor,ed25519.PrivateKey,error){
 func(c ServiceConfig)ConnectService(ctx context.Context)(*sql.DB,error){
  if e:=c.Validate();e!=nil{return nil,e}
  for _,v:=range os.Environ(){if strings.HasPrefix(v,"PG"){return nil,errors.New("ambient PostgreSQL settings rejected")}}
- if e:=safeDir(c.SocketDir);e!=nil{return nil,e}
  sock:=filepath.Join(c.SocketDir,fmt.Sprintf(".s.PGSQL.%d",c.SocketPort))
- st,e:=os.Lstat(sock);if e!=nil||st.Mode()&os.ModeSocket==0{return nil,errors.New("publisher database socket missing")}
+ if e:=validateDatabaseSocket(c.SocketDir,sock);e!=nil{return nil,e}
  timeout:=time.Duration(c.TimeoutSeconds)*time.Second
  cfg,e:=pgx.ParseConfig(fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=disable passfile=/dev/null connect_timeout=%d",c.SocketDir,c.SocketPort,c.Database,LoginName,c.TimeoutSeconds))
  if e!=nil||cfg.Host!=c.SocketDir||cfg.Database!=c.Database||cfg.User!=LoginName||cfg.Password!=""||len(cfg.Fallbacks)!=0||cfg.TLSConfig!=nil{return nil,errors.New("invalid publisher database connection")}
  cfg.RuntimeParams=map[string]string{"application_name":"pathfinder-optic-publisher","search_path":"pg_catalog","default_transaction_read_only":"on","statement_timeout":fmt.Sprint(timeout.Milliseconds()),"lock_timeout":fmt.Sprint(timeout.Milliseconds()),"idle_in_transaction_session_timeout":fmt.Sprint(timeout.Milliseconds())}
  dialer:=net.Dialer{Timeout:timeout}
- cfg.DialFunc=func(ctx context.Context,network,address string)(net.Conn,error){if network!="unix"||address!=sock{return nil,errors.New("nonpublisher socket rejected")};return dialer.DialContext(ctx,network,address)}
+ cfg.DialFunc=func(ctx context.Context,network,address string)(net.Conn,error){if network!="unix"||address!=sock{return nil,errors.New("nonpublisher socket rejected")};if e:=validateDatabaseSocket(c.SocketDir,sock);e!=nil{return nil,e};return dialer.DialContext(ctx,network,address)}
  db:=stdlib.OpenDB(*cfg,stdlib.OptionAfterConnect(func(ctx context.Context,conn *pgx.Conn)error{
   var database,role,session string;var safe bool
   e:=conn.QueryRow(ctx,`SELECT current_database(),current_user,session_user,current_setting('default_transaction_read_only')='on'

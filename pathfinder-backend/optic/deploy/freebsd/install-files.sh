@@ -3,7 +3,7 @@
 # overwrite existing files or start services.
 set -eu
 fail(){ echo "OPTIC_INSTALL_FAILED: $*" >&2; exit 1; }
-[ "$#" = 2 ] || fail "usage: install-files.sh host|jail|publisher EXPECTED_SOURCE_SHA"
+[ "$#" = 2 ] || fail "usage: install-files.sh host|jail EXPECTED_SOURCE_SHA"
 role=$1; sha=$2
 [ "$(uname -s)" = FreeBSD ] && [ "$(uname -m)" = amd64 ] || fail "FreeBSD amd64 required"
 [ "$(id -u)" = 0 ] || fail "root required"
@@ -13,7 +13,6 @@ jailed=$(sysctl -n security.jail.jailed)
 case "$role:$jailed" in
  host:0) names='pathfinder-optic-hostsample'; services=pathfinder_optic_hostsample;;
  jail:1) [ "$(hostname)" = pathfinder-optic ] || fail "wrong jail identity"; names='pathfinder-optic pathfinder-opticctl'; services='pathfinder_optic pathfinder_optic_db';;
- publisher:0|publisher:1) [ "$(hostname)" != pathfinder-optic ] || fail "publisher cannot run in OPTIC jail"; names='pathfinder-optic-publisher'; services=pathfinder_optic_publisher;;
  *) fail "wrong installation boundary";;
 esac
 [ -d /usr/local/bin ] && [ -d /usr/local/etc/rc.d ] || fail "standard install directories missing"
