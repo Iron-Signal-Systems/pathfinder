@@ -61,6 +61,9 @@ jobs:
           go test ./... -skip '^(TestDiscover(ReturnsInterfaces|InterfacesHaveNames)|TestCaptureInventoryNative)$'
           go test -exec 'sudo -n' ./internal/interfaces -run '^(TestDiscover(ReturnsInterfaces|InterfacesHaveNames)|TestCaptureInventoryNative)$' -count=1 -v
           go vet ./...
+      - name: Root-owned configuration policy (real file ownership)
+        working-directory: pathfinder-backend/sor/go
+        run: GOWORK=off go test -exec 'sudo -n' -count=1 -v ./internal/rootconfig
       - name: FreeBSD runtime build
         run: |
           (cd pathfinder-backend/receiver/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver)

@@ -33,7 +33,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/pathfinder-backend/receiver/go"
           GOWORK=off go test ./sensoringest ./sensorreceiver ./cmd/sensor-receiver
           cd "$GITHUB_WORKSPACE/pathfinder-backend/sor/go"
-          GOWORK=off go test ./sensorsor ./sensorc1 ./cmd/sensor-c1-live
+          GOWORK=off go test ./sensorsor ./sensorc1 ./cmd/sensor-retained-stage
       - name: Decoder tests and static checks
         run: |
           GOWORK=off go test -count=1 -v ./internal/radio/bluetooth
