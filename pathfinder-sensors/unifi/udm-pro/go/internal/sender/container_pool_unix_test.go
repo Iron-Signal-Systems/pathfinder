@@ -70,11 +70,33 @@ func TestContainerPoolCapacityAndLegacyFence(t *testing.T){
  root:=filepath.Join(t.TempDir(),"pool")
  p,e:=OpenContainerPool(root,containerACKLimit+1,8<<20,nil,"Gateway");if e!=nil{t.Fatal(e)}
  d,b,e:=Seal("Gateway","observations","6","cap",[]byte("{}\n"));if e!=nil{t.Fatal(e)}
- if _,e=p.Publish(bulk.Manifest{Members:[]bulk.Descriptor{bulk.Descriptor(d)}},func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(b)),nil});!errors.Is(e,ErrPoolCapacity){t.Fatal(e)}
+ plan,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{bulk.Descriptor(d)}},8<<20);if e!=nil{t.Fatal(e)}
+ // Force a one-byte admission shortfall against the exact reservation.
+ p.limit=plan.WireBytes+containerACKReserve(plan)-1
+ if _,e=p.Publish(plan.Manifest,func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(b)),nil});!errors.Is(e,ErrPoolCapacity){t.Fatal(e)}
  if e=p.Close();e!=nil{t.Fatal(e)}
  legacy,e:=OpenPool(root,32<<20);if e!=nil{t.Fatal(e)}
  if _,e=legacy.Stage(d,b);e!=nil{t.Fatal(e)}
  if e=legacy.Close();e!=nil{t.Fatal(e)}
  if q,e:=OpenContainerPool(root,64<<20,8<<20,nil,"Gateway");e==nil{q.Close();t.Fatal("legacy format silently adopted")}
  if _,e=os.Stat(filepath.Join(root,batchKey(d)+".batch"));e!=nil{t.Fatal("legacy custody removed",e)}
+}
+
+func TestContainerACKReserveExactAndReopen(t *testing.T){
+ root:=filepath.Join(t.TempDir(),"pool")
+ p,e:=OpenContainerPool(root,64<<20,8<<20,nil,"Gateway");if e!=nil{t.Fatal(e)}
+ d,b,e:=Seal("Gateway","observations","6","small",[]byte("{}\n"));if e!=nil{t.Fatal(e)}
+ c,e:=p.Publish(bulk.Manifest{Members:[]bulk.Descriptor{bulk.Descriptor(d)}},func(bulk.Descriptor)(io.ReadCloser,error){return io.NopCloser(bytes.NewReader(b)),nil});if e!=nil{t.Fatal(e)}
+ want:=containerCharge(c)
+ if want>=4096||p.used!=want{t.Fatal("small container overcharged",want,p.used)}
+ ack:=containerACK{Manifest:c.Plan.Manifest,Response:containerTestResponse(c)}
+ raw,e:=json.Marshal(ack);if e!=nil||int64(len(raw))!=containerACKReserve(c.Plan){t.Fatal("exact maximum ACK",len(raw),e)}
+ ack.Response.Receipts[0].AlreadyPreserved=true
+ raw,e=json.Marshal(ack);if e!=nil||int64(len(raw))>containerACKReserve(c.Plan){t.Fatal("replay ACK exceeds reserve",e)}
+ if e=p.Close();e!=nil{t.Fatal(e)}
+ p,e=OpenContainerPool(root,64<<20,8<<20,nil,"Gateway");if e!=nil{t.Fatal(e)}
+ defer p.Close()
+ if p.used!=want{t.Fatal("reopen charge changed",p.used,want)}
+ if e=p.Settle(c,ack.Response);e!=nil{t.Fatal(e)}
+ if p.used!=int64(len(raw)){t.Fatal("settlement accounting",p.used,len(raw))}
 }

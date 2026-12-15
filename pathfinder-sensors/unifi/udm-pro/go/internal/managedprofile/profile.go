@@ -40,9 +40,27 @@ func Validate[T any](lanes map[string]T) error {
 // currently empty. Capability changes are fresh-install only; there is no
 // automatic deletion, retirement, or orphaning of earlier lane custody.
 func CheckCustody[T any](root string, lanes map[string]T) error {
-	if err := Validate(lanes); err != nil {
-		return err
-	}
+ if err:=Validate(lanes);err!=nil{return err}
+ return checkCustody(root,lanes)
+}
+
+// Candidate radio lanes are local-only; the sender continues to use
+// Validate and CheckCustody, which refuse these unadmitted streams.
+func EnabledCandidate[T any](lanes map[string]T)[]string{
+ out:=Enabled(lanes)
+ for _,name:=range []string{"wifi","bluetooth_classic","bluetooth_le"}{if _,ok:=lanes[name];ok{out=append(out,name)}}
+ return out
+}
+func ValidateCandidate[T any](lanes map[string]T)error{
+ for _,name:=range []string{"observations","health"}{if _,ok:=lanes[name];!ok{return fmt.Errorf("required managed lane missing: %s",name)}}
+ if len(EnabledCandidate(lanes))!=len(lanes){return fmt.Errorf("unknown candidate lane")}
+ return nil
+}
+func CheckCandidateCustody[T any](root string,lanes map[string]T)error{
+ if err:=ValidateCandidate(lanes);err!=nil{return err}
+ return checkCustody(root,lanes)
+}
+func checkCustody[T any](root string,lanes map[string]T)error{
 	for _, kind := range []string{"active", "release"} {
 		dir := filepath.Join(root, kind)
 		entries, err := os.ReadDir(dir)
