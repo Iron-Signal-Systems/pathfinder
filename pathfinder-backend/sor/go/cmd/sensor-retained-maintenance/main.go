@@ -8,53 +8,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
+	"github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/internal/rootconfig"
 	"github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/retention"
 )
-
-// configBytes reads the root-controlled maintenance configuration, bounded to
-// 16 KiB. Check the opened file's metadata and read one extra byte to detect
-// growth after stat. Deployment must protect ancestor directories; the
-// pathname symlink check is not an atomic no-follow open. This helper never
-// changes the file or activates maintenance.
-// References: https://pkg.go.dev/path/filepath#EvalSymlinks
-// https://pkg.go.dev/os#File.Stat and https://pkg.go.dev/io#LimitReader
-func configBytes(path string) ([]byte, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, errors.New("absolute canonical config path required")
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || resolved != path {
-		return nil, errors.New("config path must not contain symlinks")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() < 1 || info.Size() > 16384 {
-		return nil, errors.New("root-controlled regular configuration required")
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, 16385))
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > 16384 {
-		return nil, errors.New("oversize maintenance config")
-	}
-	return raw, nil
-}
 
 // run validates explicit operator intent and typed policy before opening a
 // dedicated PostgreSQL connection. OpenRetainedMaintenance verifies the
@@ -69,7 +29,7 @@ func run() error {
 		return errors.New("explicit retained authorization required")
 	}
 
-	raw, err := configBytes(*configPath)
+	raw, err := rootconfig.Read(*configPath)
 	if err != nil {
 		return err
 	}

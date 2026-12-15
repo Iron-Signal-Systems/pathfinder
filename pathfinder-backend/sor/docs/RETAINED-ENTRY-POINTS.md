@@ -6,14 +6,13 @@ Scope: source-derived review of the retained stage and maintenance command bound
 
 | Function / file | Caller | Calls / dependencies | Ownership and failure |
 | --- | --- | --- | --- |
-| [stage main](../go/cmd/sensor-retained-stage/main.go) | A/B/C/reclaim rc scripts or explicit operator invocation | configBytes, ParseRetainedStageConfig, RunRetainedStage | Parses flags; log callbacks; service cancellation; rejected startup exits 2; runtime error exits 1 |
-| stage configBytes | stage main with config path | filepath, os.Open, descriptor Stat, io.LimitReader | Reads root-owned regular file, 1–16384 bytes; rejects changed symlink path, noncanonical path, group/world write; no writes |
+| [stage main](../go/cmd/sensor-retained-stage/main.go) | A/B/C/reclaim rc scripts or explicit operator invocation | rootconfig.Read, ParseRetainedStageConfig, RunRetainedStage | Parses flags; log callbacks; service cancellation; rejected startup exits 2; runtime error exits 1 |
+| [rootconfig.Read](../go/internal/rootconfig/read.go) | Stage main and maintenance run | filepath, os.Open, descriptor Stat, io.LimitReader | Reads root-owned regular file, 1–16384 bytes; rejects changed symlink path, noncanonical path, group/world write; no writes |
 | [ParseRetainedStageConfig](../go/sensorc1/relational_runtime_config.go) | stage main | JSON duplicate-key scan, typed decoder, worker/roster/bounds validation | Pure parse, explicit role/authorization, no DB access; rejects duplicate keys at all depths, unknown keys, trailing values, overlapping custody/proof roots |
 | [RunRetainedStage](../go/sensorc1/relational_runtime.go) | stage main | retainedRuntimeConnection, checkSlotRuntimeMode, liveRegister, runNativeSlotReclaim or runRelationalLive | Selects role; reclaim requires native slots; opens role-specific connections and verifies identity; no proof inferred from progress |
 | retainedRuntimeConnection | RunRetainedStage connection factories | pgx.ParseConfig, ConnectConfig, checkRetainedRuntimeRole | Local Unix socket port 5432; exact clone and dedicated role, synchronous_commit on; B read-only; close on failed authority check |
 | checkRetainedRuntimeRole | retainedRuntimeConnection | PostgreSQL session and catalog query | Reject superuser/role creation/DB creation/replication/bypass-RLS, disallowed database CONNECT, schema CREATE and cross-role membership; B-specific checks also occur in prepareRelationalBStage |
-| [maintenance main/run](../go/cmd/sensor-retained-maintenance/main.go) | retained maintenance rc script | configBytes, ParseRetainedRuntime, OpenRetainedMaintenance, RunRetainedSchedule | Separate connection, cancellation and progress; failure exits 1 |
-| maintenance configBytes | maintenance run | same file boundary as stage | Read only; same 16 KiB bound |
+| [maintenance main/run](../go/cmd/sensor-retained-maintenance/main.go) | retained maintenance rc script | rootconfig.Read, ParseRetainedRuntime, OpenRetainedMaintenance, RunRetainedSchedule | Separate connection, cancellation and progress; failure exits 1 |
 | [ParseRetainedRuntime](../go/retention/retained_runtime.go) | maintenance run | JSON top-level duplicate check, typed decoder, policy validation | No DB changes; requires explicit limits and role; nested retention policy handled by Parse |
 | OpenRetainedMaintenance | maintenance run | pgx, checkRetainedMaintenanceRole, tablespace CREATE checks | Dedicated local connection; C retained schema ownership; refuses disallowed privilege on source/A/correlation; closes on refusal |
 | [RunRetainedSchedule](../go/retention/retained_schedule.go) | maintenance run | advanceRetainedCreationFloor, retainedSchedulePass, retainedDemandPass | Rotates seven families; one bounded pass context at a time; deadlines/lock cancellation defer, other errors terminate |
@@ -25,7 +24,7 @@ Scope: source-derived review of the retained stage and maintenance command bound
 flowchart TD
  S["retained stage rc / CLI"] --> F["main: parse explicit options"]
  F --> Q{"JSON config supplied?"}
- Q -->|yes| V["Reject conflicting flags; configBytes"]
+ Q -->|yes| V["Reject conflicting flags; rootconfig.Read"]
  V --> P["ParseRetainedStageConfig"]
  Q -->|no| R["Require explicit sensor roster"]
  P --> R
@@ -46,7 +45,7 @@ Role checks occur for each opened worker connection; this diagram is a logical b
 
 ```mermaid
 flowchart TD
- M["maintenance rc / CLI"] --> A["run: explicit authorization + configBytes"]
+ M["maintenance rc / CLI"] --> A["run: explicit authorization + rootconfig.Read"]
  A --> P["ParseRetainedRuntime"]
  P --> O["OpenRetainedMaintenance: local role + tablespace checks"]
  O --> S["RunRetainedSchedule: bounded family pass"]
@@ -99,9 +98,9 @@ No evidence hash is computed by either command entry point. See the retained con
 - File ownership and mode checks do not prove that every parent directory is trusted or eliminate a pathname race. Deployment must ensure protected ancestors. Evaluate atomic no-follow/openat handling in a separate security change; this readability pass does not change behavior.
 - Signal cancellation is not a commit receipt. In-flight transaction outcomes and replay must be handled by the underlying runtime.
 - Current command sources retain a direct flag path as well as a JSON path. Its actual test and operational callers must be audited before removal.
-- The two configBytes functions have equivalent current logic; consolidation is a separate behavior-sensitive decision, not required to improve their documentation.
+- Both commands use the same bounded configuration reader. Its tests check unsafe paths, ownership, permissions and size boundaries. Root execution is needed for successful-read cases.
 - The maintenance example enables expiration; the accepted lab configuration does not. This document does not authorize activation or a change in retention policy.
 
 ## Verification
 
-Applicable gates: retained PostgreSQL role refusal, native continuous worker, cohort, demand and creation-floor tests, FreeBSD amd64 build and exact retained package checks in [relational CI](../../../.github/workflows/pathfinder-relational-correlation.yml). [Backend CI](../../../.github/workflows/pathfinder-backend.yml) validates source builds and links. Native acceptance remains distinct. Current audit changes are source readability and documentation only; further function, lineage and schema audits remain required.
+Applicable gates: retained PostgreSQL role refusal, native continuous worker, cohort, demand and creation-floor tests, FreeBSD amd64 build and exact retained package checks in [relational CI](../../../.github/workflows/pathfinder-relational-correlation.yml). [Backend CI](../../../.github/workflows/pathfinder-backend.yml) validates source builds and links. Native acceptance remains distinct. The shared reader consolidates identical checks without changing startup authority; further function, lineage and schema audits remain required.
