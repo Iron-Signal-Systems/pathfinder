@@ -67,13 +67,10 @@ func TestPG18RecoveryLostACKAndDestroyedRAM(t *testing.T){
  freshRAM:=t.TempDir()
  if err:=os.Chmod(freshRAM,0700);err!=nil{t.Fatal(err)}
  restarted:=&SoRProcessor{ReadRoot:freshRAM,Originals:original,SQL:pg}
- pki:=makeControlTestPKI(t)
- server:=makeControlTestServer(t,restarted,pki)
- transport,err:=NewC1HTTPTransport(server.Listener.Addr().String(),"pathfinder-sor.internal",pki.client)
- if err!=nil{t.Fatal(err)}
- // Replay from immutable custody and send the exact new bundle reference
- // directly. The retired scheduler and dispatcher are not needed to prove
- // that a lost response after commit does not duplicate SQL evidence.
+ // Replay from immutable custody directly into an independent processor.
+ // Ignore the first result and destroy its temporary work to model a lost
+ // response and restart. The retired HTTPS protocol is not needed to prove
+ // that the durable SQL completion prevents a second commit.
  ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
  defer cancel()
  _,err=ReplayFrozen(sourceRoot,sensorID,sensorUUID,func(p Prepared)error{
@@ -81,16 +78,11 @@ func TestPG18RecoveryLostACKAndDestroyedRAM(t *testing.T){
    SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
   replayRef,e:=PublishBundle(freshRAM,replay)
   if e!=nil{return e}
-  future,e:=transport.Submit(ctx,replayRef)
+  ack,e:=restarted.ProcessBundle(ctx,replayRef)
   if e!=nil{return e}
-  select{
-  case <-ctx.Done():return ctx.Err()
-  case ack,ok:=<-future:
-   if !ok{return fmt.Errorf("missing recovery acknowledgement")}
-   if e:=validateCommitAck(replayRef,[]string{p.BatchUUID},ack);e!=nil{return e}
-   if ack.Outcome!="already_committed"{return fmt.Errorf("unexpected recovery outcome: %s",ack.Outcome)}
-   return ReclaimCommittedBundle(freshRAM,replayRef)
-  }
+  if e:=validateCommitAck(replayRef,[]string{p.BatchUUID},ack);e!=nil{return e}
+  if ack.Outcome!="already_committed"{return fmt.Errorf("unexpected recovery outcome: %s",ack.Outcome)}
+  return ReclaimCommittedBundle(freshRAM,replayRef)
  })
  if err!=nil{t.Fatal(err)}
  originalPlan,err:=original.OpenOriginal(context.Background(),prepared)

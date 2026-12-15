@@ -37,8 +37,8 @@ func(p *collisionProcessSQL)Execute(ctx context.Context,script []byte)error{
 }
 
 // This uses actual PostgreSQL 18 transactions with TWO distinct SoR
-// controllers, two independent TLS listeners, separate connections,
-// different RAM object references and different request nonces. It forces
+// controllers, separate PostgreSQL sessions and distinct work references.
+// No Go lock is shared between controllers. The test forces
 // both to observe 'new' before either can write. One SQLScript should commit,
 // the other must rediscover that exact durable completion after its duplicate
 // transaction fails. Neither may return a false commit acknowledgment.
@@ -63,33 +63,24 @@ func TestPG18TwoIndependentSoRControllersRecoverConcurrentSQLCollision(t *testin
  }
  arrived:=make(chan struct{},2)
  release:=make(chan struct{})
- pki:=makeControlTestPKI(t)
- transports:=make([]*C1HTTPTransport,2)
- for i:=range transports {
+ controllers:=make([]*SoRProcessor,2)
+ for i:=range controllers {
   // Separate service objects (not shared Go locks); each opens independent
   // PostgreSQL psql sessions against the SAME disposable PostgreSQL 18 clone.
   sql:=&collisionProcessSQL{PGCloneExecutor:pg,arrived:arrived,release:release}
-  controller:=&SoRProcessor{ReadRoot:ram,SQL:sql,
+  controllers[i]=&SoRProcessor{ReadRoot:ram,SQL:sql,
    Originals:testOriginalReader{values:map[string]OriginalBatch{prepared.BatchUUID:original}}}
-  server:=makeControlTestServer(t,controller,pki)
-  transports[i],err=NewC1HTTPTransport(server.Listener.Addr().String(),
-   "pathfinder-sor.internal",pki.client)
-  if err!=nil{t.Fatal(err)}
  }
- type outcome struct{ack SQLCommitAck;err error;ok bool;ref BundleReference}
+ type outcome struct{ack SQLCommitAck;err error;ref BundleReference}
  answers:=make(chan outcome,2)
  var wg sync.WaitGroup
  for i,ref:=range refs {
   wg.Add(1)
-  go func(transport *C1HTTPTransport,ref BundleReference){
+  go func(controller *SoRProcessor,ref BundleReference){
    defer wg.Done()
-   future,err:=transport.Submit(ctx,ref)
-   if err!=nil{answers<-outcome{err:err,ref:ref};return}
-   select{
-   case ack,ok:=<-future:answers<-outcome{ack:ack,ok:ok,ref:ref}
-   case <-ctx.Done():answers<-outcome{err:ctx.Err(),ref:ref}
-   }
-  }(transports[i],ref)
+   ack,err:=controller.ProcessBundle(ctx,ref)
+   answers<-outcome{ack:ack,err:err,ref:ref}
+  }(controllers[i],ref)
  }
  // Force both clients to finish independent Inspect(new) before either SQL
  // transaction gets a chance to run. Do not let an unexpected deadlock
@@ -108,8 +99,8 @@ func TestPG18TwoIndependentSoRControllersRecoverConcurrentSQLCollision(t *testin
  close(answers)
  committed,replayed:=0,0
  for result:=range answers {
-  if result.err!=nil||!result.ok{
-   t.Errorf("independent SoR lost SQL ACK: %v (stream closed=%v)",result.err,!result.ok)
+  if result.err!=nil{
+   t.Errorf("independent SoR lost SQL ACK: %v",result.err)
    continue
   }
   if err:=validateCommitAck(result.ref,[]string{prepared.BatchUUID},result.ack);err!=nil{
@@ -171,9 +162,8 @@ func TestPG18TwoIndependentSoRControllersRejectConflictingOriginals(t *testing.T
  if err:=os.Chmod(ram,0700);err!=nil{t.Fatal(err)}
  arrived:=make(chan struct{},2)
  release:=make(chan struct{})
- pki:=makeControlTestPKI(t)
  refs:=make([]BundleReference,2)
- transports:=make([]*C1HTTPTransport,2)
+ controllers:=make([]*SoRProcessor,2)
  plans:=make([]sensorsor.BatchSQL,2)
  for i,original:=range inputs{
   prepared,err:=Prepare(original.Input)
@@ -185,26 +175,18 @@ func TestPG18TwoIndependentSoRControllersRejectConflictingOriginals(t *testing.T
   refs[i],err=PublishBundle(ram,bundle)
   if err!=nil{t.Fatal(err)}
   sql:=&collisionProcessSQL{PGCloneExecutor:pg,arrived:arrived,release:release}
-  controller:=&SoRProcessor{ReadRoot:ram,SQL:sql,
+  controllers[i]=&SoRProcessor{ReadRoot:ram,SQL:sql,
    Originals:testOriginalReader{values:map[string]OriginalBatch{prepared.BatchUUID:original}}}
-  server:=makeControlTestServer(t,controller,pki)
-  transports[i],err=NewC1HTTPTransport(server.Listener.Addr().String(),
-   "pathfinder-sor.internal",pki.client)
-  if err!=nil{t.Fatal(err)}
  }
- type result struct{index int; ack SQLCommitAck; ok bool; err error}
+ type result struct{index int; ack SQLCommitAck; err error}
  outcomes:=make(chan result,2)
  var wg sync.WaitGroup
  for i:=range refs{
   wg.Add(1)
   go func(i int){
    defer wg.Done()
-   future,err:=transports[i].Submit(ctx,refs[i])
-   if err!=nil{outcomes<-result{index:i,err:err};return}
-   select{
-   case ack,ok:=<-future:outcomes<-result{index:i,ack:ack,ok:ok}
-   case <-ctx.Done():outcomes<-result{index:i,err:ctx.Err()}
-   }
+   ack,err:=controllers[i].ProcessBundle(ctx,refs[i])
+   outcomes<-result{index:i,ack:ack,err:err}
   }(i)
  }
  for i:=0;i<2;i++{
@@ -222,8 +204,12 @@ func TestPG18TwoIndependentSoRControllersRejectConflictingOriginals(t *testing.T
  winner:=-1
  rejected:=0
  for res:=range outcomes{
-  if res.err!=nil{t.Errorf("control transport failed unexpectedly: %v",res.err);continue}
-  if !res.ok{rejected++;continue}
+  if res.err!=nil{
+   if ctx.Err()!=nil||res.ack.Outcome!=""{
+    t.Errorf("invalid conflict rejection: ack=%+v err=%v",res.ack,res.err)
+   }else{rejected++}
+   continue
+  }
   if winner>=0{t.Error("both conflicting original sources received a commit ACK")}
   winner=res.index
   if res.ack.Outcome!="committed"{

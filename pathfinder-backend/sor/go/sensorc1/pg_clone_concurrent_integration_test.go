@@ -14,11 +14,10 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
-// Two or more authenticated clients can retry the same original batch using
-// different RAM object names and control nonces. The SoR must read the
-// original source independently, commit once and acknowledge every exact
-// replay, WITHOUT involving B verification in the critical ACK path.
-func TestPG18ConcurrentAuthenticatedSameSourceExactlyOneSQLCommit(t *testing.T){
+// Concurrent retries use distinct work references for the same original.
+// The processor independently reads original source, commits once and
+// reports every exact replay without serializing independent verification.
+func TestPG18ConcurrentSameSourceExactlyOneSQLCommit(t *testing.T){
  pg:=pg18RecoveryExecutor(t)
  original:=originalFor(sensoringest.Observations)
  original.Input.WireBatchID="pg18-same-source-parallel-v1"
@@ -32,10 +31,6 @@ func TestPG18ConcurrentAuthenticatedSameSourceExactlyOneSQLCommit(t *testing.T){
   ReadRoot:ram,SQL:pg,
   Originals:testOriginalReader{values:map[string]OriginalBatch{p.BatchUUID:original}},
  }
- pki:=makeControlTestPKI(t)
- server:=makeControlTestServer(t,processor,pki)
- transport,err:=NewC1HTTPTransport(server.Listener.Addr().String(),"pathfinder-sor.internal",pki.client)
- if err!=nil{t.Fatal(err)}
  bundle:=Bundle{Format:BundleFormat,Stream:p.Stream,
   Batches:[]Prepared{p},SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
  refs:=make([]BundleReference,8)
@@ -52,10 +47,8 @@ func TestPG18ConcurrentAuthenticatedSameSourceExactlyOneSQLCommit(t *testing.T){
   go func(ref BundleReference){
    defer wg.Done()
    <-start
-   future,err:=transport.Submit(context.Background(),ref)
+   ack,err:=processor.ProcessBundle(context.Background(),ref)
    if err!=nil{failures<-err;return}
-   ack,ok:=<-future
-   if !ok{failures<-fmt.Errorf("missing exact SQL ACK for %s",ref.Name);return}
    if err:=validateCommitAck(ref,[]string{p.BatchUUID},ack);err!=nil{
     failures<-err;return
    }
@@ -65,7 +58,7 @@ func TestPG18ConcurrentAuthenticatedSameSourceExactlyOneSQLCommit(t *testing.T){
  close(start)
  wg.Wait()
  close(results);close(failures)
- for err:=range failures{t.Errorf("parallel mTLS SQL handoff: %v",err)}
+ for err:=range failures{t.Errorf("parallel SQL commit: %v",err)}
  committed,replayed:=0,0
  for outcome:=range results{
   if outcome=="committed"{committed++}else if outcome=="already_committed"{replayed++}else{

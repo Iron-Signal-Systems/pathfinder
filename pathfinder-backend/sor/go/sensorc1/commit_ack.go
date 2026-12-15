@@ -1,17 +1,14 @@
 package sensorc1
 
 import (
-    "context"
     "errors"
     "fmt"
 
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
 )
 
-const MaxOutstandingHandoffs = 16
-
 // SQLCommitAck is the exact transaction acknowledgement used by the isolated
-// clone/control regression path. It does not authorize original custody
+// clone regression path. It does not authorize original custody
 // retirement in the retained backend. Transport admission is not a commit.
 type SQLCommitAck struct {
     Name        string
@@ -20,12 +17,6 @@ type SQLCommitAck struct {
     Records     int
     BatchUUIDs  []string
     Outcome     string // "committed" or "already_committed"
-}
-
-// SQLCommitTransport describes the isolated control protocol used by
-// remaining clone regressions. Submit returns a commit result, not admission.
-type SQLCommitTransport interface {
-    Submit(context.Context,BundleReference)(<-chan SQLCommitAck,error)
 }
 
 func validateCommitAck(ref BundleReference,batchIDs []string,ack SQLCommitAck)error{
