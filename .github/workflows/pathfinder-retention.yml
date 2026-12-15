@@ -3,7 +3,9 @@ on:
   push:
     branches:
       - main
-      - dev/backend-v7-integration-20261206
+      - dev-backend
+      - dev-sensor
+      - 'dev-sensor-*'
     paths:
       - 'pathfinder-framework/go/**'
       - 'pathfinder-backend/sor/go/sensorsor/**'
