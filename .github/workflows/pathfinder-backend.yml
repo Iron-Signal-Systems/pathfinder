@@ -59,8 +59,8 @@ jobs:
         run: |
           set -eu
           export GOWORK=off
-          go test ./... -skip '^TestDiscover(ReturnsInterfaces|InterfacesHaveNames)$'
-          go test -exec 'sudo -n' ./internal/interfaces -run '^TestDiscover(ReturnsInterfaces|InterfacesHaveNames)$' -count=1 -v
+          go test ./... -skip '^(TestDiscover(ReturnsInterfaces|InterfacesHaveNames)|TestCaptureInventoryNative)$'
+          go test -exec 'sudo -n' ./internal/interfaces -run '^(TestDiscover(ReturnsInterfaces|InterfacesHaveNames)|TestCaptureInventoryNative)$' -count=1 -v
           go vet ./...
       - name: FreeBSD runtime build
         run: |

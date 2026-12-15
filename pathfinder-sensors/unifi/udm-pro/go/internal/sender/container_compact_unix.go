@@ -19,11 +19,11 @@ import (
 // of ACK containers examined per invocation; cancellation is checked
 // between containers. Mixed-lane migrated containers are supported.
 func(p *ContainerPool) CompactContainerReceipts(ctx context.Context,max int,lanes ...*ReleaseSpool)(int,error){
- if ctx==nil||max<1||len(lanes)==0||len(lanes)>4{return 0,ErrConflict}
+ if ctx==nil||max<1||len(lanes)==0||len(lanes)>6{return 0,ErrConflict}
  byLane:=map[string]*ReleaseSpool{}
  roots:=map[string]bool{}
  for _,s:=range lanes{
-  if s==nil||s.sensor!=p.sensor||roots[s.root]||overlaps(p.root,s.root){return 0,ErrConflict}
+  if s==nil||s.sensor!=p.sensor||wirelessLocal(s.stream,s.version)&&!p.wirelessAdmission||roots[s.root]||overlaps(p.root,s.root){return 0,ErrConflict}
   k:=receiptLane(s.sensor,s.stream,s.version)
   if byLane[k]!=nil{return 0,ErrConflict}
   byLane[k]=s;roots[s.root]=true

@@ -1,0 +1,39 @@
+# Public provider readiness — 2026-12-06
+
+No provider is enabled by default or installed. The provider catalog records technical candidates, not deployment approval. Recheck provider terms and endpoint behavior before activation. Preserve the original artifact, including provider metadata, attribution and copyright. No redistribution or automated enforcement is authorized.
+
+| Dataset | Review | Decision |
+|---|---|---|
+| Spamhaus DROP IPv4 and IPv6 | Official documentation describes JSON-lines CIDR/SBL records and trailing metadata. Product use is described as free, with attribution and date/copyright retention; fair-use terms restrict commercial materials and do not grant intellectual-property rights. | Implement strict parser candidates. Local usage approval, exact live format verification, policy/profile approval and attribution presentation required before activation. |
+| Feodo Tracker recommended IP list | abuse.ch terms section 3.4 permits commercial use under CC0 principles; endpoint header last updated 2026-03-04. | Hold: stale source; do not represent as live current threat intelligence. |
+| SSLBL C2 endpoint CSV | Same CC0 exception, but endpoint explicitly states deprecation on 2025-01-03. | Hold: deprecated. Certificate list uses SHA-1, not the current SHA-256 certificate profile. |
+| CISA KEV official mirror | CC0 repository; CSV observed 2026-12-06 contains quoted multiline records and a forensicTriage column. | Candidate parser implemented: bounded logical CSV framing with exact provenance. No runtime activation. |
+| URLhaus, ThreatFox, MalwareBazaar | abuse.ch terms section 4 describes possible paid commercial access. | Hold pending commercial license. |
+
+## Source references
+
+- https://www.spamhaus.org/blocklists/do-not-route-or-peer/
+- https://www.spamhaus.org/blocklists/drop-fair-use-policy/
+- https://abuse.ch/terms-of-use/ (updated 2026-10-21)
+- https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt
+- https://sslbl.abuse.ch/blacklist/sslipblacklist.csv
+- https://github.com/cisagov/kev-data
+- https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.csv
+
+## DROP candidates
+
+Use the published IPv4 and IPv6 endpoints separately. Minimum candidate schedule AND retry interval: 86400 seconds, conservatively consistent with the daily-download guidance. No automatic fallback, credential, arbitrary endpoint, or repeated test downloads. The live JSON endpoints could not be retrieved by the research browser, so schema behavior is based on provider documentation and synthetic fixtures, not a live acceptance run.
+
+The parser requires a trailing metadata object with generation time, record count, copyright and terms. It rejects duplicate/unknown keys, mismatched counts, incorrect address families, invalid prefixes and invalid SBL IDs. Original metadata remains in preserved artifacts. A footer's timestamp is not an individual assertion's first seen or expiry. An empty complete file is never withdrawal authority. Provider semantics are advisory reported ranges, not proof of a malicious local event.
+
+The candidates are compiled into the executable; selection requires exact configuration, reviewed PostgreSQL binding and readiness. Cadence and freshness checks are implemented. The shared dispatcher supports per-artifact parser sessions and metadata validation before sealing, including multiline KEV CSV. Live feed format and attribution validation remain necessary.
+
+## CISA KEV candidate — 2026-12-06
+
+The official mirror CSV header was verified on 2026-12-06: cveID,vendorProject,product,vulnerabilityName,dateAdded,shortDescription,requiredAction,dueDate,knownRansomwareCampaignUse,forensicTriage,notes,cwes. The parser requires this profile and rejects unknown header changes, duplicate CVEs, malformed records and empty/header-only files. Embedded quoted newlines are supported. The original logical record includes its line ending and is hashed before interpretation. The initial mapping preserves membership plus the ransomware and forensic-triage flags in classification; other descriptive fields, notes and date-only values remain raw source evidence. Latest dateAdded is coverage metadata, not the release time. CSV has no catalog generation timestamp or independent advertised count; neither structural completion nor a recent fetch proves current source freshness or authorizes withdrawal. The JSON catalog metadata can support a future independent release/count check. The candidate uses a conservative daily retrieval and retry minimum. Exact candidate binding and separate retrieval/release freshness are persisted and wired into activation. No live download was executed by the service. Synthetic fixtures validate framing and interpretation; full live catalog acceptance is outstanding.
+
+## Database approval boundary
+
+Revisions 11–12 seed all three candidates as not ready. Only the owner/configuration authority may record readiness after live-format, terms and attribution review, create a versioned collection policy, and invoke `optic_runtime.register_provider_binding` using the exact Go `json.Marshal(source.Collection)` bytes with enabled=true and separately reviewed freshness thresholds. Registration creates or preserves the durable acquisition schedule; it does not run the service or fetch a URL. Do not run the disposable CI approval fixtures outside the test database. Quiesce the service before policy changes; revoking readiness immediately blocks future database admissions. Metadata-bearing candidates must use `MetadataSession` and the token-bound `SealProvider` path. The default runtime configuration selects no providers. Explicit configuration and database approval are mandatory. Owner-only `SELECT * FROM optic_runtime.provider_status ORDER BY provider_key,collection_key;` reports persisted acquisition/acceptance evidence and independent freshness. KEV CSV release freshness remains UNVERIFIED in the absence of a separately proven release timestamp.
+
+Use `pathfinder-opticctl candidates` and `approval-sql` as described in the [installation guide](../deploy/freebsd/INSTALL.md). The generated SQL references an existing reviewed policy; the tool does not fabricate readiness or policy rights.

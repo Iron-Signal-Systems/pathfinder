@@ -298,6 +298,7 @@ func(w *ActiveWriter) validateRecord(record []byte)error{
  // V7 candidate custody only accepts its typed native write boundary.
  // Arbitrary JSON must not be mislabeled as the new wire version.
  if w.spool.stream=="observations"&&w.spool.version==CandidateObservationVersion{return errors.New("sender: V7 candidate requires native observation writer")}
+ if wirelessLocal(w.spool.stream,w.spool.version){return errors.New("sender: wireless candidate requires typed producer writer")}
  return nil
 }
 func(w *ActiveWriter) writeRecord(record []byte,wait *<-chan struct{})(n int,err error){

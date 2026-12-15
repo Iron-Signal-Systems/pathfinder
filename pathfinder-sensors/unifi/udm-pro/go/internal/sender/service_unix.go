@@ -55,6 +55,8 @@ type serviceCounters struct{
  lanes map[string]*LaneStatus
 }
 func errorClass(err error)string{
+ var rejected *bulkReceiverError
+ if errors.As(err,&rejected){return rejected.class()}
  switch{
  case err==nil:return ""
  case errors.Is(err,ErrPoolCapacity):return "pool_capacity"

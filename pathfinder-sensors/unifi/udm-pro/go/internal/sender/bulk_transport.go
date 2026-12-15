@@ -13,6 +13,36 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/bulk"
 )
 
+// Only authenticated receiver status and recognized protocol codes enter
+// telemetry. Never expose arbitrary response text, URLs, or evidence.
+type bulkReceiverError struct{status int;code string}
+func(e *bulkReceiverError)Error()string{return e.class()}
+func(e *bulkReceiverError)class()string{
+ if e.code==""{return fmt.Sprintf("receiver_http_%d",e.status)}
+ return fmt.Sprintf("receiver_http_%d_%s",e.status,e.code)
+}
+func(e *bulkReceiverError)containerRejected()bool{
+ switch e.status{
+ case 400:return e.code=="invalid_bulk_manifest"
+ case 413:return e.code=="bulk_size_limit"
+ case 415:return e.code=="unsupported_bulk_media"
+ case 422:return e.code=="invalid_bulk_member"||e.code=="wireless_admission_disabled"
+ }
+ return false
+}
+func readBulkReceiverError(resp *http.Response)*bulkReceiverError{
+ e:=&bulkReceiverError{status:resp.StatusCode}
+ raw,err:=io.ReadAll(io.LimitReader(resp.Body,1025))
+ if err!=nil||len(raw)>1024{return e}
+ f,err:=exactObject(raw,"status","code");if err!=nil{return e}
+ var status,code string
+ if json.Unmarshal(f["status"],&status)!=nil||json.Unmarshal(f["code"],&code)!=nil||status!="rejected"{return e}
+ switch code{
+ case "invalid_bulk_manifest","bulk_size_limit","unsupported_bulk_media","invalid_bulk_member","wireless_admission_disabled","unauthorized","client_revocation_rejected","sensor_identity_mismatch","receiver_busy","bulk_preserve_failed","bulk_receipt_mismatch","batch_conflict":
+  e.code=code
+ }
+ return e
+}
 type BulkDeliveryTransport interface{
  DeliverBulk(context.Context,bulk.Plan,func(bulk.Descriptor)(io.ReadCloser,error))(bulk.Response,error)
 }
@@ -61,6 +91,7 @@ func(c *Client) deliverBulkBody(ctx context.Context,p bulk.Plan,body io.ReadClos
  var zero bulk.Response
  if c==nil||c.http==nil||ctx==nil||body==nil{return zero,errors.New("sender: bulk delivery requires client, context and source")}
  for _,m:=range p.Manifest.Members{
+  if !supported(m.Stream,m.SchemaVersion)&&!(c.wirelessAdmission&&wirelessLocal(m.Stream,m.SchemaVersion)){return zero,errors.New("sender: stream not admitted for bulk delivery")}
   if m.Stream!="observations"{continue}
   if c.bulkObservationVersion!=""&&m.SchemaVersion!=c.bulkObservationVersion{return zero,errors.New("sender: bulk observation schema differs from configured version")}
   if m.SchemaVersion==CandidateObservationVersion&&c.bulkObservationVersion!=CandidateObservationVersion{return zero,errors.New("sender: V7 network delivery not enabled")}
@@ -85,7 +116,7 @@ func(c *Client) deliverBulkBody(ctx context.Context,p bulk.Plan,body io.ReadClos
  if err!=nil{return zero,err}
  defer resp.Body.Close()
  if resp.StatusCode==http.StatusConflict{return zero,ErrConflict}
- if resp.StatusCode!=http.StatusCreated{return zero,fmt.Errorf("sender: bulk receiver HTTP status %d",resp.StatusCode)}
+ if resp.StatusCode!=http.StatusCreated{return zero,readBulkReceiverError(resp)}
  raw,err:=io.ReadAll(io.LimitReader(resp.Body,bulk.MaxResponseBytes+1))
  if err!=nil{return zero,err}
  if len(raw)>bulk.MaxResponseBytes{return zero,ErrReceipt}

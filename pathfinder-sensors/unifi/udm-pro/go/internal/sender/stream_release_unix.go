@@ -49,7 +49,7 @@ func releaseLine(data []byte,atEOF bool)(int,[]byte,error){
 }
 // scanReleaseFacts proves the entire byte stream, with bounded per-record
 // memory. expectedCount and expectedBytes bound both recovery and handoff.
-func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedBytes int)(count,size int,digest string,err error){
+func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedBytes int,validators ...func([]byte)error)(count,size int,digest string,err error){
  h:=sha256.New()
  var target io.Writer=h
  if compressed!=nil{target=io.MultiWriter(h,compressed)}
@@ -59,6 +59,7 @@ func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedB
  for scan.Scan(){
   record:=scan.Bytes()
   if len(record)>MaxManagedRecordBytes{return 0,0,"",errors.New("sender: record safety limit exceeded")}
+  for _,validate:=range validators{if err:=validate(record);err!=nil{return 0,0,"",err}}
   line:=bytes.TrimSpace(record)
   if len(line)==0||line[0]!='{'||!json.Valid(line){return 0,0,"",errors.New("sender: malformed release record")}
   if count>=expectedCount||len(record)+1>expectedBytes-size{return 0,0,"",ErrConflict}
@@ -69,7 +70,7 @@ func scanReleaseFacts(raw io.Reader,compressed io.Writer,expectedCount,expectedB
  return count,size,hex.EncodeToString(h.Sum(nil)),nil
 }
 func proveReleaseStream(r Release,raw io.Reader,compressed io.Writer)error{
- count,size,digest,err:=scanReleaseFacts(raw,compressed,r.RecordCount,r.PayloadBytes)
+ count,size,digest,err:=scanReleaseFacts(raw,compressed,r.RecordCount,r.PayloadBytes,wirelessLineValidators(r.SensorID,r.Stream,r.SchemaVersion)...)
  if err!=nil{return err}
  if count!=r.RecordCount||size!=r.PayloadBytes||digest!=r.PayloadSHA256{return ErrConflict}
  return nil
@@ -143,4 +144,9 @@ func(s *ReleaseSpool) prepareStreamMember(key string,p ContainerPublication,getS
  pathInfo,e:=os.Lstat(s.path(key));if e!=nil{return out,false,e}
  if !os.SameFile(info,after)||!os.SameFile(info,pathInfo)||info.Size()!=after.Size()||info.Size()!=pathInfo.Size()||!info.ModTime().Equal(after.ModTime())||!info.ModTime().Equal(pathInfo.ModTime()){return out,false,ErrConflict}
  return out,exists,nil
+}
+
+func wirelessLineValidators(sensor,stream,version string)[]func([]byte)error{
+ if !wirelessLocal(stream,version){return nil}
+ return []func([]byte)error{func(raw []byte)error{return validateWirelessLine(sensor,stream,raw)}}
 }

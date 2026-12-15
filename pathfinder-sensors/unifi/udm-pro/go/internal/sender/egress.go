@@ -12,6 +12,7 @@ import(
 )
 
 type EgressConfig struct{
+ RegistrationSocket string
  Interface string
  // Optional explicit numeric DNS server, IP:port. Empty uses resolv.conf
  // with the same interface-bound DNS socket, not a system libc resolver.
@@ -19,6 +20,7 @@ type EgressConfig struct{
 }
 var egressInterfaceName=regexp.MustCompile(`^[A-Za-z0-9_.-]{1,15}$`)
 func(c EgressConfig)Validate()error{
+ if c.RegistrationSocket!=""&&(runtime.GOOS!="linux"||c.Interface==""){return errors.New("sender: upload registration requires bound Linux egress")}
  if c.Interface==""{
   if c.DNSServer!=""{return errors.New("sender: egress DNS requires interface")}
   return nil

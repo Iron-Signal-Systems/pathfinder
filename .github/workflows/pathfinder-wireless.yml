@@ -1,0 +1,136 @@
+name: Pathfinder wireless contract gates
+on:
+  push:
+    branches: [dev/wireless-observation-20261208]
+    paths:
+      - 'pathfinder-framework/go/**'
+      - 'docs/WIRELESS-*.md'
+      - 'pathfinder-backend/docs/WIRELESS-*.md'
+      - 'pathfinder-backend/sor/sql/wireless-*.sql'
+      - 'pathfinder-backend/sor/go/wirelesssor/**'
+      - 'pathfinder-backend/sor/go/sensorc1/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
+      - 'pathfinder-backend/sor/go/retention/wireless_*'
+      - 'pathfinder-backend/sor/go/retention/batches.go'
+      - 'pathfinder-backend/sor/go/retention/schedule.go'
+      - 'pathfinder-backend/sor/go/retention/runtime*.go'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-backend/receiver/go/**'
+      - 'pathfinder-sensors/unifi/udm-pro/go/internal/sender/**'
+      - 'pathfinder-backend/dev/deploy/c220/*wireless*'
+      - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
+      - '.github/workflows/pathfinder-wireless.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'pathfinder-framework/go/wire/wirelessv1/**'
+      - 'pathfinder-backend/sor/sql/wireless-*.sql'
+      - 'pathfinder-backend/sor/go/wirelesssor/**'
+      - 'pathfinder-backend/sor/go/sensorc1/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
+      - 'pathfinder-backend/sor/go/retention/wireless_*'
+      - 'pathfinder-backend/sor/go/retention/batches.go'
+      - 'pathfinder-backend/sor/go/retention/schedule.go'
+      - 'pathfinder-backend/sor/go/retention/runtime*.go'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-backend/dev/deploy/c220/*wireless*'
+      - 'pathfinder-backend/dev/deploy/c220/WIRELESS-UPGRADE.md'
+      - '.github/workflows/pathfinder-wireless.yml'
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: pathfinder-framework/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-framework/go/go.mod
+          cache: false
+      - run: go test -count=1 -race ./wire/wirelessv1
+      - run: go vet ./wire/wirelessv1
+      - run: go test ./...
+
+  staged-postgres18:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Typed schema in disposable SoR (no live admission)
+        run: |
+          set -eu
+          docker run -d -p 127.0.0.1:55432:5432 --name wireless-pg18 -e POSTGRES_PASSWORD=fixture-only -e POSTGRES_DB=pathfinder_c1_clone postgres:18
+          trap 'docker rm -f wireless-pg18 >/dev/null' EXIT
+          pg() { docker exec -i wireless-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_c1_clone "$@"; }
+          for i in $(seq 1 60); do
+            if pg -Atc 'SELECT 1' 2>/dev/null | grep -qx 1; then break; fi
+            sleep 1
+          done
+          pg -c 'CREATE ROLE pathfinder_app NOLOGIN; CREATE SCHEMA pathfinder; CREATE SCHEMA pathfinder_correlation;'
+          for version in 0008 0009 0010; do
+            set -- pathfinder-backend/platform/go/cmd/pathfinder/migrations/"$version"-*.sql
+            test "$#" -eq 1 && test -f "$1"
+            pg -1 -f - < "$1"
+          done
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-admission-fence.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/retention-mixed-admission.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-retention-fence.sql
+          docker exec -u postgres wireless-pg18 mkdir -p /tmp/pf-wireless-warm /tmp/pf-wireless-cold
+          pg -c "CREATE TABLESPACE pf_wireless_ci_warm LOCATION '/tmp/pf-wireless-warm'"
+          pg -c "CREATE TABLESPACE pf_wireless_ci_cold LOCATION '/tmp/pf-wireless-cold'"
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-stage.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-extract.sql
+          pg -1 -f - < pathfinder-backend/sor/sql/wireless-v1-merge.sql
+          { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/wireless-v1-stage-test.sql pathfinder-backend/sor/sql/wireless-v1-extract-test.sql pathfinder-backend/sor/sql/wireless-v1-merge-test.sql pathfinder-backend/sor/sql/wireless-v1-retention-fence-test.sql; echo 'ROLLBACK;'; } | pg -f -
+          pg -Atc "SELECT count(*) FROM pathfinder.sensor_batch" | grep -qx 0
+          cd pathfinder-backend/sor/go
+          go vet ./wirelesssor
+          go test ./cmd/sensor-retention ./cmd/sensor-c1-live
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./retention -run '^TestWireless(Provision|Move)CandidatePostgres$'
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./wirelesssor
+          pg -1 -f - < ../sql/wireless-v1-runtime-admission-test.sql
+          pg -1 -v authorization=I_APPROVE_WIRELESS_RELATIONAL_ADMISSION -v writer_role=pf_wireless_test_a -v verifier_role=pf_wireless_test_b -f - < ../sql/wireless-v1-runtime-admission.sql
+          go test ./retention -run '^(TestWirelessSharedBudgets|TestRuntime.*)$'
+          PATHFINDER_WIRELESS_TEST_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestWirelessWholeOriginalCandidate$'
+
+  transport:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-framework/go/go.mod
+          cache: false
+      - name: Receiver regression and wireless candidate member proof
+        working-directory: pathfinder-backend/receiver/go
+        run: go test -count=1 ./...
+      - name: Shared sender regression
+        working-directory: pathfinder-sensors/unifi/udm-pro/go
+        run: go test -count=1 ./internal/sender
+
+  freebsd-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/sor/go/go.mod
+          cache: false
+      - name: Source-pinned FreeBSD backend candidate
+        run: |
+          set -eu
+          stage=$(mktemp -d)
+          sh pathfinder-backend/dev/deploy/c220/build-wireless-package.sh "$(git rev-parse HEAD)" "$stage/package"
+          (cd "$stage/package" && sha256sum -c SHA256SUMS)
+          sh -n "$stage/package/stage-wireless-files.sh"
+          sh -n "$stage/package/verify-wireless-package.sh"
+          digest=$(sha256sum "$stage/package/SHA256SUMS" | cut -d ' ' -f 1)
+          sh "$stage/package/verify-wireless-package.sh" "$stage/package" "$(git rev-parse HEAD)" "$digest"
+          printf 'tamper\n' >> "$stage/package/BUILD-INFO"
+          if sh "$stage/package/verify-wireless-package.sh" "$stage/package" "$(git rev-parse HEAD)" "$digest"; then exit 1; fi

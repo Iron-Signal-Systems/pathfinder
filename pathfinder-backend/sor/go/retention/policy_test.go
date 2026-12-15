@@ -54,3 +54,14 @@ func TestRejectInvalidPolicy(t *testing.T){
  approved+" {}",
  }{if _,e:=Parse([]byte(s));e==nil{t.Fatalf("accepted invalid policy %q",s)}}
 }
+
+func TestApprovedRedesignRetentionBoundaries(t *testing.T){
+ p,e:=Parse([]byte(`{"fast_days":7,"warm_cutoff_days":14,"cold_expiration_enabled":true,"cold_expiration_days":90}`));if e!=nil{t.Fatal(e)}
+ now:=time.Date(2026,12,9,9,0,0,0,time.UTC);c,e:=p.At(now);if e!=nil{t.Fatal(e)}
+ for _,tc:=range []struct{age time.Duration;want Tier}{
+ {0,Fast},{7*24*time.Hour-time.Nanosecond,Fast},{7*24*time.Hour,Warm},{14*24*time.Hour-time.Nanosecond,Warm},{14*24*time.Hour,Cold},{90*24*time.Hour-time.Nanosecond,Cold},{90*24*time.Hour,Expired},
+ }{got,e:=c.ObservationTier(now.Add(-tc.age));if e!=nil||got!=tc.want{t.Fatal(tc.age,got,e)}}
+ for _,tc:=range []struct{end time.Time;want Tier}{{c.FastBefore,Warm},{c.FastBefore.Add(time.Nanosecond),Fast},{c.WarmBefore,Cold},{c.WarmBefore.Add(time.Nanosecond),Warm},{c.ColdBefore,Expired}}{
+ got,e:=c.ClosedCohortTier(tc.end.Add(-24*time.Hour),tc.end,true);if e!=nil||got!=tc.want{t.Fatal(tc.end,got,e)}
+ }
+}

@@ -22,7 +22,7 @@ Pathfinder is designed as an on-premises platform for collecting, preserving, ve
 - Future independent Exchange Engine: authorized bidirectional template-driven exchange, Security Onion initial development target only. No additional Pathfinder licensing for interoperability or customer data access.
 - Frontend: infrastructure overview, evidence drill-down, governed administration and PIC workspace; no direct SQL access or independent analytical judgment.
 
-Pathfinder is pre-release. The current network, wireless, retained backend and Optic branches contain development candidates with distinct acceptance gates. The broader system, correlation, Exchange and frontend directions are planned, not claims of implemented capability. Backend C is retained evidence processing, not the future correlation engine. See the [roadmap](ROADMAP.md) and [development governance](docs/DEVELOPMENT-GOVERNANCE.md) for source lineage and outstanding work.
+Pathfinder is pre-release. The verified running backend and OPTIC source and the reconciled sensor baseline are integrated into main (PRs 14–16). Exact deployed sensor revisions remain pinned; the new common sensor build requires separate native replacement acceptance. The broader system, correlation, Exchange and frontend directions are planned, not claims of implemented capability. Backend C is retained evidence processing, not the future correlation engine. See the [roadmap](ROADMAP.md) and [development governance](docs/DEVELOPMENT-GOVERNANCE.md) for source lineage and outstanding work.
 
 ## Evidence and architecture
 
@@ -47,7 +47,7 @@ Target architecture; dashed links are planned. Keep original observations, sourc
 
 ## Development workflow
 
-See [development governance](docs/DEVELOPMENT-GOVERNANCE.md) and [AGENTS.md](AGENTS.md). Protected main is the reviewed common foundation. Permanent development branches are `dev/sensors`, `dev/backend`, `dev/optic`, and `dev/ui`. Create `dev/correlation` and `dev/exchange` when their independent engineering begins. Correct defects in the owning branch; CI and native operator acceptance are separate; no main merge without operator approval.
+See [development governance](docs/DEVELOPMENT-GOVERNANCE.md) and [AGENTS.md](AGENTS.md). Protected main is the reviewed common foundation. Permanent development branches are `dev-sensor` for shared sensor work, `dev-sensor-udm`, `dev-sensor-linux`, `dev-backend`, `dev-optic`, and `dev-ui`. Create `dev-correlation` and `dev-exchange` when their independent engineering begins. Correct defects in the owning branch; CI and native operator acceptance are separate; no main merge without operator approval.
 
 ## Documentation
 
@@ -55,8 +55,9 @@ See [development governance](docs/DEVELOPMENT-GOVERNANCE.md) and [AGENTS.md](AGE
 - [Operational intelligence architecture](docs/OPERATIONAL-INTELLIGENCE-ARCHITECTURE.md)
 - [Documentation index](docs/README.md)
 - [Backend architecture](pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
+- [Deployed sensor source inventory](docs/DEPLOYED-SENSOR-BASELINE.md)
 - [Sensor data map](docs/SENSOR-DATA-MAP.md)
-- [Relational dictionary](pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
+- [Active retained dictionary](pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
 - [Backend acceptance](pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md)
 - [Observation retention](pathfinder-backend/docs/OBSERVATION-RETENTION.md)
 

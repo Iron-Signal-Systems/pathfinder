@@ -5,6 +5,7 @@ import(
  "encoding/json"
  "errors"
  "io"
+ "log"
  "mime"
  "net/http"
  "strings"
@@ -30,6 +31,8 @@ func(h *Handler) serveBulk(w http.ResponseWriter,r *http.Request,sensorID string
  p,err:=bulk.ReadManifest(body,h.bulkLimit)
  if err!=nil||p.WireBytes!=r.ContentLength||r.Header.Get("X-Pathfinder-Manifest-SHA256")!=p.ID{replyError(w,http.StatusBadRequest,"invalid_bulk_manifest");return}
  if p.Manifest.Members[0].SensorID!=sensorID{replyError(w,http.StatusForbidden,"sensor_identity_mismatch");return}
+ // Reject the entire mixed manifest before any member reaches custody.
+ for _,d:=range p.Manifest.Members{if bulk.IsWirelessStream(d.Stream){gate,ok:=h.custody.(interface{WirelessAdmissionEnabled()bool});if !ok||!gate.WirelessAdmissionEnabled(){replyError(w,http.StatusUnprocessableEntity,"wireless_admission_disabled");return}}}
  store:=h.custody.(bulkCustody)
  receipts,err:=store.PreserveBulkScheduled(r.Context(),body,p,h.admission)
  if err!=nil{
@@ -38,6 +41,9 @@ func(h *Handler) serveBulk(w http.ResponseWriter,r *http.Request,sensorID string
   case errors.Is(err,sensoringest.ErrBatchConflict):code,status="batch_conflict",http.StatusConflict
   case errors.Is(err,sensoringest.ErrInvalidBatch),errors.Is(err,sensoringest.ErrMalformed),errors.Is(err,sensoringest.ErrUnsupported),errors.Is(err,sensoringest.ErrSensorMismatch):code,status="invalid_bulk_member",http.StatusUnprocessableEntity
   }
+  // Do not expose raw records, paths or untrusted error strings. The
+  // authenticated logical sensor and validated manifest ID identify the rejection.
+  log.Printf("PATHFINDER_BULK_REJECT sensor=%q manifest=%s http=%d code=%s",sensorID,p.ID,status,code)
   replyError(w,status,code);return
  }
  response:=bulk.Response{Status:"preserved",ManifestSHA256:p.ID,Receipts:make([]bulk.Receipt,0,len(receipts))}

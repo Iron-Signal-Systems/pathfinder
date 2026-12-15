@@ -9,6 +9,7 @@ import (
  "sync/atomic"
  "math"
  "io"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
  v6 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv6"
  v7 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationv7"
  protocol "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observationprotocol"
@@ -60,6 +61,22 @@ func(s *ProducerStore) WriteNativeV7Observation(r *v6.Record,control *protocol.C
  b,err:=v7.AppendNativeControl(scratch[:0],r,control,at);if err!=nil{return scratch,err}
  b=append(b,'\n');n,err:=s.writePrepared(b)
  if err==nil&&n!=len(b){err=io.ErrShortWrite}
+ return b,err
+}
+// Radio evidence remains in its own immutable local custody lane. The
+// encoder validates once, and admission retries reuse the exact bytes.
+func(s *ProducerStore) WriteCanonicalWiFi(r w.WiFiRecord)error{return writeCanonical(s,"wifi",r)}
+func(s *ProducerStore) WriteCanonicalClassic(r w.ClassicRecord)error{return writeCanonical(s,"bluetooth_classic",r)}
+func(s *ProducerStore) WriteCanonicalLE(r w.LERecord)error{return writeCanonical(s,"bluetooth_le",r)}
+func writeCanonical[T w.Facts](s *ProducerStore,stream string,r w.Record[T])error{
+ if s.writer.spool.stream!=stream||s.writer.spool.version!="1"||s.writer.spool.sensor!=r.SensorID||w.Stream[T]()!=stream{return ErrConflict}
+ b,e:=w.Encode(r);if e!=nil{return e}
+ _,e=s.writeWirelessPrepared(b);return e
+}
+func(s *ProducerStore) writeWirelessPrepared(b []byte)([]byte,error){
+ b=append(b,'\n')
+ if len(b)>s.writer.cfg.MaxBytes||len(b)>MaxManagedRecordBytes+1{return b,errors.New("sender: wireless record exceeds lane bound")}
+ n,err:=s.writePrepared(b);if err==nil&&n!=len(b){err=io.ErrShortWrite}
  return b,err
 }
 func(s *ProducerStore) writePrepared(b []byte)(int,error){

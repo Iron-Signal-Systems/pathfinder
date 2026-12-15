@@ -52,3 +52,18 @@ func TestRuntimeExpirationActivation(t *testing.T){
   if _,_,_,_,e=ParseRuntime([]byte(raw));e==nil{t.Fatalf("invalid expiration limit accepted: %s",v)}
  }
 }
+
+func TestRuntimeWirelessActivation(t *testing.T){
+ r,_,_,_,e:=ParseRuntime([]byte(runtimeFixture));if e!=nil||r.WirelessAdmission{t.Fatal("wireless must default disabled",e)}
+ for _,v:=range []string{"true","false"}{
+  raw:=strings.Replace(runtimeFixture,`"ahead_days":2`,`"ahead_days":2,"wireless_admission":`+v+`,"max_expirations_per_pass":0`,1)
+  r,_,_,_,e=ParseRuntime([]byte(raw));if e!=nil||r.WirelessAdmission!=(v=="true"){t.Fatal(v,e)}
+ }
+ for _,v:=range []string{"null","1",`"true"`,"true,\"wireless_admission\":false"}{
+  raw:=strings.Replace(runtimeFixture,`"ahead_days":2`,`"ahead_days":2,"wireless_admission":`+v,1)
+  if _,_,_,_,e=ParseRuntime([]byte(raw));e==nil{t.Fatal("invalid wireless activation",v)}
+ }
+ raw:=strings.Replace(runtimeFixture,`"ahead_days":2,`,"",1)
+ raw=strings.Replace(raw,`"role":"postgres"`,`"role":"postgres","wireless_admission":true`,1)
+ if _,_,_,_,e=ParseRuntime([]byte(raw));e==nil{t.Fatal("optional field substituted for mandatory field")}
+}

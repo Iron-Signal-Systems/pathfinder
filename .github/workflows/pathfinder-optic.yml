@@ -1,0 +1,183 @@
+name: Pathfinder OPTIC independent acceptance gates
+on:
+  push:
+    branches: [main, dev/optic, dev-optic, integrate/optic-deployed]
+    paths: ['pathfinder-backend/optic/**', '.github/workflows/pathfinder-optic.yml']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-backend/optic/**', '.github/workflows/pathfinder-optic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  optic-go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/optic/go/go.mod
+          cache: false
+      - name: Native compression dependency
+        run: |
+          command -v zstd || (sudo apt-get update && sudo apt-get install -y zstd)
+          zstd --version
+      - name: Module tests and FreeBSD build
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          set -eu
+          export GOWORK=off
+          go test -mod=readonly -race -count=1 ./...
+          go vet -mod=readonly ./...
+          GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -mod=readonly ./...
+      - name: Verify pinned FreeBSD installation package
+        run: |
+          set -eu
+          for f in pathfinder-backend/optic/deploy/freebsd/*.sh pathfinder-backend/optic/deploy/freebsd/rc.d/*; do sh -n "$f"; done
+          v=pathfinder-backend/optic/deploy/freebsd/vnet-address.sh
+          sh "$v" bridge50 374 172.20.50.20/24 172.20.50.1
+          for bad in 'igb0 374 172.20.50.20/24 172.20.50.1' 'bridge50 -1 172.20.50.20/24 172.20.50.1' 'bridge50 374 172.20.50.0/24 172.20.50.1' 'bridge50 374 172.20.50.20/24 172.20.51.1' 'bridge50 374 172.20.50.20/24 172.20.50.20'; do
+            if sh "$v" $bad; then echo "accepted invalid VNET input: $bad"; exit 1; fi
+          done
+          sh pathfinder-backend/optic/deploy/freebsd/build-package.sh "$GITHUB_SHA" "$RUNNER_TEMP/optic-package"
+          sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
+          # Exercise the native FreeBSD sha256 -q command contract on Linux.
+          mkdir "$RUNNER_TEMP/optic-native-sha"
+          cat > "$RUNNER_TEMP/optic-native-sha/sha256" <<'EOF'
+          #!/bin/sh
+          set -eu
+          test "$#" = 2
+          test "$1" = -q
+          result=$(sha256sum "$2")
+          printf '%s\n' "${result%% *}"
+          EOF
+          chmod +x "$RUNNER_TEMP/optic-native-sha/sha256"
+          PATH="$RUNNER_TEMP/optic-native-sha:$PATH" sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"
+          printf '\ntampered\n' >> "$RUNNER_TEMP/optic-package/INSTALL.md"
+          if sh "$RUNNER_TEMP/optic-package/verify-package.sh" "$GITHUB_SHA"; then
+            echo "tampered package was accepted"; exit 1
+          fi
+  optic-postgres18:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable OPTIC database
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/optic-pg"
+          chmod 0777 "$RUNNER_TEMP/optic-pg"
+          docker run -d --name optic-pg18 -e POSTGRES_PASSWORD=disposable-ci-only -e POSTGRES_DB=pathfinder_optic -e POSTGRES_INITDB_ARGS=--auth-local=trust -v "$RUNNER_TEMP/optic-pg:/var/run/postgresql" postgres:18 -c unix_socket_directories=/var/run/postgresql
+          for i in $(seq 1 60); do
+            if docker exec optic-pg18 psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'SELECT 1' 2>/dev/null | grep -qx 1; then exit 0; fi
+            sleep 1
+          done
+          docker logs optic-pg18
+          exit 1
+      - name: Migrations and rollback-only fixtures
+        working-directory: pathfinder-backend/optic/go/internal/migrations
+        run: |
+          set -eu
+          pg() { docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic "$@"; }
+          pg < 0001-foundation.sql
+          pg < 0002-intelligence.sql
+          pg < tests/0002-constraints.sql
+          pg < 0003-processing.sql
+          pg < 0004-acquisition-journal.sql
+          pg < 0005-acquisition-transactions.sql
+          pg < tests/0005-journal.sql
+          pg < 0006-schedule-recovery.sql
+          pg < tests/0006-recovery.sql
+          pg < 0007-runtime-identity.sql
+          pg < 0008-processing-stage.sql
+          pg < tests/0008-stage.sql
+          pg < tests/0008-driver-fixture.sql
+          pg < 0009-typed-publication.sql
+          pg < tests/0009-driver-fixture.sql
+          pg < 0010-processing-dispatch.sql
+          pg < tests/0010-dispatch-fixture.sql
+          pg < 0011-provider-binding.sql
+          pg < 0012-provider-freshness.sql
+          pg < 0013-snapshot-membership.sql
+          pg < 0014-observation-projection.sql
+          pg < 0015-incremental-network.sql
+          pg < 0016-historical-network.sql
+          pg < 0017-observable-correlation.sql
+          pg < 0018-evidence-assessment.sql
+          pg < 0019-finding-aggregation.sql
+          pg < 0020-finding-lifecycle.sql
+          pg < 0021-retention.sql
+          pg < 0022-finding-retention.sql
+          pg < 0023-source-history-retention.sql
+          pg < 0024-artifact-retirement.sql
+          pg < 0025-historical-work-compaction.sql
+          pg < 0026-obsolete-intelligence.sql
+          pg < 0027-observable-dictionary-retention.sql
+          pg < tests/0014-projection-fixture.sql
+          pg < tests/0012-provider-proof.sql
+          pg < tests/0011-dispatch-rebind.sql
+          pg -c 'SELECT * FROM optic_runtime.schema_revision ORDER BY revision'
+          test "$(pg -Atc 'SELECT max(revision) FROM optic_runtime.schema_revision')" = 27
+      - name: Provision disposable runtime role and restricted grants
+        run: |
+          set -eu
+          docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'CREATE ROLE pathfinder_optic LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/deploy/sql/runtime-grants.sql
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: pathfinder-backend/optic/go/go.mod
+          cache: false
+      - name: Grant direct publication only for earlier disposable regression fixture
+        run: docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'GRANT EXECUTE ON FUNCTION optic_runtime.accept_processing_job(bigint,integer,bigint) TO pathfinder_optic'
+      - name: Verify dedicated PostgreSQL socket and role using actual Go driver
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^Test(DedicatedSocketIntegration|StageSocketIntegration|PublicationSocketIntegration|ProjectionSocketIntegration)$'
+      - name: Verify native publication and rollback as database owner
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0009-publication-proof.sql
+      - name: Remove disposable direct-publication grant
+        run: docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic -c 'REVOKE EXECUTE ON FUNCTION optic_runtime.accept_processing_job(bigint,integer,bigint) FROM pathfinder_optic'
+      - name: Verify restricted dispatcher
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_SOCKET_DIR="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestDispatchSocketIntegration$'
+      - name: Verify dispatch receipts as database owner
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0010-dispatch-proof.sql
+      - name: Verify observable dictionary reclamation
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0027-observable-reclamation-proof.sql
+      - name: Verify projection receipts and native coverage
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0014-projection-proof.sql
+      - name: Verify incremental network correlation
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0015-incremental-proof.sql
+      - name: Verify DNS SNI and endpoint correlation
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/internal/migrations/tests/0017-observable-proof.sql
+      - name: Provision independent disposable publisher source authority
+        run: |
+          set -eu
+          docker exec optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE pathfinder_publisher_ci'
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci < pathfinder-backend/optic/go/publisher/testdata/source-fixture.sql
+          docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_publisher_ci -v publisher_database=pathfinder_publisher_ci < pathfinder-backend/optic/deploy/sql/publisher-grants.sql
+          docker exec --user postgres optic-pg18 chmod 0755 /var/run/postgresql
+      - name: Verify independent V6 and V7 publisher source export
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./publisher -run '^TestPublisherSocketIntegration$'
+
+      - name: Enroll disposable end-to-end publisher binding
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/publisher/testdata/end-to-end-binding.sql
+      - name: Verify real publisher to OPTIC signed delivery and restart
+        working-directory: pathfinder-backend/optic/go
+        run: |
+          export GOWORK=off
+          export OPTIC_TEST_PUBLISHER_SOCKET="$RUNNER_TEMP/optic-pg"
+          go test -mod=readonly -count=1 -v ./internal/pgjournal -run '^TestPublisherEndToEndSocketIntegration$'
+      - name: Verify end-to-end database coverage
+        run: docker exec -i optic-pg18 psql -X -v ON_ERROR_STOP=1 -U postgres -d pathfinder_optic < pathfinder-backend/optic/go/publisher/testdata/end-to-end-proof.sql
+      - name: Destroy disposable database
+        if: always()
+        run: docker rm -fv optic-pg18 || true

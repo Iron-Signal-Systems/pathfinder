@@ -1,0 +1,3 @@
+# Wireless acceptance
+
+Current retained backend admits wireless V1 Wi-Fi, Bluetooth Classic and BLE. See [wire contract](WIRELESS-OBSERVATION-CONTRACT.md), [data map](WIRELESS-DATA-MAP.md), [active retained dictionary](../pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md), and [backend acceptance](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md). Dec 14 physical reconciliation: Wi-Fi 6,443 source records represented by 1,711 windows; exact ledger match. Both Bluetooth streams zero, not exercised in real-data audit. Wireless report conservation ledger passed. Per-OS native capture, active/passive distinctions, channel coverage, drops, restart/outage and sender/device acceptance remain separate. No release.

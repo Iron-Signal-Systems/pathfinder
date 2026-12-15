@@ -1,7 +1,7 @@
 {
   "retention": {
-    "fast_days": 2,
-    "warm_cutoff_days": 7,
+    "fast_days": 7,
+    "warm_cutoff_days": 14,
     "cold_expiration_enabled": true,
     "cold_expiration_days": 90
   },
@@ -17,5 +17,6 @@
   "correlation_batches_per_pass": 128,
   "interval": "1m",
   "pass_timeout": "50s",
-  "max_expirations_per_pass": 0
+  "max_expirations_per_pass": 0,
+  "wireless_admission": false
 }

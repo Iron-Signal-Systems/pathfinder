@@ -6,9 +6,11 @@ Start with [product overview](../README.md), [development governance](DEVELOPMEN
 
 - [Backend architecture](../pathfinder-backend/docs/EVIDENCE-BACKEND-ARCHITECTURE.md)
 - [Sensor ingestion](../pathfinder-backend/docs/SENSOR-OBSERVATION-INGESTION.md)
+- [Deployed sensor provenance](DEPLOYED-SENSOR-BASELINE.md)
 - [Sensor data map](SENSOR-DATA-MAP.md)
 - [Network V7 contract](NETWORK-CONTROL-OBSERVATION-CONTRACT.md)
-- [Database dictionary](../pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
+- [Active retained dictionary](../pathfinder-backend/sor/docs/RETENTION-CORRELATION-DATA-DICTIONARY.md)
+- [Foundation dictionary](../pathfinder-backend/sor/docs/DB-DATA-DICTIONARY.md)
 - [Retention](../pathfinder-backend/docs/OBSERVATION-RETENTION.md)
 - [Backend acceptance](../pathfinder-backend/docs/SENSOR-SOR-ACCEPTANCE.md)
 - [Native sensor acceptance](SENSOR-OPERATIONAL-ACCEPTANCE.md)

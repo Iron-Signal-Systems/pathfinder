@@ -15,6 +15,7 @@ import (
  "sort"
  "strings"
  "syscall"
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
 )
 
 var ErrSpoolCapacity=errors.New("sender: producer release spool capacity exhausted")
@@ -56,15 +57,26 @@ func releaseFacts(sensor,stream,version,id string,raw []byte)(Release,error){
  start:=0
  for i,b:=range raw{
   if b=='\n'{
-   line:=bytes.TrimSpace(raw[start:i]);start=i+1
+   original:=raw[start:i];line:=bytes.TrimSpace(original);start=i+1
+   if wirelessLocal(stream,version){
+    if err:=validateWirelessLine(sensor,stream,original);err!=nil{return Release{},err}
+   }
    if len(line)==0||line[0]!='{'||!json.Valid(line){return Release{},errors.New("sender: malformed release record")}
   }
  }
  return r,nil
 }
+func validateWirelessLine(sensor,stream string,line []byte)error{
+ switch stream{
+ case "wifi":_,e:=w.Decode[w.WiFiFacts](line,sensor);return e
+ case "bluetooth_classic":_,e:=w.Decode[w.ClassicFacts](line,sensor);return e
+ case "bluetooth_le":_,e:=w.Decode[w.LEFacts](line,sensor);return e
+ default:return ErrConflict
+ }
+}
 func OpenReleaseSpool(root,sensor,stream,version string,limit int64)(*ReleaseSpool,error){return OpenReleaseSpoolWithBudget(root,sensor,stream,version,limit,nil)}
 func OpenReleaseSpoolWithBudget(root,sensor,stream,version string,limit int64,budget *VolumeBudget)(*ReleaseSpool,error){
- if !filepath.IsAbs(root)||filepath.Clean(root)!=root||!identity.MatchString(sensor)||!supported(stream,version)||limit<=poolMetaLimit{
+ if !filepath.IsAbs(root)||filepath.Clean(root)!=root||!identity.MatchString(sensor)||!supportedLocal(stream,version)||limit<=poolMetaLimit{
   return nil,errors.New("sender: invalid release spool configuration")
  }
  if err:=os.MkdirAll(root,0700);err!=nil{return nil,err}

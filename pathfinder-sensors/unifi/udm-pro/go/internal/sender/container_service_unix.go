@@ -24,16 +24,23 @@ type ContainerStatus struct {
  Settled uint64 `json:"settled"`
  Compacted uint64 `json:"compacted"`
  TransferFailures uint64 `json:"transfer_failures"`
+ LastFailedManifest string `json:"last_failed_manifest,omitempty"`
+ LastFailureClass string `json:"last_failure_class,omitempty"`
 }
 
 type containerCounters struct{
  serviceCounters
  muContainers sync.Mutex
  settled,compacted,failures uint64
+ lastFailedManifest,lastFailureClass string
 }
 func(c *containerCounters) transferred(success bool){
  c.muContainers.Lock();defer c.muContainers.Unlock()
  if success{c.settled++}else{c.failures++}
+}
+func(c *containerCounters) failed(id string,err error){
+ c.muContainers.Lock();defer c.muContainers.Unlock()
+ c.failures++;c.lastFailedManifest=id;c.lastFailureClass=errorClass(err)
 }
 func(c *containerCounters) reclaimed(n int){
  c.muContainers.Lock();defer c.muContainers.Unlock();c.compacted+=uint64(n)
@@ -47,6 +54,7 @@ func(p *ContainerPool) containerSnapshot(c *containerCounters,lanes []*ReleaseSp
  c.mu.Unlock()
  c.muContainers.Lock()
  st.Containers.Settled=c.settled;st.Containers.Compacted=c.compacted;st.Containers.TransferFailures=c.failures
+ st.Containers.LastFailedManifest=c.lastFailedManifest;st.Containers.LastFailureClass=c.lastFailureClass
  c.muContainers.Unlock()
  idx:=map[string]int{}
  for i,s:=range lanes{idx[s.stream]=i}
@@ -85,7 +93,7 @@ func(p *ContainerPool) containerSnapshot(c *containerCounters,lanes []*ReleaseSp
 // another lane to finish collection or compression. Publication alone is
 // serialized inside the shared capacity authority.
 func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t BulkContainerTransport,lanes ...*ReleaseSpool)error{
- if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)<2||len(lanes)>4||
+ if ctx==nil||t==nil||c.Emit==nil||c.HealthInterval<=0||len(lanes)<2||len(lanes)>7||
  c.Delivery.BulkBytes!=p.wireLimit||c.Delivery.Workers!=1||c.Delivery.PollInterval<=0||c.Delivery.RetryBackoff<=0||c.Delivery.TransferTimeout<=0||
  c.Rollover.Interval<=0||c.Rollover.MaxReleasesPerIteration<1||c.Rollover.MaxReceiptsPerIteration<1||
  c.Delivery.Report!=nil||c.Rollover.Report!=nil{return errors.New("sender: invalid container service configuration")}
@@ -100,7 +108,7 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
   roots[s.root]=true
   counters.lanes[s.stream]=&LaneStatus{Stream:s.stream}
  }
- if err:=managedprofile.Validate(counters.lanes);err!=nil{return err}
+ if p.wirelessAdmission{if err:=managedprofile.ValidateCandidate(counters.lanes);err!=nil{return err}}else if err:=managedprofile.Validate(counters.lanes);err!=nil{return err}
  p.mu.Lock()
  if err:=p.valid();err!=nil{p.mu.Unlock();return err}
  if p.running{p.mu.Unlock();return ErrConflict}
@@ -157,32 +165,47 @@ func(p *ContainerPool) RunContainerService(ctx context.Context,c ServiceConfig,t
 }
 
 func(p *ContainerPool) deliverContainers(ctx context.Context,c DeliveryConfig,t BulkContainerTransport,counters *containerCounters)error{
+ // A receiver content rejection is scoped to that immutable manifest.
+ // Retain it on disk, retry after a bounded cooldown, and allow other
+ // containers to progress. Global transport/auth failures still back off
+ // the endpoint; identity and receipt conflicts still fail closed.
+ deferred:=map[string]time.Time{}
+ cooldown:=time.Minute
+ if c.RetryBackoff>cooldown{cooldown=c.RetryBackoff}
  for ctx.Err()==nil{
   pending,err:=p.PendingContainers();if err!=nil{return err}
-  if len(pending)==0{if !waitBulk(ctx,c.PollInterval){return nil};continue}
-  v:=pending[0]
-  // Retain the same immutable container through endpoint backoff.
-  for ctx.Err()==nil{
+  attempted:=false
+  for _,v:=range pending{
+   if ctx.Err()!=nil{return nil}
+   if until,ok:=deferred[v.Plan.ID];ok&&time.Now().Before(until){continue}
+   attempted=true
    transfer,cancel:=context.WithTimeout(ctx,c.TransferTimeout)
    response,e:=t.DeliverBulkBody(transfer,v.Plan,v.Open);cancel()
    if e==nil&&bulk.ValidateResponse(v.Plan,response)!=nil{e=ErrReceipt}
    if e!=nil{
     if ctx.Err()!=nil{return nil}
-    counters.transferred(false)
+    counters.failed(v.Plan.ID,e)
     counters.delivery(DeliveryEvent{Descriptor:Descriptor(v.Plan.Manifest.Members[0]),Err:e})
     if errors.Is(e,ErrConflict)||errors.Is(e,ErrReceipt){return e}
+    var rejected *bulkReceiverError
+    if errors.As(e,&rejected)&&rejected.containerRejected(){
+     deferred[v.Plan.ID]=time.Now().Add(cooldown)
+     // Do not hammer the receiver when a whole lane is incompatible.
+     if !waitBulk(ctx,c.PollInterval){return nil}
+     continue
+    }
     if !waitBulk(ctx,c.RetryBackoff){return nil}
-    continue
+    break
    }
-   // Once the authenticated response exists, finish the small local
-   // receipt transaction even if shutdown has been requested.
+   // Exact authenticated response remains the sole settlement authority.
    if e=p.Settle(v,response);e!=nil{return e}
+   delete(deferred,v.Plan.ID)
    counters.transferred(true)
    for i,d:=range v.Plan.Manifest.Members{
     counters.delivery(DeliveryEvent{Descriptor:Descriptor(d),Receipt:Receipt(response.Receipts[i])})
    }
-   break
   }
+  if !attempted{if !waitBulk(ctx,c.PollInterval){return nil}}
  }
  return nil
 }
