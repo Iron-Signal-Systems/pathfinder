@@ -23,28 +23,7 @@ const MaxBundleBatches = 256
 
 // Bound temporary serialized fixtures and reject arbitrary filenames.
 const MaxHandoffBytes = 128 << 20
-var handoffName = regexp.MustCompile(`^pf-c1-[0-9a-f]{32}\.readypackage sensorc1
-
-import (
-    "crypto/rand"
-    "crypto/sha256"
-    "encoding/hex"
-    "encoding/json"
-    "errors"
-    "fmt"
-    "io"
-    "os"
-    "path/filepath"
-    "regexp"
-
-    "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
-)
-
-// Bundle is an isolated regression fixture containing complete projections
-// of original batches from a single family. It is not a retained-runtime
-// queue, transport or custody authority.
-const BundleFormat = "pathfinder-c1-family-bundle-v1"
-)
+var handoffName = regexp.MustCompile(`^pf-c1-[0-9a-f]{32}\.ready$`)
 
 // checkRoot accepts only a non-world-accessible real directory. Regression
 // callers own the temporary directory and its ancestors.
