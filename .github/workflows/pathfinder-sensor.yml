@@ -1,7 +1,7 @@
 name: Pathfinder sensor and sender
 on:
   push:
-    branches: [main, dev/backend-v7-integration-20261206]
+    branches: [main, dev-backend, dev-sensor, 'dev-sensor-*']
     paths: ['docs/SENSOR-*.md', 'docs/NETWORK-CONTROL-OBSERVATION-CONTRACT.md', 'pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/receiver/**', 'pathfinder-backend/sor/**', '.github/workflows/**']
   pull_request:
     branches: [main]

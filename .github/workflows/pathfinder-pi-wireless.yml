@@ -1,7 +1,7 @@
 name: Pathfinder managed Pi integration
 on:
   push:
-    branches: [main, dev/sensors, dev-sensor, dev-sensor-linux, integrate/sensors-deployed]
+    branches: [main, dev-backend, dev-sensor, 'dev-sensor-*']
     paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', 'pathfinder-backend/**', '.github/workflows/pathfinder-wireless.yml', '.github/workflows/pathfinder-pi-wireless.yml']
   pull_request:
     branches: [main]

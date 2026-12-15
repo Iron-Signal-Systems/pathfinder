@@ -1,5 +1,7 @@
 # Pathfinder Phase 0.1 — Intelligence Mission and Consumers
 
+> **Current direction:** [development governance](DEVELOPMENT-GOVERNANCE.md) supersedes this historical phase's threat-only mission and any automated judgment or interpretation authority. Pathfinder is an Infrastructure Operational Intelligence Platform; the PIC alone makes inferences and judgments. Preserve the valid source, provenance, trust and product-boundary semantics below while reconciling incompatible clauses before implementation.
+
 ## Mission
 
 Pathfinder is the Iron Signal Systems threat-intelligence platform.

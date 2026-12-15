@@ -1,7 +1,7 @@
 name: Pathfinder wireless contract gates
 on:
   push:
-    branches: [dev/wireless-observation-20261208]
+    branches: [main, dev-backend, dev-sensor, 'dev-sensor-*']
     paths:
       - 'pathfinder-framework/go/**'
       - 'docs/WIRELESS-*.md'

@@ -1,7 +1,10 @@
 name: Pathfinder Pi sensor package and contract
 on:
   push:
-    branches: [dev/sensor-pi-zero2w-20261206, dev/backend-v7-integration-20261206, main]
+    branches: [main, dev-backend, dev-sensor, 'dev-sensor-*']
+  pull_request:
+    branches: [main]
+    paths: ['pathfinder-sensors/**', 'pathfinder-framework/**', '.github/workflows/pathfinder-pi-candidate.yml']
   workflow_dispatch:
 permissions:
   contents: read
