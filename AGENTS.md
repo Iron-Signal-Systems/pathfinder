@@ -2,6 +2,9 @@
 
 ## Governing development model
 
+Pathfinder adopts [ISS Engineering Standards 2026.12](https://github.com/Iron-Signal-Systems/engineering-standards/tree/22768254dd7e5de705751f3039d5a7151e08f4f6), including [mandatory source readability](https://github.com/Iron-Signal-Systems/engineering-standards/blob/22768254dd7e5de705751f3039d5a7151e08f4f6/ENGINEERING.md) and [documentation and implementation retirement](https://github.com/Iron-Signal-Systems/engineering-standards/blob/22768254dd7e5de705751f3039d5a7151e08f4f6/DOCUMENTATION.md). Adoption establishes the review criteria, not a claim that the entire existing tree complies. Preserve the verified running baseline during source cleanup; no deployment follows automatically. Explain non-obvious implementation and authority in source; maintain the applicable maps, dictionaries, flows and acceptance evidence with code. Identify and remove superseded paths rather than documenting them as supported alternatives; preserve needed regressions and recovery procedures. Verify applicable build tags, packaging, tests and actual entry points before classifying a path as dead.
+
+
 Follow [development governance](docs/DEVELOPMENT-GOVERNANCE.md) for branch ownership, operator acceptance, product scope and the mandatory no-inference boundary. Those rules take precedence over older incompatible wording in this file and semantic contracts. Do not treat historical experimental implementations as active architecture. Repository-write authorization requirements below remain in force.
 
 ## Purpose
