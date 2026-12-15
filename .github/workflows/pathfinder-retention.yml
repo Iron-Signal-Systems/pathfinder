@@ -12,10 +12,10 @@ on:
       - 'pathfinder-backend/platform/go/cmd/pathfinder/migrations/**'
       - 'pathfinder-backend/sor/go/retention/**'
       - 'pathfinder-backend/sor/go/sensorc1/**'
-      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retained-stage/**'
       - 'pathfinder-backend/receiver/go/sensoringest/**'
       - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
-      - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retained-maintenance/**'
       - 'pathfinder-backend/sor/sql/retention-*.sql'
       - 'pathfinder-backend/sor/sql/candidate-control-*.sql'
       - '.github/workflows/pathfinder-retention.yml'
@@ -23,10 +23,10 @@ on:
     paths:
       - 'pathfinder-backend/sor/go/retention/**'
       - 'pathfinder-backend/sor/go/sensorc1/**'
-      - 'pathfinder-backend/sor/go/cmd/sensor-c1-live/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retained-stage/**'
       - 'pathfinder-backend/receiver/go/sensoringest/**'
       - 'pathfinder-backend/receiver/go/cmd/sensor-receiver/**'
-      - 'pathfinder-backend/sor/go/cmd/sensor-retention/**'
+      - 'pathfinder-backend/sor/go/cmd/sensor-retained-maintenance/**'
       - 'pathfinder-backend/sor/sql/retention-*.sql'
       - 'pathfinder-backend/sor/sql/candidate-control-*.sql'
       - '.github/workflows/pathfinder-retention.yml'
@@ -46,9 +46,9 @@ jobs:
           cache: false
       - run: go test -count=1 -race ./retention ./sensorsor ./sensorc1
       - run: go test -count=1 -race -run '^(TestLiveRetention(AdmissionDeferral|Hold)|TestLateSelection.*)$' ./sensorc1
-      - run: go vet ./retention ./cmd/sensor-retention
-      - run: go test ./cmd/sensor-retention
-      - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sensor-retention ./cmd/sensor-retention
+      - run: go vet ./retention ./cmd/sensor-retained-maintenance
+      - run: go test ./cmd/sensor-retained-maintenance
+      - run: GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sensor-retained-maintenance ./cmd/sensor-retained-maintenance
 
   receiver-retirement:
     runs-on: ubuntu-latest
