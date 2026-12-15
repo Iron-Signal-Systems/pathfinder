@@ -14,16 +14,6 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
-// CloneDatabase is the only database that this development executor accepts.
-// A correctly named clone still requires independently verified isolation,
-// restricted SQL credentials, and an explicit SQL-commit authorization.
-const CloneDatabase = "pathfinder_c1_clone"
-const CloneWriteAuthorization = "I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE"
-
-// PGRun executes exactly one PostgreSQL command, returning only query stdout.
-// Implementations must return an error for a failed SQL statement/exit status.
-type PGRun func(context.Context, []byte) (string,error)
-
 type PGCloneConfig struct{
  PSQLBinary string
  SocketDirectory string

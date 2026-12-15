@@ -8,7 +8,6 @@ import (
  "sync/atomic"
  "time"
 
- "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
 // BSQLReadOnly exposes NO SQL Execute method. Verifier B must never become
@@ -18,8 +17,7 @@ type BSQLReadOnly interface{
  Verify(context.Context,SQLBatch)error
 }
 
-// SQLBatch is the established sensorsor.BatchSQL wire-agnostic SQL plan.
-type SQLBatch = sensorsor.BatchSQL
+
 
 type IndependentVerifierB struct{
  Originals OriginalSourceReader
@@ -33,12 +31,7 @@ type IndependentVerifierB struct{
  OnProgress func(BVerificationProgress)
 }
 
-type BVerificationProgress struct {
- Batches int64
- Records int64
- ExpectedRecords int64
- Elapsed time.Duration
-}
+
 
 type BVerificationResult struct{
  Files int

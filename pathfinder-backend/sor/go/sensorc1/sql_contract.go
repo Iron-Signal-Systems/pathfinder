@@ -1,16 +1,11 @@
 package sensorc1
 
 import (
-    "context"
+ "context"
+ "time"
 
-    "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
+ "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
-
-// OriginalSourceReader independently reopens immutable original evidence.
-// A prepared projection is not authority to accept or delete that evidence.
-type OriginalSourceReader interface {
-    OpenOriginal(context.Context,Prepared)(OriginalBatch,error)
-}
 
 // SQLBatchState comes from PostgreSQL, never from a process-local flag.
 type SQLBatchState string
@@ -21,13 +16,24 @@ const (
     SQLConflict SQLBatchState="conflict"
 )
 
-// SoRSQLExecutor is an in-jail PostgreSQL SQL owner. Implementations must
-// enforce exact sensor, stream, batch ID, hash, bytes, record count, child
-// coverage and receipt provenance against committed SQL, not only marker
-// existence. Production implementations must use only local PostgreSQL.
-type SoRSQLExecutor interface {
-    Inspect(context.Context,sensorsor.BatchSQL)(SQLBatchState,error)
-    Execute(context.Context,[]byte)error
-    Verify(context.Context,sensorsor.BatchSQL)error
-}
+// CloneDatabase and CloneWriteAuthorization guard isolated development
+// database access. Retained runtime configuration uses the same constants
+// to distinguish explicitly authorized disposable test targets.
+const CloneDatabase = "pathfinder_c1_clone"
+const CloneWriteAuthorization = "I_VERIFIED_AN_ISOLATED_PATHFINDER_C1_CLONE"
 
+// PGRun is a bounded caller-supplied SQL command executor. A failed
+// statement or unsuccessful process exit must return an error.
+type PGRun func(context.Context, []byte) (string,error)
+
+// SQLBatch is the established sensorsor.BatchSQL wire-agnostic SQL plan.
+type SQLBatch = sensorsor.BatchSQL
+
+// BVerificationProgress reports counts and elapsed time, not acceptance
+// authority. The caller must independently establish durable completion.
+type BVerificationProgress struct {
+ Batches int64
+ Records int64
+ ExpectedRecords int64
+ Elapsed time.Duration
+}
