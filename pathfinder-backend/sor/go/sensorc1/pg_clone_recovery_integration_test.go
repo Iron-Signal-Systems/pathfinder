@@ -71,16 +71,28 @@ func TestPG18RecoveryLostACKAndDestroyedRAM(t *testing.T){
  server:=makeControlTestServer(t,restarted,pki)
  transport,err:=NewC1HTTPTransport(server.Listener.Addr().String(),"pathfinder-sor.internal",pki.client)
  if err!=nil{t.Fatal(err)}
- dispatcher,err:=NewDispatcher(freshRAM,transport)
- if err!=nil{t.Fatal(err)}
- scheduler,err:=NewScheduler(DefaultSchedulerOptions(),dispatcher)
- if err!=nil{t.Fatal(err)}
+ // Replay from immutable custody and send the exact new bundle reference
+ // directly. The retired scheduler and dispatcher are not needed to prove
+ // that a lost response after commit does not duplicate SQL evidence.
+ ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+ defer cancel()
  _,err=ReplayFrozen(sourceRoot,sensorID,sensorUUID,func(p Prepared)error{
-  return scheduler.Push(context.Background(),p,time.Now())
+  replay:=Bundle{Format:BundleFormat,Stream:p.Stream,Batches:[]Prepared{p},
+   SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
+  replayRef,e:=PublishBundle(freshRAM,replay)
+  if e!=nil{return e}
+  future,e:=transport.Submit(ctx,replayRef)
+  if e!=nil{return e}
+  select{
+  case <-ctx.Done():return ctx.Err()
+  case ack,ok:=<-future:
+   if !ok{return fmt.Errorf("missing recovery acknowledgement")}
+   if e:=validateCommitAck(replayRef,[]string{p.BatchUUID},ack);e!=nil{return e}
+   if ack.Outcome!="already_committed"{return fmt.Errorf("unexpected recovery outcome: %s",ack.Outcome)}
+   return ReclaimCommittedBundle(freshRAM,replayRef)
+  }
  })
  if err!=nil{t.Fatal(err)}
- if err:=scheduler.Drain(context.Background());err!=nil{t.Fatal(err)}
- if err:=dispatcher.Wait(context.Background());err!=nil{t.Fatal(err)}
  originalPlan,err:=original.OpenOriginal(context.Background(),prepared)
  if err!=nil{t.Fatal(err)}
  sqlPlan,err:=BuildSoRBatch(prepared,originalPlan)

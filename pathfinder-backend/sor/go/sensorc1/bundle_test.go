@@ -7,7 +7,18 @@ import (
     "syscall"
 
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
+    "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
+
+func secondPrepared(t *testing.T,stream sensoringest.Stream)Prepared{
+    t.Helper()
+    in:=inputFor(stream)
+    in.WireBatchID="batch-b"
+    in.BatchUUID=sensorsor.ID("frozen-import-batch-v1",in.SensorUUID,string(stream),in.WireBatchID)
+    p,err:=Prepare(in)
+    if err!=nil{t.Fatal(err)}
+    return p
+}
 
 func TestFamilyBundleRAMPreserveIdentity(t *testing.T){
     root:=t.TempDir()
@@ -65,9 +76,6 @@ func TestFreeBSDStyleSharedRAMGroupPublication(t *testing.T){
         SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
     if _,err:=PublishBundleWithGroup(root,b,0);err==nil{
         t.Fatal("accepted root/wheel as shared RAM GID")
-    }
-    if _,err:=NewDispatcherForJails(root,nil,0);err==nil{
-        t.Fatal("accepted missing dedicated shared RAM group")
     }
     gid:=os.Getgid()
     if gid<1{t.Skip("CI is root group: no safe non-root shared GID to exercise")}

@@ -122,18 +122,6 @@ func TestIndependentBFailureDoesNotBlockDurableSQLCommitACK(t *testing.T){
     }
 }
 
-type inMemorySoRTransport struct{ processor *SoRProcessor }
-func(t inMemorySoRTransport)Submit(ctx context.Context,ref BundleReference)(<-chan SQLCommitAck,error){
-    ch:=make(chan SQLCommitAck,1)
-    // This test transport is NOT authenticated and MUST NOT be used in a
-    // running jail. Real services require mTLS and session replay fencing.
-    go func(){
-        ack,err:=t.processor.ProcessBundle(ctx,ref)
-        if err==nil { ch<-ack }
-        close(ch)
-    }()
-    return ch,nil
-}
 func TestEndToEndInMemorySoRWithoutReceiverOrDatabase(t *testing.T){
     root:=t.TempDir()
     if err:=os.Chmod(root,0700);err!=nil{t.Fatal(err)}
@@ -145,13 +133,11 @@ func TestEndToEndInMemorySoRWithoutReceiverOrDatabase(t *testing.T){
         Originals:testOriginalReader{values:map[string]OriginalBatch{p.BatchUUID:original}},
         SQL:sql,
     }
-    dispatch,err:=NewDispatcher(root,inMemorySoRTransport{processor:proc})
-    if err!=nil{t.Fatal(err)}
-    scheduler,err:=NewScheduler(DefaultSchedulerOptions(),dispatch)
-    if err!=nil{t.Fatal(err)}
-    ctx:=context.Background()
-    if err:=scheduler.Push(ctx,p,time.Now());err!=nil{t.Fatal(err)}
-    if err:=scheduler.Drain(ctx);err!=nil{t.Fatal(err)}
-    if err:=dispatch.Wait(ctx);err!=nil{t.Fatal(err)}
+    b:=Bundle{Format:BundleFormat,Stream:p.Stream,Batches:[]Prepared{p},
+        SourceBytes:p.PayloadBytes,Records:p.Evidence.Count}
+    ref,err:=PublishBundle(root,b);if err!=nil{t.Fatal(err)}
+    ack,err:=proc.ProcessBundle(context.Background(),ref);if err!=nil{t.Fatal(err)}
+    if err:=validateCommitAck(ref,[]string{p.BatchUUID},ack);err!=nil{t.Fatal(err)}
+    if err:=ReclaimCommittedBundle(root,ref);err!=nil{t.Fatal(err)}
     if sql.writes!=1||sql.verifications!=0{t.Fatal("SQL commit incomplete or B verifier incorrectly serialized")}
 }
