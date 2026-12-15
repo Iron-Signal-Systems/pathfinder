@@ -34,12 +34,11 @@ jobs:
         run: |
           set -eu
           for f in pathfinder-backend/dev/deploy/c220/*.sh pathfinder-backend/receiver/deploy/rc.d/* pathfinder-backend/sor/deploy/rc.d/*; do sh -n "$f"; done
-          for side in a b; do
-            grep -Fx '# REQUIRE: NETWORKING postgresql' "pathfinder-backend/sor/deploy/rc.d/pathfinder_v6_$side"
+          # Only retained services are supported runtime entry points.
+          for side in a b c reclaim maintenance; do
+            grep -Fx '# REQUIRE: NETWORKING postgresql' "pathfinder-backend/sor/deploy/rc.d/pathfinder_retained_$side"
           done
-          grep -F 'pathfinder-receiver' pathfinder-backend/dev/deploy/c220/install-files.sh
-          grep -F 'pathfinder-receiver.fstab' pathfinder-backend/dev/deploy/c220/INSTALL.md
-          grep -F 'pathfinder-sor.fstab' pathfinder-backend/dev/deploy/c220/INSTALL.md
+          grep -Fx '# REQUIRE: NETWORKING' pathfinder-backend/receiver/deploy/rc.d/pathfinder_retained_receiver
   backend:
     runs-on: ubuntu-24.04
     steps:
@@ -65,7 +64,7 @@ jobs:
       - name: FreeBSD runtime build
         run: |
           (cd pathfinder-backend/receiver/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-receiver)
-          (cd pathfinder-backend/sor/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-c1-live)
+          (cd pathfinder-backend/sor/go && GOWORK=off GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/sensor-retained-stage ./cmd/sensor-retained-maintenance)
   postgres18-clone:
     name: PostgreSQL 18 disposable clone integration (NO C220 access)
     runs-on: ubuntu-24.04
@@ -173,28 +172,7 @@ jobs:
         shell: bash
         run: docker rm -fv pathfinder-c1-pg18 || true
 
-
-  backend-package:
-    runs-on: ubuntu-24.04
-    needs: [dictionary-and-deployment, backend, postgres18-clone]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: pathfinder-backend/sor/go/go.mod
-          cache-dependency-path: pathfinder-backend/sor/go/go.sum
-      - name: Build and verify backend only
-        run: |
-          set -eu
-          stage="$RUNNER_TEMP/pathfinder-c220"
-          sh pathfinder-backend/dev/deploy/c220/build-package.sh "$(git rev-parse HEAD)" "$stage"
-          digest="$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)"
-          sh "$stage/verify-package.sh" "$stage" "$(git rev-parse HEAD)" "$digest"
-          tar -C "$stage" -czf "$RUNNER_TEMP/c220.tar.gz" .
-          echo "C220 manifest SHA256: $digest"
-          sha256sum "$RUNNER_TEMP/c220.tar.gz"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pathfinder-backend-${{ github.sha }}
-          path: ${{ runner.temp }}/c220.tar.gz
-          if-no-files-found: error
+  # Retained package creation and verification belong to
+  # pathfinder-relational-correlation.yml. Do not publish the superseded
+  # C1/V6 package here. Existing clone regression tests remain until their
+  # coverage is classified and reconciled with retained-runtime tests.
