@@ -2,13 +2,12 @@ package sensorc1
 
 import (
  "context"
- "time"
  "sync/atomic"
-
+ "time"
 )
 
-// A and B instantiate separate pools. Each worker owns one SQL connection
-// and processes a complete batch; neither side shares dispatch or feedback.
+// All retained stages have independent bounded pools. Worker bounds are
+// validated before scheduling; reclamation enforces its own lower ceiling.
 func liveWorkerBounds(o LiveOptions)(int,int,bool){
  if o.MinWorkers==0&&o.MaxWorkers==0{
   return o.Workers,o.Workers,o.Workers>=1&&o.Workers<=16
@@ -23,27 +22,16 @@ type livePool struct{
  group *localAdaptiveGroup
  records,units atomic.Int64
 }
-func newLivePool(parent context.Context,minWorkers,maxWorkers int,first liveWorker,open func(context.Context)(liveWorker,error),side string)*livePool{
- return newLivePoolMode(parent,minWorkers,maxWorkers,first,open,side,false)
-}
 
 // Retained originals commit at irregular intervals; completed transaction
 // counts are not a reliable short-interval growth signal. Keep the host CPU
 // guard, worker ceiling and sustained queue-pressure checks, but pace growth
 // independently of the whole-original completion counter.
 func newRetainedLivePool(parent context.Context,minWorkers,maxWorkers int,first liveWorker,open func(context.Context)(liveWorker,error),side string)*livePool{
- return newLivePoolMode(parent,minWorkers,maxWorkers,first,open,side,true)
-}
-func newLivePoolMode(parent context.Context,minWorkers,maxWorkers int,first liveWorker,open func(context.Context)(liveWorker,error),side string,retained bool)*livePool{
  ctx,cancel:=context.WithCancelCause(parent)
  p:=&livePool{ctx:ctx,cancel:cancel,jobs:make(chan func(liveWorker),maxWorkers),initial:make(chan liveWorker,1)}
  p.initial<-first
- var feedback localBulkSQLFeedback
  var retainedFeedback retainedQueueFeedback
- growth:=localAdaptiveDefaultGrowthCPU
- if side=="a"{growth=localUnifiedAGrowthCPU}
- phase:=-1
- if retained{growth=retainedGrowthCPU;phase=retainedAdjustmentPhase(side)}
  p.group=newLocalAdaptiveGroupMode(ctx,minWorkers,maxWorkers,func()int{return len(p.jobs)},func(retire <-chan struct{},busy func(bool)){
   var w liveWorker
   select{case w=<-p.initial:default:
@@ -62,9 +50,8 @@ func newLivePoolMode(parent context.Context,minWorkers,maxWorkers int,first live
    }
   }
  },localHostCPU,func(now time.Time,workers,busy,pending int,headroom bool)(bool,bool){
-  if retained{return retainedFeedback.observe(now,workers,busy,pending,headroom)}
-  return feedback.observeWithHeadroom(now,workers,busy,pending,p.records.Load(),p.units.Load(),headroom)
- },growth,phase)
+  return retainedFeedback.observe(now,workers,busy,pending,headroom)
+ },retainedGrowthCPU,retainedAdjustmentPhase(side))
  return p
 }
 func(p *livePool)close(){
@@ -75,9 +62,9 @@ func(p *livePool)close(){
  select{case w:=<-p.initial:w.close();default:}
 }
 
-// Only a sustained shortage of available workers with known CPU headroom
-// admits another worker. One growth probe per second, no completion veto.
-// The outer controller enforces the configured ceiling and idle retirement.
+// Report sustained queued demand with known CPU headroom, at most once per
+// second. This diagnostic does not authorize growth: the retained controller
+// owns adjustment turns, pressure, worker limits and boundary retirement.
 type retainedQueueFeedback struct{next time.Time}
 func(f *retainedQueueFeedback)observe(now time.Time,workers,busy,pending int,headroom bool)(bool,bool){
  if !headroom||workers<1||pending<=workers-busy{f.next=time.Time{};return false,false}

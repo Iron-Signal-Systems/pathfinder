@@ -124,27 +124,26 @@ func TestLocalAdaptiveFeedbackDelayedSampleCannotRetireTwice(t *testing.T){
     if retire,grow:=f.observe(low);retire||!grow{t.Fatal("sustained recovery did not allow growth")}
 }
 
-func TestUnifiedAGrowthThresholdIsolated(t *testing.T){
-    var a,b localAdaptiveCPUFeedback
+func TestRetainedGrowthThresholdAndRecovery(t *testing.T){
     sample:=func(seq uint64,cpu float64,known bool)localCPUSample{
         return localCPUSample{sequence:seq,busy:cpu,known:known}
     }
-    for _,cpu:=range []float64{74,75,80,84.9,85,90}{
-        a,b=localAdaptiveCPUFeedback{},localAdaptiveCPUFeedback{}
-        _,ag:=a.observeWithGrowthCPU(sample(1,cpu,true),localUnifiedAGrowthCPU)
-        _,bg:=b.observe(sample(1,cpu,true))
-        if ag!=(cpu<85)||bg!=(cpu<75){t.Fatalf("cpu=%v A=%t B=%t",cpu,ag,bg)}
+    // Native pools reserve three points of host CPU headroom below
+    // the 85% pressure guard. Check both exact boundaries.
+    for _,cpu:=range []float64{74,75,80,81.9,82,84.9,85,90}{
+        var f localAdaptiveCPUFeedback
+        retire,grow:=f.observeWithGrowthCPU(sample(1,cpu,true),retainedGrowthCPU)
+        if retire||grow!=(cpu<82){t.Fatalf("cpu=%v retire=%t grow=%t",cpu,retire,grow)}
     }
-    a=localAdaptiveCPUFeedback{}
-    a.observeWithGrowthCPU(sample(1,86,true),localUnifiedAGrowthCPU)
-    retire,grow:=a.observeWithGrowthCPU(sample(2,86,true),localUnifiedAGrowthCPU)
-    if !retire||grow{t.Fatal("A pressure guard was weakened")}
-    if _,grow=a.observeWithGrowthCPU(sample(3,82,true),localUnifiedAGrowthCPU);grow{t.Fatal("A recovered without two fresh samples")}
+    var f localAdaptiveCPUFeedback
+    f.observeWithGrowthCPU(sample(1,85,true),retainedGrowthCPU)
+    if retire,grow:=f.observeWithGrowthCPU(sample(2,85,true),retainedGrowthCPU);!retire||grow{t.Fatal("retained pressure guard was weakened")}
+    if _,grow:=f.observeWithGrowthCPU(sample(3,81,true),retainedGrowthCPU);grow{t.Fatal("retained pool recovered without two fresh samples")}
     for i:=0;i<10;i++{
-        if _,grow=a.observeWithGrowthCPU(sample(3,82,true),localUnifiedAGrowthCPU);grow{t.Fatal("cached sample authorized recovery")}
+        if _,grow:=f.observeWithGrowthCPU(sample(3,81,true),retainedGrowthCPU);grow{t.Fatal("cached sample authorized recovery")}
     }
-    if _,grow=a.observeWithGrowthCPU(sample(4,82,true),localUnifiedAGrowthCPU);!grow{t.Fatal("A sustained headroom did not authorize growth")}
-    if _,grow=a.observeWithGrowthCPU(sample(5,0,false),localUnifiedAGrowthCPU);grow{t.Fatal("missing telemetry authorized growth")}
+    if _,grow:=f.observeWithGrowthCPU(sample(4,81,true),retainedGrowthCPU);!grow{t.Fatal("retained headroom did not authorize growth")}
+    if _,grow:=f.observeWithGrowthCPU(sample(5,0,false),retainedGrowthCPU);grow{t.Fatal("missing telemetry authorized growth")}
 }
 
 func TestRetainedRoundRobinAdjustmentTurns(t *testing.T){

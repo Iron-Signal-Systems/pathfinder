@@ -1,8 +1,9 @@
 package sensorc1
 
-// Local concurrency is a budget, not a throughput target. One controller
-// is used by preparation, writer and independent B. Retirement is cooperative:
-// workers finish their owned batch before closing a connection or returning.
+// Local concurrency is a budget, not a throughput target. Retained A, B, C
+// and reclaim share the controller implementation, not connections or jobs.
+// The finite archive fixture uses independent adjustment. Retirement is
+// cooperative: finish owned work before closing a connection or returning.
 import (
     "context"
     "fmt"
@@ -19,7 +20,7 @@ type localAdaptiveGroup struct {
     sample func() localCPUSample
     growthCPU float64 // host CPU growth threshold
     retainedPhase int // -1 for existing independent callers; 0..3 for retained stages
-    feedback func(time.Time,int,int,int,bool)(bool,bool) // optional SQL-only performance feedback
+    feedback func(time.Time,int,int,int,bool)(bool,bool) // retained queue-demand diagnostic
     mu sync.Mutex
     wg sync.WaitGroup
     active map[chan struct{}]*localAdaptiveWorker
@@ -35,7 +36,6 @@ const (
     localAdaptiveHighSamples = 2
     localAdaptiveDefaultGrowthCPU = 75.0
     localAdaptiveHighCPU = 85.0
-    localUnifiedAGrowthCPU = 85.0
     retainedGrowthCPU = 82.0 // leave 3 points of margin below the 85% pressure threshold
 )
 // One fresh sample per decision interval. A cached observation must not
@@ -80,15 +80,7 @@ func newLocalAdaptiveGroup(ctx context.Context,min,max int,pending func()int,run
     return newLocalAdaptiveGroupWithCPU(ctx,min,max,pending,run,localHostCPU)
 }
 func newLocalAdaptiveGroupWithCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample)*localAdaptiveGroup{
-    return newLocalAdaptiveGroupWithFeedback(ctx,min,max,pending,run,sample,nil)
-}
-func newLocalAdaptiveGroupWithFeedback(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool))*localAdaptiveGroup{
-    return newLocalAdaptiveGroupWithGrowthCPU(ctx,min,max,pending,run,sample,feedback,localAdaptiveDefaultGrowthCPU)
-}
-// Only READY unified A opts in to the higher growth threshold. Other
-// callers retain the original 75% behavior and the same pressure guard.
-func newLocalAdaptiveGroupWithGrowthCPU(ctx context.Context,min,max int,pending func()int,run func(<-chan struct{},func(bool)),sample func()localCPUSample,feedback func(time.Time,int,int,int,bool)(bool,bool),growthCPU float64)*localAdaptiveGroup{
-    return newLocalAdaptiveGroupMode(ctx,min,max,pending,run,sample,feedback,growthCPU,-1)
+    return newLocalAdaptiveGroupMode(ctx,min,max,pending,run,sample,nil,localAdaptiveDefaultGrowthCPU,-1)
 }
 
 // Each retained stage owns one second of a shared four-second adjustment
@@ -186,9 +178,9 @@ func(g *localAdaptiveGroup)control(){
             // telemetry suppresses growth, but existing work still drains.
             sqlGrow,sqlRetire:=true,false
             if g.feedback!=nil{sqlGrow,sqlRetire=g.feedback(now,len(g.active),busy,pending,grow&&!retire)}
-            // CPU and throughput pressure suppress growth, never remove
-            // productive capacity during an active queue drain. Retire only
-            // after the entire pool has remained idle for its idle interval.
+            // Retained scheduling uses CPU and queue pressure; feedback is
+            // reported separately. Finite independent archive work retains
+            // its idle-only retirement rule.
             before:=len(g.active)
             retiredBefore:=g.stats.Retired
             if g.retainedPhase>=0{
