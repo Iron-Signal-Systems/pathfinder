@@ -2,6 +2,8 @@ package sensorc1
 
 import (
  "context"
+ "errors"
+ "strings"
  "os"
  "time"
  v5 "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/observation"
@@ -10,6 +12,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
+ "github.com/jackc/pgx/v5/pgconn"
 )
 
 // The existing acceptance test runs the real A/B/C lifecycle. Mirror
@@ -91,6 +94,34 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_batch SET preserved_at=preserved_at+interval '1 second' WHERE batch_id=$1::uuid",id);e!=nil{t.Fatal(e)}
  if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted changed receiver timestamp")}
  if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_batch SET preserved_at=$2 WHERE batch_id=$1::uuid",id,localPGTime(meta.PreservedAt));e!=nil{t.Fatal(e)}
+ // Native slots use a non-partitioned original-ordinal uniqueness
+ // fence. A different timestamp must not hide a duplicated ordinal.
+ schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
+ parent:=schema+".sensor_observation"
+ columns:=sensorsor.RelationalSchema["sensor_observation"]
+ values:=append([]string(nil),columns...)
+ for i,col:=range columns{
+  switch col{
+  case "observed_at":values[i]="observed_at+interval '1 day'"
+  case "observed_at_ns":values[i]="observed_at_ns+86400000000000"
+  }
+ }
+ _,e=admin.Exec(ctx,"INSERT INTO "+parent+" ("+strings.Join(columns,",")+") SELECT "+strings.Join(values,",")+" FROM "+parent+" WHERE batch_id=$1::uuid AND record_ordinal=1",id)
+ var duplicate *pgconn.PgError
+ if !errors.As(e,&duplicate)||duplicate.Code!="23505"{t.Fatal("native ordinal duplicate across timestamps was not rejected by uniqueness",e)}
+ // Count and byte-correct metadata are not proof of an exact source ordinal.
+ if _,e=admin.Exec(ctx,"UPDATE "+parent+" SET segment_record_ordinal=segment_record_ordinal+100 WHERE batch_id=$1::uuid AND record_ordinal=1",id);e!=nil{t.Fatal(e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted changed source ordinal")}
+ if _,e=admin.Exec(ctx,"UPDATE "+parent+" SET segment_record_ordinal=segment_record_ordinal-100 WHERE batch_id=$1::uuid AND record_ordinal=1",id);e!=nil{t.Fatal(e)}
+ // Delete one exact DNS child in the disposable slot, then restore its
+ // original typed values. The independent B proof must reject the omission.
+ child:=schema+".sensor_dns_question"
+ var childAt time.Time
+ var childID,childName,childType string
+ var childOrdinal int32
+ if e=admin.QueryRow(ctx,"DELETE FROM "+child+" q USING "+parent+" o WHERE q.observation_id=o.observation_id AND q.observation_at=o.observed_at AND o.batch_id=$1::uuid RETURNING q.observation_at,q.observation_id::text,q.question_ordinal,q.question_name,q.question_type",id).Scan(&childAt,&childID,&childOrdinal,&childName,&childType);e!=nil{t.Fatal(e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted missing DNS child")}
+ if _,e=admin.Exec(ctx,"INSERT INTO "+child+" (observation_at,observation_id,question_ordinal,question_name,question_type) VALUES($1,$2::text::uuid,$3,$4,$5)",childAt,childID,childOrdinal,childName,childType);e!=nil{t.Fatal(e)}
  r,e:=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);if e!=nil{t.Fatal("native B",e)}
  if e=publishStageB(ctx,ready,broot,key,r);e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("C accepted stale generation")}
@@ -105,6 +136,5 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  if e=tx.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",slot,gen).Scan(&removed);e!=nil||removed!=3{t.Fatal("native release",removed,e)}
  if e=tx.Commit(ctx);e!=nil{t.Fatal(e)}
  var retained,remaining int64
- schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
  if e=admin.QueryRow(ctx,"SELECT (SELECT source_records FROM pathfinder_c_retained.batch_completion WHERE batch_id=$1::uuid),(SELECT count(*) FROM "+schema+".sensor_observation)",id).Scan(&retained,&remaining);e!=nil||retained!=3||remaining!=0{t.Fatal("native conservation",retained,remaining,e)}
 }

@@ -1,6 +1,7 @@
 package sensorc1
 
 import (
+    "fmt"
     "testing"
     "time"
 
@@ -8,9 +9,19 @@ import (
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
+func localBulkFixturePlan(t *testing.T,stream sensoringest.Stream,n int)sensorsor.BatchSQL{
+    t.Helper()
+    o:=originalFor(stream)
+    o.Input.WireBatchID=fmt.Sprintf("pool-%s-%d",stream,n)
+    o.Input.BatchUUID=sensorsor.ID("frozen-import-batch-v1",sensorUUID,string(stream),o.Input.WireBatchID)
+    p,err:=Prepare(o.Input);if err!=nil{t.Fatal(err)}
+    b,err:=BuildSoRBatch(p,o);if err!=nil{t.Fatal(err)}
+    return b
+}
+
 func TestLocalBulkGroupLimitsAndOriginalIdentity(t *testing.T){
-    a:=localPoolPlan(t,sensoringest.Health,1)
-    b:=localPoolPlan(t,sensoringest.Health,2)
+    a:=localBulkFixturePlan(t,sensoringest.Health,1)
+    b:=localBulkFixturePlan(t,sensoringest.Health,2)
     now:=time.Now()
     base:=defaultLocalBulkLimits()
     if base.Records!=250000{t.Fatal("incorrect default target")}
@@ -49,7 +60,7 @@ func TestLocalBulkGroupLimitsAndOriginalIdentity(t *testing.T){
 }
 
 func TestLocalBulkCopyUnitsBoundedAcrossOriginals(t *testing.T){
-    a:=localPoolPlan(t,sensoringest.Health,1)
+    a:=localBulkFixturePlan(t,sensoringest.Health,1)
     table:=a.Evidence.Tables["sensor_health"]
     // Synthetic projection tests planning only, not original batch validity.
     row:=table.Rows[0]

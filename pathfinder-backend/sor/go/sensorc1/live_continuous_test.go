@@ -177,3 +177,55 @@ func TestRetainedContinuousFailureReleasesOwnershipWithoutCheckpoint(t *testing.
  (<-retryPool.jobs)(worker)
  if len(worker.entered)!=0||retryPool.records.Load()!=1{t.Fatal("durable checkpoint allowed duplicate processing")}
 }
+
+// Exercise the real continuous dispatcher with a one-entry queue and no
+// consumer. Cancellation while submitting the second original must not
+// create durable completion or strand in-memory ownership in a pending job.
+func TestRetainedContinuousBoundedAdmissionCancellation(t *testing.T){
+ dir,stateDir:=t.TempDir(),t.TempDir()
+ if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ if e:=os.Chmod(stateDir,0700);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
+ observation:=v5.New();observation.SensorID=sensorID
+ observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
+ observation.Observed.Network.Protocol="tcp"
+ raw,e:=retainedFixtureV7(observation);if e!=nil{t.Fatal(e)}
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ var keys []string
+ for _,wire:=range []string{"bounded-admission-first","bounded-admission-second"}{
+  batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:wire,Payload:append(append([]byte{},raw...),'\n')}
+  if _,e=preserveRetainedObservationFixture(ctx,store,batch);e!=nil{t.Fatal(e)}
+  key,x:=sensoringest.ReadyKey(sensorID,batch.Stream,wire);if x!=nil{t.Fatal(x)}
+  keys=append(keys,key)
+ }
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Relational:true,V7Admission:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ pctx,stop:=context.WithCancelCause(ctx);defer stop(context.Canceled)
+ pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),1)}
+ state:=&liveContinuousState{}
+ result:=make(chan error,1)
+ go func(){_,e:=liveScanKeysMode(o,pool,keys,false,state);result<-e}()
+ // Wait for the claimed second original rather than using a fixed sleep.
+ ticker:=time.NewTicker(time.Millisecond);defer ticker.Stop()
+ for !state.owned(keys[1]){
+  select{
+  case e:=<-result:t.Fatal("queue did not apply backpressure",e)
+  case <-ctx.Done():t.Fatal("second original was never claimed")
+  case <-ticker.C:
+  }
+ }
+ if len(pool.jobs)!=1||!state.owned(keys[0]){t.Fatal("bounded queue ownership mismatch")}
+ stop(context.Canceled)
+ select{
+ case e:=<-result:if !errors.Is(e,context.Canceled){t.Fatal("blocked dispatch did not report cancellation",e)}
+ case <-ctx.Done():t.Fatal("blocked dispatch did not stop")
+ }
+ if state.owned(keys[1]){t.Fatal("unsubmitted ownership leaked")}
+ // A canceled queued job does not call the worker or publish completion.
+ worker:=&continuousTestWorker{entered:make(chan string,1)}
+ (<-pool.jobs)(worker)
+ if state.owned(keys[0])||len(worker.entered)!=0||pool.records.Load()!=0||pool.units.Load()!=0{t.Fatal("canceled queued job recorded work or retained ownership")}
+ for _,key:=range keys{
+  if _,e=os.Stat(filepath.Join(stateDir,key+".done"));!os.IsNotExist(e){t.Fatal("canceled original checkpoint",e)}
+  if _,e=sensoringest.ReadReadyReceipt(dir,key);e!=nil{t.Fatal("canceled original lost custody",e)}
+ }
+}

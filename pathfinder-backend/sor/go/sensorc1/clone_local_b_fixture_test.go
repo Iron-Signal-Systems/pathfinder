@@ -34,13 +34,6 @@ type localBWorker interface {
     Close(context.Context)error
 }
 
-func RunLocalFrozenB(ctx context.Context,root string,roster LocalFrozenRoster,manifest,socket,role string,
-    o LocalBOptions,onProgress func(BVerificationProgress))(LocalBResult,error){
-    return runLocalFrozenB(ctx,root,roster,manifest,o,onProgress,func(c context.Context)(localBWorker,error){
-        return OpenLocalPGVerifier(c,socket,role)
-    })
-}
-
 func runLocalFrozenB(parent context.Context,root string,roster LocalFrozenRoster,manifest string,
     o LocalBOptions,onProgress func(BVerificationProgress),factory func(context.Context)(localBWorker,error))(result LocalBResult,err error){
     if o.MinSQLWorkers==0{o.MinSQLWorkers=1}

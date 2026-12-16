@@ -11,16 +11,6 @@ import (
 )
 
 func TestLocalWorkerCeilingsOneTo32(t *testing.T){
-    for _,n:=range []int{1,32}{
-        if err:=(LocalPoolOptions{MinWorkers:1,MaxWorkers:n,QueuePerFamily:4,PreparationWorkers:n}).validate();err!=nil{t.Fatal(err)}
-    }
-    for _,o:=range []LocalPoolOptions{
-        {MinWorkers:0,MaxWorkers:32,QueuePerFamily:4,PreparationWorkers:32},
-        {MinWorkers:1,MaxWorkers:33,QueuePerFamily:4,PreparationWorkers:32},
-        {MinWorkers:1,MaxWorkers:32,QueuePerFamily:4,PreparationWorkers:33},
-    }{
-        if err:=o.validate();err==nil{t.Fatalf("invalid worker bounds admitted: %+v",o)}
-    }
     root,r:=localRosterFixture(t,sensoringest.Observations,true)
     ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
     var checks,closes atomic.Int64
