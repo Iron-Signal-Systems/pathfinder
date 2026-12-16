@@ -122,6 +122,14 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  if e=admin.QueryRow(ctx,"DELETE FROM "+child+" q USING "+parent+" o WHERE q.observation_id=o.observation_id AND q.observation_at=o.observed_at AND o.batch_id=$1::uuid RETURNING q.observation_at,q.observation_id::text,q.question_ordinal,q.question_name,q.question_type",id).Scan(&childAt,&childID,&childOrdinal,&childName,&childType);e!=nil{t.Fatal(e)}
  if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted missing DNS child")}
  if _,e=admin.Exec(ctx,"INSERT INTO "+child+" (observation_at,observation_id,question_ordinal,question_name,question_type) VALUES($1,$2::text::uuid,$3,$4,$5)",childAt,childID,childOrdinal,childName,childType);e!=nil{t.Fatal(e)}
+ // A child with the correct ordinal but modified typed content, or an
+ // unexpected trailing child, must also fail the independent comparator.
+ if _,e=admin.Exec(ctx,"UPDATE "+child+" SET question_name='changed.invalid' WHERE observation_id=$1::uuid AND observation_at=$2 AND question_ordinal=$3",childID,childAt,childOrdinal);e!=nil{t.Fatal(e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted changed child")}
+ if _,e=admin.Exec(ctx,"UPDATE "+child+" SET question_name=$4 WHERE observation_id=$1::uuid AND observation_at=$2 AND question_ordinal=$3",childID,childAt,childOrdinal,childName);e!=nil{t.Fatal(e)}
+ if _,e=admin.Exec(ctx,"INSERT INTO "+child+" (observation_at,observation_id,question_ordinal,question_name,question_type) VALUES($1,$2::text::uuid,99,'extra.invalid','A')",childAt,childID);e!=nil{t.Fatal(e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted unexpected child")}
+ if _,e=admin.Exec(ctx,"DELETE FROM "+child+" WHERE observation_id=$1::uuid AND observation_at=$2 AND question_ordinal=99",childID,childAt);e!=nil{t.Fatal(e)}
  r,e:=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);if e!=nil{t.Fatal("native B",e)}
  if e=publishStageB(ctx,ready,broot,key,r);e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("C accepted stale generation")}

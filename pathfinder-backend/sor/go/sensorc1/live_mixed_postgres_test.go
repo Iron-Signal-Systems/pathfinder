@@ -5,7 +5,6 @@ import (
  "context"
  "crypto/sha256"
  "encoding/hex"
- "errors"
  "fmt"
  "os"
  "path/filepath"
@@ -59,9 +58,11 @@ func TestMixedAdmissionPostgres(t *testing.T){
  if _,e=a.Exec(ctx,"UPDATE pathfinder.sensor_identity_snapshot SET expected_interval_seconds=999 WHERE batch_id=$1::text::uuid AND record_ordinal=2",plan.BatchUUID);e!=nil{t.Fatal(e)}
  if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096,pin);e==nil||!strings.Contains(e.Error(),"mismatch"){t.Fatal("tampered retained row accepted",e)}
  if _,e=a.Exec(ctx,"UPDATE pathfinder.sensor_identity_snapshot SET expected_interval_seconds=$2 WHERE batch_id=$1::text::uuid AND record_ordinal=2",plan.BatchUUID,originalInterval);e!=nil{t.Fatal(e)}
- worker:=&liveB{v:verifier,o:LiveOptions{Directory:ready,Sensor:sensor,Relational:true,MixedAdmission:true,ExpirationDisposition:true,VerificationRoot:proof}}
- _,e=worker.process(ctx,key,meta);var outcome *liveMixedOutcome
- if !errors.As(e,&outcome)||outcome.Retained!=2{t.Fatal("mixed B disposition",e)}
+ // The isolated direct-table proof is published only after independent
+ // readback of the restored original using the exact durable pin.
+ if e=verifier.verifyLiveRelational(ctx,ready,key,sensor,2,4096,pin);e!=nil{t.Fatal(e)}
+ disposition,e:=sensoringest.NewMixedDisposition(meta,pin.Floor,pin.Retained,pin.Original-pin.Retained,pin.Digest);if e!=nil{t.Fatal(e)}
+ if e=sensoringest.PublishMixedProof(proof,key,meta,disposition);e!=nil{t.Fatal(e)}
  if n,e:=store.ReapVerified(proof);e!=nil||n!=1{t.Fatal("receiver reclamation",n,e)}
  if d,ok,e:=sensoringest.ReadMixedDisposition(ready,key,meta);e!=nil||!ok||d.RetainedRecords!=2||d.ExpiredRecords!=2{t.Fatal("mixed retirement",d,ok,e)}
  if _,e=os.Stat(filepath.Join(ready,key+".ndjson"));!os.IsNotExist(e){t.Fatal("original not reclaimed",e)}

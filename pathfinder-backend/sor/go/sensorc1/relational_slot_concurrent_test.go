@@ -7,6 +7,7 @@ import (
  "os"
  "path/filepath"
  "strconv"
+ "strings"
  "sync/atomic"
  "testing"
  "time"
@@ -77,24 +78,30 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
  run,stop:=context.WithCancel(ctx)
  results:=make(chan error,4)
  var verified atomic.Int64
+ states:=map[string]string{}
+ options:=func(side,state string)LiveOptions{
+  return LiveOptions{Directory:ready,StateDir:state,Side:side,Role:"pf_retained_"+side,Authorization:CloneWriteAuthorization,Relational:true,V7Admission:true,WirelessAdmission:true,Sensor:sensor,MinWorkers:2,MaxWorkers:4,PollInterval:time.Second}
+ }
+ runSide:=func(c context.Context,o LiveOptions)error{
+  return runRelationalLive(c,o,opts,func(c context.Context)(*relationalDispatch,error){
+   conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
+   fail:=func(x error)(*relationalDispatch,error){conn.Close(context.Background());return nil,x}
+   if _,x=conn.Exec(c,"SET ROLE "+pgx.Identifier{o.Role}.Sanitize());x!=nil{return fail(x)}
+   d:=&relationalDispatch{role:relationalStageRole(o.Side),opts:opts,slotRouting:true}
+   switch o.Side{
+   case "a":d.a,x=prepareRelationalAStage(c,conn);if x==nil{d.a.slotLabTarget=1000000}
+   case "b":if _,x=conn.Exec(c,"SET default_transaction_read_only=on");x==nil{d.b,x=prepareRelationalBStage(c,conn)}
+   case "c":d.c,x=prepareRelationalCStage(c,conn)
+   }
+   if x!=nil{return fail(x)};return d,nil
+  })
+ }
  for _,side:=range []string{"a","b","c"}{
-  side:=side;state:=t.TempDir();if e=os.Chmod(state,0700);e!=nil{t.Fatal(e)}
-  o:=LiveOptions{Directory:ready,StateDir:state,Side:side,Role:"pf_retained_"+side,Authorization:CloneWriteAuthorization,Relational:true,V7Admission:true,WirelessAdmission:true,Sensor:sensor,MinWorkers:2,MaxWorkers:4,PollInterval:time.Second}
+  state:=t.TempDir();if e=os.Chmod(state,0700);e!=nil{t.Fatal(e)}
+  states[side]=state
+  o:=options(side,state)
   if side=="b"{o.Report=func(p LiveProgress){verified.Add(p.Records)}}
-  go func(){
-   results<-runRelationalLive(run,o,opts,func(c context.Context)(*relationalDispatch,error){
-    conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
-    fail:=func(x error)(*relationalDispatch,error){conn.Close(context.Background());return nil,x}
-    if _,x=conn.Exec(c,"SET ROLE "+pgx.Identifier{o.Role}.Sanitize());x!=nil{return fail(x)}
-    d:=&relationalDispatch{role:relationalStageRole(side),opts:opts,slotRouting:true}
-    switch side{
-    case "a":d.a,x=prepareRelationalAStage(c,conn);if x==nil{d.a.slotLabTarget=1000000}
-    case "b":if _,x=conn.Exec(c,"SET default_transaction_read_only=on");x==nil{d.b,x=prepareRelationalBStage(c,conn)}
-    case "c":d.c,x=prepareRelationalCStage(c,conn)
-    }
-    if x!=nil{return fail(x)};return d,nil
-   })
-  }()
+  go func(){results<-runSide(run,o)}()
  }
  // Prior disposable fixtures include legacy pending originals in
  // different custody roots. Exercise the production native-only
@@ -135,7 +142,24 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
     (SELECT count(*) FROM pathfinder_a_stage.sensor_observation o JOIN pathfinder.sensor_batch b USING(batch_id) WHERE b.sensor_id=$1::uuid),
     (SELECT coalesce(sum(c.expired_records),0) FROM pathfinder_c_retained.batch_completion c JOIN pathfinder.sensor_batch b USING(batch_id) WHERE b.sensor_id=$1::uuid),
     (SELECT coalesce(sum(c.summarized_records+c.individual_records),0) FROM pathfinder_c_retained.batch_completion c JOIN pathfinder.sensor_batch b USING(batch_id) WHERE b.sensor_id=$1::uuid)`,sensor.SensorUUID).Scan(&legacy,&expired,&covered);x!=nil||legacy!=0||expired!=0||covered!=total{t.Fatal("terminal coverage",legacy,expired,covered,x)}
-    t.Logf("SLOT_CONCURRENT_PASS records=%d seconds=%.2f end_to_end_rate=%.0f peak_sampled_slot_bytes=%d baseline_slot_bytes=%d wal_bytes=%d",total,time.Since(began).Seconds(),float64(total)/time.Since(began).Seconds(),peak,before.bytes,s.wal)
+    drainElapsed:=time.Since(began).Seconds()
+    // Restart B with its original database/role/roster state. Settled
+    // custody must not yield additional completion or record counts.
+    restart,finish:=context.WithTimeout(ctx,10*time.Second)
+    bopts:=options("b",states["b"])
+    reported:=false
+    bopts.Report=func(p LiveProgress){
+     if p.Side=="b"&&p.Completed==0&&p.Records==0&&p.Deferred==0{reported=true;finish()}
+    }
+    x=runSide(restart,bopts);finish()
+    if x!=nil||!reported{t.Fatal("native B restart",reported,x)}
+    // A state root is valid on disk, but belongs exclusively to A.
+    // Changing its owner side must fail before any worker processes data.
+    wrong,stopWrong:=context.WithTimeout(ctx,10*time.Second)
+    bopts.StateDir=states["a"];bopts.Report=nil
+    x=runSide(wrong,bopts);stopWrong()
+    if x==nil||!strings.Contains(x.Error(),"checkpoint conflicts with custody"){t.Fatal("native B accepted A state binding",x)}
+    t.Logf("SLOT_CONCURRENT_PASS records=%d seconds=%.2f end_to_end_rate=%.0f peak_sampled_slot_bytes=%d baseline_slot_bytes=%d wal_bytes=%d",total,drainElapsed,float64(total)/drainElapsed,peak,before.bytes,s.wal)
     return
    }
   }

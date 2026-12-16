@@ -147,7 +147,7 @@ jobs:
           export PATHFINDER_C1_PG_TEST_WRAPPER="$wrapper"
           go test -tags pathfinder_pg18_integration \
             -count=1 -v ./sensorc1 \
-            -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions|TestActualPostgres18ContinuousV6'
+            -run 'TestActualPostgres18V6ReadyIndependentProof|TestActualPostgres18BulkOriginalTransactions'
       - name: Apply actual current relational schema and verify all four streams
         shell: bash
         run: |

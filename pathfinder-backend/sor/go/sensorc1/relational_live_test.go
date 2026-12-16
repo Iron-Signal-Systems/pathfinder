@@ -29,6 +29,6 @@ func scanRetainedFixture(t *testing.T,dsn string,opts relationalDispatchOptions,
  first:=&relationalLiveWorker{dispatch:d,options:o,conn:conn}
  pool:=newLivePool(ctx,1,1,first,func(context.Context)(liveWorker,error){t.Fatal("unexpected second worker");return nil,context.Canceled},o.Side)
  defer pool.close()
- progress,e:=liveScanKeys(o,pool,nil,true);if e!=nil{t.Fatal(e)}
+ progress,e:=liveScanKeysMode(o,pool,nil,true,nil);if e!=nil{t.Fatal(e)}
  return progress
 }

@@ -154,17 +154,21 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  mixed:=append(encode(current),encode(old)...);current.Count=23;mixed=append(mixed,encode(current)...)
  mk,mr:=persist("mixed-original",mixed,3)
  opts:=LiveOptions{Directory:sharedDir,Sensor:sensor,Relational:true,V7Admission:true,WirelessAdmission:true,MixedAdmission:true}
- aw:=liveA{w:&LocalPGWriter{conn:c},o:opts}
  exec("SET ROLE pf_wireless_test_a")
- done,e:=aw.process(ctx,mk,mr);var mo *liveMixedOutcome
- if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
- done,e=aw.process(ctx,mk,mr);if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal("mixed replay",done,e)}
+ // The remaining isolated late-wireless transaction fixture exercises
+ // normal admission refusal followed by the explicit mixed transaction.
+ for i:=0;i<2;i++{
+  done,x:=processWirelessA(ctx,c,sharedDir,mk,sensor,mr)
+  if done||(!liveRetentionBlocked(x)&&!errors.Is(x,errLiveOriginalConflict)){t.Fatal("mixed admission fence",i,done,x)}
+  n,ok,x:=processWirelessLateA(ctx,c,sharedDir,mk,sensor,mr)
+  if x!=nil||!ok||n!=2{t.Fatal("mixed transaction or replay",i,n,ok,x)}
+ }
  exec("RESET ROLE")
  if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_wifi_observation WHERE source_ordinal IN (1,3)").Scan(&obs);e!=nil||obs!=2{t.Fatal(obs,e)}
  opts.Side="b";opts.VerificationRoot=sharedProof;opts.ExpirationDisposition=true
- bw:=liveB{v:&LocalPGVerifier{conn:c},o:opts}
  exec("SET ROLE pf_wireless_test_b")
- done,e=bw.process(ctx,mk,mr);if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
+ done,e:=processWirelessLateB(ctx,c,opts,mk,mr);var mo *liveMixedOutcome
+ if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
  exec("RESET ROLE")
  if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
  disposition,ok,e:=sensoringest.ReadMixedDisposition(sharedDir,mk,mr);if e!=nil||!ok||disposition.RetainedRecords!=2||disposition.ExpiredRecords!=1{t.Fatal(disposition,ok,e)}
@@ -174,10 +178,11 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if e=c.QueryRow(ctx,"SELECT * FROM pathfinder_correlation.merge_wireless_candidate_batch($1::text::uuid)",mid).Scan(&mergedRecords,&reports,&keys,&sightings,&already);e!=nil||mergedRecords!=2||reports!=40||sightings!=40||already{t.Fatal(mergedRecords,reports,keys,sightings,already,e)}
  ek,er:=persist("expired-original",encode(old),1)
  exec("SET ROLE pf_wireless_test_a")
- if done,e=aw.process(ctx,ek,er);done||!liveRetentionBlocked(e){t.Fatal("expired A",done,e)}
+ if done,e=processWirelessA(ctx,c,sharedDir,ek,sensor,er);done||!liveRetentionBlocked(e){t.Fatal("expired A",done,e)}
+ if n,ok,x:=processWirelessLateA(ctx,c,sharedDir,ek,sensor,er);x!=nil||ok||n!=0{t.Fatal("expired original entered mixed transaction",n,ok,x)}
  exec("RESET ROLE")
  exec("SET ROLE pf_wireless_test_b")
- if done,e=bw.process(ctx,ek,er);done||!errors.Is(e,errLiveExpiredDisposition){t.Fatal("expired B",done,e)}
+ if done,e=processWirelessLateB(ctx,c,opts,ek,er);done||!errors.Is(e,errLiveExpiredDisposition){t.Fatal("expired B",done,e)}
  exec("RESET ROLE")
  if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
  if ok,e:=sensoringest.ReadExpiredDisposition(sharedDir,ek,er);e!=nil||!ok{t.Fatal(ok,e)}
