@@ -78,11 +78,19 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensor.SensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(batch.Stream),batch.BatchID)
+ // Independent B must not accept custody before A has durably committed.
+ if _,e=b.verify(ctx,ready,key,sensor,2,liveProjectionSourceBytes);e!=errLiveOriginalNotCommitted{t.Fatal("B accepted uncommitted original or returned unexpected error",e)}
  if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.NewRecords!=3{t.Fatal("native A",p,x)}
  if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.ReplayedRecords!=3{t.Fatal("native A replay",p,x)}
  var slot int;var gen int64;var legacy int
  if e=admin.QueryRow(ctx,"SELECT slot_id,generation,(SELECT count(*) FROM pathfinder_a_stage.sensor_observation WHERE batch_id=$1::uuid) FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id).Scan(&slot,&gen,&legacy);e!=nil||legacy!=0{t.Fatal("A routing",slot,gen,legacy,e)}
  if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen+1);e==nil{t.Fatal("B accepted stale generation")}
+ // The disposable administrator deliberately tampers with registered
+ // custody metadata. B must reject even though all slot rows match.
+ meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_batch SET preserved_at=preserved_at+interval '1 second' WHERE batch_id=$1::uuid",id);e!=nil{t.Fatal(e)}
+ if _,e=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);e==nil{t.Fatal("native B accepted changed receiver timestamp")}
+ if _,e=admin.Exec(ctx,"UPDATE pathfinder.sensor_batch SET preserved_at=$2 WHERE batch_id=$1::uuid",id,localPGTime(meta.PreservedAt));e!=nil{t.Fatal(e)}
  r,e:=b.verifyInSlot(ctx,ready,key,sensor,2,liveProjectionSourceBytes,slot,gen);if e!=nil{t.Fatal("native B",e)}
  if e=publishStageB(ctx,ready,broot,key,r);e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("C accepted stale generation")}

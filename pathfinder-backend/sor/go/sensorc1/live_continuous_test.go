@@ -2,6 +2,7 @@ package sensorc1
 
 import(
  "context"
+ "errors"
  "os"
  "path/filepath"
  "strings"
@@ -125,4 +126,54 @@ func TestRetainedContinuousNativeCandidateGate(t *testing.T){
  // A corrupt checkpoint must fail, rather than suppress work.
  if e=os.WriteFile(filepath.Join(o.StateDir,key+".done"),[]byte(strings.Repeat("0",64)+"\n"),0600);e!=nil{t.Fatal(e)}
  if _,e=nativeCandidateEligible(o,opts,key);e==nil{t.Fatal("corrupt checkpoint accepted")}
+}
+
+// Simulate a SQL failure at the currently owned original boundary. The
+// scanner must cancel without claiming completion, release the transient
+// ownership, and permit a fresh process to retry the exact READY object.
+type retainedFailureWorker struct{err error}
+func(w retainedFailureWorker)close(){}
+func(w retainedFailureWorker)process(context.Context,string,sensoringest.ReadyReceipt)(bool,error){return false,w.err}
+
+func TestRetainedContinuousFailureReleasesOwnershipWithoutCheckpoint(t *testing.T){
+ dir,stateDir:=t.TempDir(),t.TempDir()
+ if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ if e:=os.Chmod(stateDir,0700);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
+ observation:=v5.New()
+ observation.SensorID=sensorID
+ observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
+ observation.Observed.Network.Protocol="tcp"
+ raw,e:=retainedFixtureV7(observation);if e!=nil{t.Fatal(e)}
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"continuous-retry-failed-original",Payload:append(raw,'\n')}
+ if _,e=preserveRetainedObservationFixture(ctx,store,batch);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Relational:true,V7Admission:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ failedCtx,failedCancel:=context.WithCancelCause(ctx);defer failedCancel(context.Canceled)
+ failedPool:=&livePool{ctx:failedCtx,cancel:failedCancel,jobs:make(chan func(liveWorker),1)}
+ state:=&liveContinuousState{}
+ if _,e=liveScanKeysMode(o,failedPool,[]string{key},false,state);e!=nil||len(failedPool.jobs)!=1{t.Fatal("failed-original admission",e)}
+ injected:=errors.New("injected SQL transaction failure")
+ (<-failedPool.jobs)(retainedFailureWorker{err:injected})
+ if !errors.Is(context.Cause(failedCtx),injected)||state.owned(key)||failedPool.records.Load()!=0||failedPool.units.Load()!=0{t.Fatal("failure did not release ownership or recorded false completion")}
+ if _,e=os.Stat(filepath.Join(stateDir,key+".done"));!os.IsNotExist(e){t.Fatal("failed transaction published completion",e)}
+ if _,e=sensoringest.ReadReadyReceipt(dir,key);e!=nil{t.Fatal("failed transaction lost original custody",e)}
+
+ // Start with empty in-memory state, no hints, and the same durable READY.
+ if e=os.Remove(filepath.Join(dir,sensoringest.ReadyHintFilename));e!=nil&&!os.IsNotExist(e){t.Fatal(e)}
+ retryCtx,retryCancel:=context.WithCancelCause(ctx);defer retryCancel(context.Canceled)
+ retryPool:=&livePool{ctx:retryCtx,cancel:retryCancel,jobs:make(chan func(liveWorker),1)}
+ retryState:=&liveContinuousState{}
+ if _,e=liveScanKeysMode(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("durable READY not rediscovered",e)}
+ worker:=&continuousTestWorker{entered:make(chan string,1)}
+ (<-retryPool.jobs)(worker)
+ if k:=<-worker.entered;k!=key{t.Fatal("retried wrong original",k)}
+ progress,e:=liveScanKeysMode(o,retryPool,nil,false,retryState)
+ if e!=nil||progress.Completed!=1||progress.Records!=1||retryState.owned(key){t.Fatal("retry completion",progress,e)}
+ if _,e=os.Stat(filepath.Join(stateDir,key+".done"));e!=nil{t.Fatal("successful retry did not checkpoint",e)}
+ if _,e=liveScanKeysMode(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("rediscovery admission",e)}
+ // A durable checkpoint prevents a re-execution even after rediscovery.
+ (<-retryPool.jobs)(worker)
+ if len(worker.entered)!=0||retryPool.records.Load()!=1{t.Fatal("durable checkpoint allowed duplicate processing")}
 }

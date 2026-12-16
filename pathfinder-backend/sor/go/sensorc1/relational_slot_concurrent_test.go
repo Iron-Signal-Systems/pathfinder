@@ -5,6 +5,7 @@ import (
  "errors"
  "fmt"
  "os"
+ "path/filepath"
  "strconv"
  "sync/atomic"
  "testing"
@@ -51,6 +52,9 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
   batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:fmt.Sprintf("slot-concurrent-%06d",i),Payload:payload}
   if _,e=preserveRetainedObservationFixture(ctx,store,batch);e!=nil{t.Fatal(e)}
  }
+ // READY files, not the advisory hint index or an archive roster,
+ // must be sufficient for native A discovery after restart.
+ if e=os.Remove(filepath.Join(ready,sensoringest.ReadyHintFilename));e!=nil&&!os.IsNotExist(e){t.Fatal(e)}
  opts:=relationalDispatchOptions{ReadyRoot:ready,BRoot:broot,CRoot:croot,Contract:contract,MaxRecords:4096,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1024}
  total:=int64(batches)*int64(records)
  var lsn string
