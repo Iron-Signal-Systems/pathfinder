@@ -52,15 +52,15 @@ func TestRetainedContinuousDiscoveryDoesNotDrainOrDuplicate(t *testing.T){
  pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),2)}
  state:=&liveContinuousState{}
  worker:=&continuousTestWorker{entered:make(chan string,2),release:make(chan struct{}),slow:first}
- if _,e=liveScanKeysMode(o,pool,[]string{first},false,state);e!=nil{t.Fatal(e)}
+ if _,e=scanRetainedReady(o,pool,[]string{first},false,state);e!=nil{t.Fatal(e)}
  if len(pool.jobs)!=1{t.Fatal("first job missing")}
  slowDone:=make(chan struct{})
  go func(){defer close(slowDone);(<-pool.jobs)(worker)}()
  select{case k:=<-worker.entered:if k!=first{t.Fatal(k)};case <-ctx.Done():t.Fatal("slow job did not enter")}
  second:=preserve("continuous-fast")
- if _,e=liveScanKeysMode(o,pool,[]string{first,second,second},false,state);e!=nil{t.Fatal(e)}
+ if _,e=scanRetainedReady(o,pool,[]string{first,second,second},false,state);e!=nil{t.Fatal(e)}
  if len(pool.jobs)!=1{t.Fatalf("duplicate or missing new work: %d",len(pool.jobs))}
- if _,e=liveScanKeysMode(o,pool,[]string{first,second},false,state);e!=nil{t.Fatal(e)}
+ if _,e=scanRetainedReady(o,pool,[]string{first,second},false,state);e!=nil{t.Fatal(e)}
  if len(pool.jobs)!=1{t.Fatal("duplicate queued across scans")}
  (<-pool.jobs)(worker)
  if k:=<-worker.entered;k!=second{t.Fatal(k)}
@@ -68,8 +68,11 @@ func TestRetainedContinuousDiscoveryDoesNotDrainOrDuplicate(t *testing.T){
  if _,e=os.Stat(filepath.Join(stateDir,first+".done"));!os.IsNotExist(e){t.Fatal("slow job checkpoint published early",e)}
  close(worker.release)
  select{case <-slowDone:case <-ctx.Done():t.Fatal("slow job did not finish")}
- progress,e:=liveScanKeysMode(o,pool,nil,false,state);if e!=nil{t.Fatal(e)}
+ progress,e:=scanRetainedReady(o,pool,nil,false,state);if e!=nil{t.Fatal(e)}
  if progress.Completed!=2||progress.Records!=2{t.Fatalf("lost async progress: %+v",progress)}
+ if pool.records.Load()!=2||pool.units.Load()!=2{t.Fatal("incorrect cumulative pool counters")}
+ again,e:=scanRetainedReady(o,pool,nil,false,state);if e!=nil{t.Fatal(e)}
+ if again!=(LiveProgress{Side:o.Side}){t.Fatalf("reported async progress twice: %+v",again)}
  if len(state.owners)!=0{t.Fatal("ownership not released")}
  if !state.claim(strings.Repeat("a",64)){t.Fatal("new ownership failed")}
  if state.claim(strings.Repeat("a",64)){t.Fatal("duplicate ownership accepted")}
@@ -153,7 +156,7 @@ func TestRetainedContinuousFailureReleasesOwnershipWithoutCheckpoint(t *testing.
  failedCtx,failedCancel:=context.WithCancelCause(ctx);defer failedCancel(context.Canceled)
  failedPool:=&livePool{ctx:failedCtx,cancel:failedCancel,jobs:make(chan func(liveWorker),1)}
  state:=&liveContinuousState{}
- if _,e=liveScanKeysMode(o,failedPool,[]string{key},false,state);e!=nil||len(failedPool.jobs)!=1{t.Fatal("failed-original admission",e)}
+ if _,e=scanRetainedReady(o,failedPool,[]string{key},false,state);e!=nil||len(failedPool.jobs)!=1{t.Fatal("failed-original admission",e)}
  injected:=errors.New("injected SQL transaction failure")
  (<-failedPool.jobs)(retainedFailureWorker{err:injected})
  if !errors.Is(context.Cause(failedCtx),injected)||state.owned(key)||failedPool.records.Load()!=0||failedPool.units.Load()!=0{t.Fatal("failure did not release ownership or recorded false completion")}
@@ -165,14 +168,14 @@ func TestRetainedContinuousFailureReleasesOwnershipWithoutCheckpoint(t *testing.
  retryCtx,retryCancel:=context.WithCancelCause(ctx);defer retryCancel(context.Canceled)
  retryPool:=&livePool{ctx:retryCtx,cancel:retryCancel,jobs:make(chan func(liveWorker),1)}
  retryState:=&liveContinuousState{}
- if _,e=liveScanKeysMode(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("durable READY not rediscovered",e)}
+ if _,e=scanRetainedReady(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("durable READY not rediscovered",e)}
  worker:=&continuousTestWorker{entered:make(chan string,1)}
  (<-retryPool.jobs)(worker)
  if k:=<-worker.entered;k!=key{t.Fatal("retried wrong original",k)}
- progress,e:=liveScanKeysMode(o,retryPool,nil,false,retryState)
+ progress,e:=scanRetainedReady(o,retryPool,nil,false,retryState)
  if e!=nil||progress.Completed!=1||progress.Records!=1||retryState.owned(key){t.Fatal("retry completion",progress,e)}
  if _,e=os.Stat(filepath.Join(stateDir,key+".done"));e!=nil{t.Fatal("successful retry did not checkpoint",e)}
- if _,e=liveScanKeysMode(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("rediscovery admission",e)}
+ if _,e=scanRetainedReady(o,retryPool,nil,true,retryState);e!=nil||len(retryPool.jobs)!=1{t.Fatal("rediscovery admission",e)}
  // A durable checkpoint prevents a re-execution even after rediscovery.
  (<-retryPool.jobs)(worker)
  if len(worker.entered)!=0||retryPool.records.Load()!=1{t.Fatal("durable checkpoint allowed duplicate processing")}
@@ -203,7 +206,7 @@ func TestRetainedContinuousBoundedAdmissionCancellation(t *testing.T){
  pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),1)}
  state:=&liveContinuousState{}
  result:=make(chan error,1)
- go func(){_,e:=liveScanKeysMode(o,pool,keys,false,state);result<-e}()
+ go func(){_,e:=scanRetainedReady(o,pool,keys,false,state);result<-e}()
  // Wait for the claimed second original rather than using a fixed sleep.
  ticker:=time.NewTicker(time.Millisecond);defer ticker.Stop()
  for !state.owned(keys[1]){
@@ -250,7 +253,7 @@ func TestRetainedContinuousRejectsV6BeforeWorker(t *testing.T){
  pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),1)}
  state:=&liveContinuousState{}
  o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
- if _,e=liveScanKeysMode(o,pool,[]string{key},false,state);e!=nil||len(pool.jobs)!=1{t.Fatal("discovery",e)}
+ if _,e=scanRetainedReady(o,pool,[]string{key},false,state);e!=nil||len(pool.jobs)!=1{t.Fatal("discovery",e)}
  worker:=&continuousTestWorker{entered:make(chan string,1)}
  (<-pool.jobs)(worker)
  if e=context.Cause(pctx);e==nil||!strings.Contains(e.Error(),"retained observations require V7"){t.Fatal("V6 not refused",e)}

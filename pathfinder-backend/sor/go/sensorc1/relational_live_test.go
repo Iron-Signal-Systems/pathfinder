@@ -27,8 +27,26 @@ func scanRetainedFixture(t *testing.T,dsn string,opts relationalDispatchOptions,
  if e=os.Chmod(state,0700);e!=nil{conn.Close(context.Background());t.Fatal(e)}
  o:=LiveOptions{Side:string(role),Directory:opts.ReadyRoot,StateDir:state,Sensor:sensor}
  first:=&relationalLiveWorker{dispatch:d,options:o,conn:conn}
- pool:=newLivePool(ctx,1,1,first,func(context.Context)(liveWorker,error){t.Fatal("unexpected second worker");return nil,context.Canceled},o.Side)
+ pool:=newRetainedLivePool(ctx,1,1,first,func(context.Context)(liveWorker,error){t.Fatal("unexpected second worker");return nil,context.Canceled},o.Side)
  defer pool.close()
- progress,e:=liveScanKeysMode(o,pool,nil,true,nil);if e!=nil{t.Fatal(e)}
+ dispatch:=&liveContinuousState{}
+ progress,e:=scanRetainedReady(o,pool,nil,true,dispatch);if e!=nil{t.Fatal(e)}
+ // Only this disposable SQL fixture waits for the submitted ownership
+ // set to settle, so the next test stage can run in a controlled order.
+ // Workers publish their progress before releasing their owned key.
+ timer:=time.NewTicker(time.Millisecond);defer timer.Stop()
+ for{
+  dispatch.ownersMu.Lock()
+  pending:=len(dispatch.owners)
+  dispatch.ownersMu.Unlock()
+  if e=context.Cause(pool.ctx);e!=nil{t.Fatal(e)}
+  if pending==0{break}
+  select{case <-pool.ctx.Done():t.Fatal(context.Cause(pool.ctx));case <-timer.C:}
+ }
+ tail:=dispatch.take(o.Side)
+ progress.Completed+=tail.Completed
+ progress.Records+=tail.Records
+ progress.Deferred+=tail.Deferred
+ progress.RetentionBlocked+=tail.RetentionBlocked
  return progress
 }

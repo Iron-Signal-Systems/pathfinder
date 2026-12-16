@@ -53,7 +53,7 @@ func runRetainedContinuousLoop(ctx context.Context,o LiveOptions,pool *livePool,
   if full{
    if e:=pruneRetiredCheckpoints(o);e!=nil{return e}
   }
-  progress,e:=liveScanKeysMode(o,pool,keys,full,&state)
+  progress,e:=scanRetainedReady(o,pool,keys,full,&state)
   // A completion can occur between scans. Retain the deferred flag until
   // an authoritative scan has retried it, and always reconcile periodically.
   discovery.deferred=progress.Deferred>progress.RetentionBlocked

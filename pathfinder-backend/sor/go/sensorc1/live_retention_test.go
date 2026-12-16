@@ -52,15 +52,21 @@ func TestLiveRetentionHold(t *testing.T){
  parent,stop:=context.WithTimeout(context.Background(),5*time.Second);defer stop()
  ctx,cancel:=context.WithCancelCause(parent);defer cancel(context.Canceled)
  pool:=&livePool{ctx:ctx,cancel:cancel,jobs:make(chan func(liveWorker),2)}
- finished:=make(chan struct{})
- go func(){defer close(finished);for{select{case <-ctx.Done():return;case job:=<-pool.jobs:job(w)}}}()
- defer func(){cancel(context.Canceled);<-finished}()
  o:=LiveOptions{Directory:ready,StateDir:state,Side:"a",Sensor:LiveSensor{SensorID:"test",SensorUUID:"00000000-0000-0000-0000-000000000001"}}
- p,e:=liveScanKeysMode(o,pool,keys,false,nil)
+ // Drive the same continuous dispatcher deterministically: both keys
+ // fit in the bounded queue, and the test executes those jobs explicitly.
+ dispatch:=&liveContinuousState{}
+ scan:=func()(LiveProgress,error){
+  if _,err:=scanRetainedReady(o,pool,keys,false,dispatch);err!=nil{return LiveProgress{},err}
+  if len(pool.jobs)!=len(keys){t.Fatalf("expected %d queued originals, got %d",len(keys),len(pool.jobs))}
+  for range keys{(<-pool.jobs)(w)}
+  return dispatch.take(o.Side),context.Cause(ctx)
+ }
+ p,e:=scan()
  if e!=nil||p.Completed!=1||p.RetentionBlocked!=1||w.calls.Load()!=2{t.Fatalf("first pass: %+v %v calls=%d",p,e,w.calls.Load())}
  if _,e=os.Stat(filepath.Join(state,keys[0]+".retention-blocked"));e!=nil{t.Fatal(e)}
  if _,e=os.Stat(filepath.Join(state,keys[0]+".done"));!errors.Is(e,os.ErrNotExist){t.Fatal("blocked original falsely completed",e)}
  if _,e=os.Stat(filepath.Join(ready,keys[0]+".ndjson"));e!=nil{t.Fatal("original custody lost",e)}
- p,e=liveScanKeysMode(o,pool,keys,false,nil)
+ p,e=scan()
  if e!=nil||p.Completed!=0||p.RetentionBlocked!=1||w.calls.Load()!=2{t.Fatalf("repeated decoding: %+v %v calls=%d",p,e,w.calls.Load())}
 }

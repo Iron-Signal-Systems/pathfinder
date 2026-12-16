@@ -103,7 +103,7 @@ func runNativeEligibleLoop(ctx context.Context,o LiveOptions,opts relationalDisp
   // worker, no queue entry and no adaptive growth credit.
   keys,e:=nativeEligibleKeys(pool.ctx,conn,o,opts,&state,cap(pool.jobs)-len(pool.jobs))
   if e!=nil{if ctx.Err()!=nil{return nil};return e}
-  progress,e:=liveScanKeysMode(o,pool,keys,false,&state)
+  progress,e:=scanRetainedReady(o,pool,keys,false,&state)
   if o.Report!=nil{o.Report(progress)}
   if e!=nil{if ctx.Err()!=nil{return nil};return e}
   if after!=nil{if e=after();e!=nil{if ctx.Err()!=nil{return nil};return e}}
