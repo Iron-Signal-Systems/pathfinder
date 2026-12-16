@@ -25,7 +25,7 @@ func scanRetainedFixture(t *testing.T,dsn string,opts relationalDispatchOptions,
  }
  if e!=nil{conn.Close(context.Background());t.Fatal(e)}
  if e=os.Chmod(state,0700);e!=nil{conn.Close(context.Background());t.Fatal(e)}
- o:=LiveOptions{Side:string(role),Directory:opts.ReadyRoot,StateDir:state,Relational:true,V7Admission:true,WirelessAdmission:true,Sensor:sensor}
+ o:=LiveOptions{Side:string(role),Directory:opts.ReadyRoot,StateDir:state,Sensor:sensor}
  first:=&relationalLiveWorker{dispatch:d,options:o,conn:conn}
  pool:=newLivePool(ctx,1,1,first,func(context.Context)(liveWorker,error){t.Fatal("unexpected second worker");return nil,context.Canceled},o.Side)
  defer pool.close()

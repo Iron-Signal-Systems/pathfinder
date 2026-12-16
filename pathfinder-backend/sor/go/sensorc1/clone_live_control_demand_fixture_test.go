@@ -11,6 +11,8 @@ import(
  "github.com/jackc/pgx/v5"
 )
 
+var errLiveControlPending=errors.New("C1 live: waiting for control partitions")
+
 // A holds the existing shared observation-floor fence in its transaction.
 // Cache the immutable membership lookup per UTC day of this original.
 // Once any required member is absent, continue proving source bytes but

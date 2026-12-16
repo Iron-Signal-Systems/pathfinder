@@ -27,9 +27,6 @@ func main() {
 	configPath := flag.String("config", "", "absolute root-controlled stage JSON; exclusive with operational flags")
 	// live points into options, including after the typed config assignment.
 	live := &options.Live
-	live.Relational = true
-	live.V7Admission = true
-	live.WirelessAdmission = true
 
 	flag.StringVar(&live.Side, "side", "", "a, b, c or reclaim")
 	flag.StringVar(&live.Directory, "ready-dir", "", "receiver-owned READY directory")

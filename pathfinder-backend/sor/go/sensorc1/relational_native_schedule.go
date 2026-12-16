@@ -51,6 +51,7 @@ func nativeCandidateEligible(o LiveOptions,opts relationalDispatchOptions,key st
   if _,retired:=sensoringest.ReadRetiredReceipt(o.Directory,key);retired==nil{return false,nil}
  }
  if e!=nil{return false,e}
+ if e=validateRetainedObservationVersion(meta);e!=nil{return false,e}
  marker,e:=liveMarker(o,meta);if e!=nil{return false,e}
  done,e:=liveDone(filepath.Join(o.StateDir,key+".done"),marker)
  if e!=nil||done{return false,e}

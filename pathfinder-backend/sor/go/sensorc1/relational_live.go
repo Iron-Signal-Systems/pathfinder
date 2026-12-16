@@ -72,8 +72,7 @@ func(d *relationalDispatch)connection()*pgx.Conn{
 func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,open func(context.Context)(*relationalDispatch,error))(err error){
  minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
  if ctx==nil||open==nil||!valid||o.PollInterval<time.Second||o.PollInterval>time.Minute||
- o.Authorization!=CloneWriteAuthorization||!o.Relational||!o.V7Admission||!o.WirelessAdmission||
- o.VerificationRoot!=""||o.MixedAdmission||o.ExpirationDisposition||!o.validRoster()||
+ o.Authorization!=CloneWriteAuthorization||!o.validRoster()||
  (o.Side!="a"&&o.Side!="b"&&o.Side!="c")||o.Directory!=opts.ReadyRoot{
   return errors.New("invalid retained live candidate configuration")
  }

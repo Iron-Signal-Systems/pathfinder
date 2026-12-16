@@ -69,7 +69,7 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  rc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer rc.Close(ctx)
  if _,e=rc.Exec(ctx,"SET ROLE pf_retained_reclaim");e!=nil{t.Fatal(e)}
  reclaimer,e:=prepareRelationalAReclaimer(ctx,rc);if e!=nil{t.Fatal(e)}
- reclaimOpts:=LiveOptions{Side:"reclaim",Relational:true,Sensor:sensor}
+ reclaimOpts:=LiveOptions{Side:"reclaim",Sensor:sensor}
  reclaimCtx,cancelReclaim:=context.WithTimeout(ctx,30*time.Second);defer cancelReclaim()
  cursor:=relationalReclaimCursor{}
  // Earlier fixture originals have no C coverage. A bounded page must

@@ -16,7 +16,7 @@ func TestRetainedPeerRuntime(t *testing.T){
  contract:=os.Getenv("PF_RETAINED_PEER_CONTRACT")
  if root==""||socket==""||contract==""{t.Fatal("incomplete peer fixture")}
  ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
- l:=LiveOptions{Side:side,Role:"pf_retained_"+side,Authorization:CloneWriteAuthorization,Socket:socket,Directory:filepath.Join(root,"ready"),StateDir:filepath.Join(root,"state-"+side),MinWorkers:1,MaxWorkers:1,PollInterval:time.Second,Relational:true,V7Admission:true,WirelessAdmission:true,Sensor:LiveSensor{SensorID:"peer-runtime-fixture",SensorUUID:"00000000-0000-0000-0000-000000000298"}}
+ l:=LiveOptions{Side:side,Role:"pf_retained_"+side,Authorization:CloneWriteAuthorization,Socket:socket,Directory:filepath.Join(root,"ready"),StateDir:filepath.Join(root,"state-"+side),MinWorkers:1,MaxWorkers:1,PollInterval:time.Second,Sensor:LiveSensor{SensorID:"peer-runtime-fixture",SensorUUID:"00000000-0000-0000-0000-000000000298"}}
  if os.Getenv("PF_RETAINED_PEER_DENY")=="1"{
   conn,e:=retainedRuntimeConnection(ctx,l)
   if e==nil{conn.Close(context.Background());t.Fatal("cross-role peer authentication accepted")}

@@ -160,7 +160,7 @@ func dispatchReclaimPage(pool *livePool,page []relationalReclaimItem,run func(li
 // pause at sweep end so missing proof or an outage cannot spin.
 func runAdaptiveRelationalReclaim(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,limit int,timeout time.Duration,open reclaimConnectionFactory,report func(relationalReclaimPass))error{
  min,max,valid:=liveWorkerBounds(o)
- if ctx==nil||!valid||open==nil||o.Side!="reclaim"||o.Authorization!=CloneWriteAuthorization||!o.Relational||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid adaptive reclamation scheduler")}
+ if ctx==nil||!valid||open==nil||o.Side!="reclaim"||o.Authorization!=CloneWriteAuthorization||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid adaptive reclamation scheduler")}
  if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
  var scanner *relationalAReclaimer
  defer func(){closeReclaimConnection(scanner)}()

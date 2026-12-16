@@ -55,7 +55,7 @@ func TestLiveRetentionHold(t *testing.T){
  finished:=make(chan struct{})
  go func(){defer close(finished);for{select{case <-ctx.Done():return;case job:=<-pool.jobs:job(w)}}}()
  defer func(){cancel(context.Canceled);<-finished}()
- o:=LiveOptions{Directory:ready,StateDir:state,Side:"a",Relational:true,Sensor:LiveSensor{SensorID:"test",SensorUUID:"00000000-0000-0000-0000-000000000001"}}
+ o:=LiveOptions{Directory:ready,StateDir:state,Side:"a",Sensor:LiveSensor{SensorID:"test",SensorUUID:"00000000-0000-0000-0000-000000000001"}}
  p,e:=liveScanKeysMode(o,pool,keys,false,nil)
  if e!=nil||p.Completed!=1||p.RetentionBlocked!=1||w.calls.Load()!=2{t.Fatalf("first pass: %+v %v calls=%d",p,e,w.calls.Load())}
  if _,e=os.Stat(filepath.Join(state,keys[0]+".retention-blocked"));e!=nil{t.Fatal(e)}

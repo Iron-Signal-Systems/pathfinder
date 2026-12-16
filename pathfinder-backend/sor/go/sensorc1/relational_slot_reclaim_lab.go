@@ -103,7 +103,7 @@ func reclaimSlotLabPageDispatch(ctx context.Context,conn *pgx.Conn,o LiveOptions
 // Bounded adaptive workers release distinct slot generations independently.
 // No legacy row deletion queue is reachable from the runtime.
 func runNativeSlotReclaim(ctx context.Context,o LiveOptions,opts relationalDispatchOptions,limit int,timeout time.Duration,open reclaimConnectionFactory,report func(slotLabReclaimProgress))error{
- if ctx==nil||open==nil||o.Side!="reclaim"||o.Authorization!=CloneWriteAuthorization||!o.Relational||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid native reclamation scheduler")}
+ if ctx==nil||open==nil||o.Side!="reclaim"||o.Authorization!=CloneWriteAuthorization||!o.validRoster()||limit<1||limit>10000||timeout<=0||timeout>5*time.Minute||o.PollInterval<time.Second||o.PollInterval>time.Minute{return errors.New("invalid native reclamation scheduler")}
  if e:=sensoringest.CheckCorrelationPublicationRoots(opts.ReadyRoot,opts.BRoot,opts.CRoot,opts.Contract);e!=nil{return e}
  minWorkers,maxWorkers,valid:=liveWorkerBounds(o)
  if !valid||maxWorkers>4{return errors.New("native reclamation requires 1 to 4 workers")}

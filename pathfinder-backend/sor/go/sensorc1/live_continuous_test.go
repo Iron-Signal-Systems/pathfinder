@@ -31,22 +31,22 @@ func TestRetainedContinuousDiscoveryDoesNotDrainOrDuplicate(t *testing.T){
  dir:=filepath.Join(t.TempDir(),"ready")
  if e:=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
  if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
- store,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
  observation:=v5.New()
  observation.SensorID=sensorID
  observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
  observation.Observed.Network.Protocol="tcp"
- raw,e:=v6.Encode(observation);if e!=nil{t.Fatal(e)}
+ raw,e:=retainedFixtureV7(observation);if e!=nil{t.Fatal(e)}
  preserve:=func(id string)string{
-  batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:id,Payload:append(append([]byte{},raw...),'\n')}
-  if _,e:=store.Preserve(batch);e!=nil{t.Fatal(e)}
+  batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:id,Payload:append(append([]byte{},raw...),'\n')}
+  if _,e:=preserveRetainedObservationFixture(context.Background(),store,batch);e!=nil{t.Fatal(e)}
   k,e:=sensoringest.ReadyKey(sensorID,batch.Stream,id);if e!=nil{t.Fatal(e)}
   return k
  }
  first:=preserve("continuous-slow")
  stateDir:=t.TempDir()
  if e=os.Chmod(stateDir,0700);e!=nil{t.Fatal(e)}
- o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Relational:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
  pctx,stop:=context.WithCancelCause(ctx);defer stop(context.Canceled)
  pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),2)}
@@ -100,19 +100,19 @@ func TestRetainedContinuousNativeCandidateGate(t *testing.T){
  dir:=filepath.Join(t.TempDir(),"ready")
  if e:=os.Mkdir(dir,0750);e!=nil{t.Fatal(e)}
  if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
- store,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV7(dir);if e!=nil{t.Fatal(e)}
  observation:=v5.New()
  observation.SensorID=sensorID
  observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
  observation.Observed.Network.Protocol="tcp"
- raw,e:=v6.Encode(observation);if e!=nil{t.Fatal(e)}
- batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"native-eligible-gate",Payload:append(raw,'\n')}
- if _,e=store.Preserve(batch);e!=nil{t.Fatal(e)}
+ raw,e:=retainedFixtureV7(observation);if e!=nil{t.Fatal(e)}
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"native-eligible-gate",Payload:append(raw,'\n')}
+ if _,e=preserveRetainedObservationFixture(context.Background(),store,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  broot:=filepath.Join(t.TempDir(),"b")
  if e=os.Mkdir(broot,0750);e!=nil{t.Fatal(e)}
  if e=os.Chmod(broot,0750);e!=nil{t.Fatal(e)}
- o:=LiveOptions{Side:"b",Directory:dir,StateDir:t.TempDir(),Relational:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ o:=LiveOptions{Side:"b",Directory:dir,StateDir:t.TempDir(),Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
  opts:=relationalDispatchOptions{BRoot:broot}
  check:=func(want bool){t.Helper();got,e:=nativeCandidateEligible(o,opts,key);if e!=nil||got!=want{t.Fatal(got,want,e)}}
  check(true)
@@ -149,7 +149,7 @@ func TestRetainedContinuousFailureReleasesOwnershipWithoutCheckpoint(t *testing.
  batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"continuous-retry-failed-original",Payload:append(raw,'\n')}
  if _,e=preserveRetainedObservationFixture(ctx,store,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
- o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Relational:true,V7Admission:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
  failedCtx,failedCancel:=context.WithCancelCause(ctx);defer failedCancel(context.Canceled)
  failedPool:=&livePool{ctx:failedCtx,cancel:failedCancel,jobs:make(chan func(liveWorker),1)}
  state:=&liveContinuousState{}
@@ -198,7 +198,7 @@ func TestRetainedContinuousBoundedAdmissionCancellation(t *testing.T){
   key,x:=sensoringest.ReadyKey(sensorID,batch.Stream,wire);if x!=nil{t.Fatal(x)}
   keys=append(keys,key)
  }
- o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Relational:true,V7Admission:true,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
  pctx,stop:=context.WithCancelCause(ctx);defer stop(context.Canceled)
  pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),1)}
  state:=&liveContinuousState{}
@@ -228,4 +228,33 @@ func TestRetainedContinuousBoundedAdmissionCancellation(t *testing.T){
   if _,e=os.Stat(filepath.Join(stateDir,key+".done"));!os.IsNotExist(e){t.Fatal("canceled original checkpoint",e)}
   if _,e=sensoringest.ReadReadyReceipt(dir,key);e!=nil{t.Fatal("canceled original lost custody",e)}
  }
+}
+
+
+// An old V6 receipt can exist in a disposable custody fixture. It must not
+// reach any retained stage worker or produce a successful checkpoint.
+func TestRetainedContinuousRejectsV6BeforeWorker(t *testing.T){
+ dir,stateDir:=t.TempDir(),t.TempDir()
+ if e:=os.Chmod(dir,0750);e!=nil{t.Fatal(e)}
+ if e:=os.Chmod(stateDir,0700);e!=nil{t.Fatal(e)}
+ store,e:=sensoringest.OpenReadyCustodyV6(dir);if e!=nil{t.Fatal(e)}
+ observation:=v5.New();observation.SensorID=sensorID
+ observation.ObservedAt=time.Unix(1796390400,123456789).UTC()
+ observation.Observed.Network.Protocol="tcp"
+ raw,e:=v6.Encode(observation);if e!=nil{t.Fatal(e)}
+ batch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"retained-v6-refusal",Payload:append(raw,'\n')}
+ if _,e=store.Preserve(batch);e!=nil{t.Fatal(e)}
+ key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ pctx,stop:=context.WithCancelCause(ctx);defer stop(context.Canceled)
+ pool:=&livePool{ctx:pctx,cancel:stop,jobs:make(chan func(liveWorker),1)}
+ state:=&liveContinuousState{}
+ o:=LiveOptions{Side:"a",Directory:dir,StateDir:stateDir,Sensor:LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}}
+ if _,e=liveScanKeysMode(o,pool,[]string{key},false,state);e!=nil||len(pool.jobs)!=1{t.Fatal("discovery",e)}
+ worker:=&continuousTestWorker{entered:make(chan string,1)}
+ (<-pool.jobs)(worker)
+ if e=context.Cause(pctx);e==nil||!strings.Contains(e.Error(),"retained observations require V7"){t.Fatal("V6 not refused",e)}
+ if state.owned(key)||len(worker.entered)!=0||pool.records.Load()!=0||pool.units.Load()!=0{t.Fatal("unsupported source reached worker or reported success")}
+ if _,e=os.Stat(filepath.Join(stateDir,key+".done"));!os.IsNotExist(e){t.Fatal("unsupported source received checkpoint",e)}
+ if _,e=sensoringest.ReadReadyReceipt(dir,key);e!=nil{t.Fatal("rejected original lost custody",e)}
 }

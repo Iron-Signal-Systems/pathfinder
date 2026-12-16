@@ -125,29 +125,31 @@ func processWirelessLateA(ctx context.Context,c *pgx.Conn,dir,key string,sensor 
  case "bluetooth_le":return commitWirelessMixed[w.LEFacts](ctx,c,dir,key,sensor)
  };return 0,false,sensoringest.ErrUnsupported
 }
-func processWirelessLateB(ctx context.Context,c *pgx.Conn,o LiveOptions,key string,r sensoringest.ReadyReceipt)(bool,error){
- id:=sensorsor.ID("receiver-live-batch-v1",o.Sensor.SensorUUID,string(r.Stream),r.BatchID)
- if o.MixedAdmission{
-  pin,ok,e:=readMixedPin(ctx,c,id);if e!=nil{return false,e}
-  if ok{
+type liveMixedOutcome struct{Retained int}
+func(e *liveMixedOutcome)Error()string{return "C1 live: mixed original retained subset complete"}
+var errLiveExpiredDisposition=errors.New("C1 live: original independently verified as expired, not indexed")
+
+func processWirelessLateB(ctx context.Context,c *pgx.Conn,dir,proofRoot,key string,sensor LiveSensor,r sensoringest.ReadyReceipt)(bool,error){
+ id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(r.Stream),r.BatchID)
+ pin,ok,e:=readMixedPin(ctx,c,id);if e!=nil{return false,e}
+ if ok{
    var d sensoringest.MixedDisposition
    switch string(r.Stream){
-   case "wifi":d,e=verifyWirelessMixed[w.WiFiFacts](ctx,c,o.Directory,key,o.Sensor,pin)
-   case "bluetooth_classic":d,e=verifyWirelessMixed[w.ClassicFacts](ctx,c,o.Directory,key,o.Sensor,pin)
-   case "bluetooth_le":d,e=verifyWirelessMixed[w.LEFacts](ctx,c,o.Directory,key,o.Sensor,pin)
+   case "wifi":d,e=verifyWirelessMixed[w.WiFiFacts](ctx,c,dir,key,sensor,pin)
+   case "bluetooth_classic":d,e=verifyWirelessMixed[w.ClassicFacts](ctx,c,dir,key,sensor,pin)
+   case "bluetooth_le":d,e=verifyWirelessMixed[w.LEFacts](ctx,c,dir,key,sensor,pin)
    }
-   if e!=nil{return false,e};if e=sensoringest.PublishMixedProof(o.VerificationRoot,key,r,d);e!=nil{return false,e}
+   if e!=nil{return false,e};if e=sensoringest.PublishMixedProof(proofRoot,key,r,d);e!=nil{return false,e}
    return false,&liveMixedOutcome{Retained:pin.Retained}
-  }
  }
- done,e:=processWirelessB(ctx,c,o.Directory,key,o.Sensor,r);if e!=nil||done||!o.ExpirationDisposition{return done,e}
+ done,e:=processWirelessB(ctx,c,dir,key,sensor,r);if e!=nil||done{return done,e}
  var expired bool
  switch string(r.Stream){
- case "wifi":expired,e=expireWirelessUnadmitted[w.WiFiFacts](ctx,c,o.Directory,key,o.Sensor)
- case "bluetooth_classic":expired,e=expireWirelessUnadmitted[w.ClassicFacts](ctx,c,o.Directory,key,o.Sensor)
- case "bluetooth_le":expired,e=expireWirelessUnadmitted[w.LEFacts](ctx,c,o.Directory,key,o.Sensor)
+ case "wifi":expired,e=expireWirelessUnadmitted[w.WiFiFacts](ctx,c,dir,key,sensor)
+ case "bluetooth_classic":expired,e=expireWirelessUnadmitted[w.ClassicFacts](ctx,c,dir,key,sensor)
+ case "bluetooth_le":expired,e=expireWirelessUnadmitted[w.LEFacts](ctx,c,dir,key,sensor)
  }
  if e!=nil||!expired{return false,e}
- if e=sensoringest.PublishExpirationProof(o.VerificationRoot,key,r);e!=nil{return false,e}
+ if e=sensoringest.PublishExpirationProof(proofRoot,key,r);e!=nil{return false,e}
  return false,errLiveExpiredDisposition
 }

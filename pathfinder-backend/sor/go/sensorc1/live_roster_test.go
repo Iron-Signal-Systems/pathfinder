@@ -8,7 +8,7 @@ import (
 func TestLiveRoster(t *testing.T){
  gateway:=LiveSensor{SensorID:"Gateway",SensorUUID:"00000000-0000-0000-0000-000000000001"}
  pi:=LiveSensor{SensorID:"Pi",SensorUUID:"00000000-0000-0000-0000-000000000002"}
- o:=LiveOptions{Side:"a",Relational:true,Sensors:[]LiveSensor{gateway,pi}}
+ o:=LiveOptions{Side:"a",Sensors:[]LiveSensor{gateway,pi}}
  if !o.validRoster(){t.Fatal("valid roster refused")}
  if got,ok:=o.sensorFor("Pi");!ok||got!=pi{t.Fatal("wrong sensor",got,ok)}
  if _,ok:=o.sensorFor("Unknown");ok{t.Fatal("unregistered sensor selected")}

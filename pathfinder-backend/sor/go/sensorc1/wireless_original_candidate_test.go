@@ -110,7 +110,7 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if done,e:=processWirelessB(ctx,c,root,k,sensor,receipt);e!=nil||!done{t.Fatal(done,e)}
  if _,e=c.Exec(ctx,"UPDATE pathfinder.sensor_wifi_observation SET report_count=1");e==nil{t.Fatal("B gained write privilege")}
  exec("RESET ROLE")
- if e=publishLiveProof(LiveOptions{WirelessAdmission:true,Side:"b",VerificationRoot:proof},k,receipt);e!=nil{t.Fatal(e)}
+ if e=sensoringest.PublishWirelessCandidateVerificationProof(proof,k,receipt);e!=nil{t.Fatal(e)}
  if n,e:=receiver.ReapVerified(proof);e!=nil||n!=1{t.Fatal(n,e)}
  // Complete the four-member historical day (no historical recreation
  // in the normal provisioner). The other source streams are empty.
@@ -153,7 +153,6 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  current:=r;current.WindowStartNS=day.UnixNano();current.FirstNS=current.WindowStartNS+1;current.LastNS=current.FirstNS+1;current.Count=17
  mixed:=append(encode(current),encode(old)...);current.Count=23;mixed=append(mixed,encode(current)...)
  mk,mr:=persist("mixed-original",mixed,3)
- opts:=LiveOptions{Directory:sharedDir,Sensor:sensor,Relational:true,V7Admission:true,WirelessAdmission:true,MixedAdmission:true}
  exec("SET ROLE pf_wireless_test_a")
  // The remaining isolated late-wireless transaction fixture exercises
  // normal admission refusal followed by the explicit mixed transaction.
@@ -165,9 +164,8 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  }
  exec("RESET ROLE")
  if e=c.QueryRow(ctx,"SELECT count(*) FROM pathfinder.sensor_wifi_observation WHERE source_ordinal IN (1,3)").Scan(&obs);e!=nil||obs!=2{t.Fatal(obs,e)}
- opts.Side="b";opts.VerificationRoot=sharedProof;opts.ExpirationDisposition=true
  exec("SET ROLE pf_wireless_test_b")
- done,e:=processWirelessLateB(ctx,c,opts,mk,mr);var mo *liveMixedOutcome
+ done,e:=processWirelessLateB(ctx,c,sharedDir,sharedProof,mk,sensor,mr);var mo *liveMixedOutcome
  if done||!errors.As(e,&mo)||mo.Retained!=2{t.Fatal(done,e)}
  exec("RESET ROLE")
  if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
@@ -182,7 +180,7 @@ func TestWirelessWholeOriginalCandidate(t *testing.T){
  if n,ok,x:=processWirelessLateA(ctx,c,sharedDir,ek,sensor,er);x!=nil||ok||n!=0{t.Fatal("expired original entered mixed transaction",n,ok,x)}
  exec("RESET ROLE")
  exec("SET ROLE pf_wireless_test_b")
- if done,e=processWirelessLateB(ctx,c,opts,ek,er);done||!errors.Is(e,errLiveExpiredDisposition){t.Fatal("expired B",done,e)}
+ if done,e=processWirelessLateB(ctx,c,sharedDir,sharedProof,ek,sensor,er);done||!errors.Is(e,errLiveExpiredDisposition){t.Fatal("expired B",done,e)}
  exec("RESET ROLE")
  if n,e:=shared.ReapVerified(sharedProof);e!=nil||n!=1{t.Fatal(n,e)}
  if ok,e:=sensoringest.ReadExpiredDisposition(sharedDir,ek,er);e!=nil||!ok{t.Fatal(ok,e)}
