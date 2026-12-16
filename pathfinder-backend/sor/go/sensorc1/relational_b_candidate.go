@@ -18,7 +18,6 @@ import(
 // checks are once per worker; DDL/privilege changes require stopped workers.
 type relationalBStage struct{
  conn *pgx.Conn
- comparer *LocalPGVerifier
  schema map[string][]string
  types map[string][]uint32
 }
@@ -42,7 +41,7 @@ func prepareRelationalBStage(ctx context.Context,conn *pgx.Conn)(*relationalBSta
  if e=conn.QueryRow(ctx,`SELECT bool_and(has_table_privilege(current_user,'pathfinder_a_stage.'||n,'SELECT'))
  FROM unnest($1::text[]) n`,tables).Scan(&all);e!=nil{return nil,e}
  if !all{return nil,errors.New("B staging SELECT denied")}
- return &relationalBStage{conn:conn,comparer:&LocalPGVerifier{conn:conn,role:role,relational:true},schema:schema,types:types},nil
+ return &relationalBStage{conn:conn,schema:schema,types:types},nil
 }
 
 // Check exact original metadata from B's independent source traversal,
@@ -119,7 +118,7 @@ func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor 
     cursors[name]=cursor
    }
    rows,x:=tx.Query(ctx,fmt.Sprintf("FETCH FORWARD %d FROM %s",n,cursor),pgx.QueryResultFormats{pgtype.BinaryFormatCode});if x!=nil{return x}
-   x=v.comparer.compareTableRowsWithContract(rows,table,name,n,v.types[name],v.schema[name]);rows.Close();if x!=nil{return x}
+   x=compareLocalTableRowsWithContract(v.conn,true,rows,table,name,n,v.types[name],v.schema[name]);rows.Close();if x!=nil{return x}
   }
   next+=p.Count;return nil
  })
@@ -133,7 +132,7 @@ func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor 
   q:=queries[name]+" LIMIT 1"
   if cursor:=cursors[name];cursor!=""{q="FETCH FORWARD 1 FROM "+cursor}
   rows,x:=tx.Query(ctx,q,pgx.QueryResultFormats{pgtype.BinaryFormatCode});if x!=nil{return zero,x}
-  x=v.comparer.compareTableRowsWithContract(rows,nil,name,0,v.types[name],v.schema[name]);rows.Close();if x!=nil{return zero,x}
+  x=compareLocalTableRowsWithContract(v.conn,true,rows,nil,name,0,v.types[name],v.schema[name]);rows.Close();if x!=nil{return zero,x}
  }
  if e=tx.Commit(ctx);e!=nil{return zero,e}
  return meta,nil
