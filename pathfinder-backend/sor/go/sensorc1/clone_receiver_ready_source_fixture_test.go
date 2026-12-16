@@ -1,9 +1,9 @@
 // Finite roster-based READY projection helpers for remaining isolated SQL tests only.
 package sensorc1
 
-// C1 consumes only receiver-published raw READY objects. Historical
-// roster metadata preserves original segment identities for this finite
-// development run; it is not the authority for receiver timestamps.
+// This fixture constructs the one direct V6 PostgreSQL regression plan.
+// Receiver READY custody remains the authority for the original timestamp;
+// the synthetic roster describes only the fixture identity.
 import (
     "errors"
     "path/filepath"
@@ -12,6 +12,17 @@ import (
     "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
+// These descriptors belong only to the isolated direct SQL fixture.
+// They do not contain scheduler state or carry completion authority.
+type localReadyBatch struct{
+    LocalFrozenBatch
+    start int64
+}
+type localReadySegment struct{
+    LocalFrozenSegment
+    stream sensoringest.Stream
+    id,version,receiverDir string
+}
 type receiverReadyOriginal struct{
     segment *localReadySegment
     batch localReadyBatch
