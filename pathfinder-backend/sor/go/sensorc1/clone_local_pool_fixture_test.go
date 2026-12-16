@@ -1,3 +1,4 @@
+// Finite development processing retained exclusively for regression coverage.
 package sensorc1
 
 // One-jail C1 bounded family dispatcher. All work stays in the SoR process;

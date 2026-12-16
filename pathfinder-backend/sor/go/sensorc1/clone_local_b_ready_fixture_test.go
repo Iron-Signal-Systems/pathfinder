@@ -1,3 +1,4 @@
+// Finite development processing retained exclusively for regression coverage.
 package sensorc1
 
 // Commit-ready relational B, modeled on FI's receiver-authenticated C1.

@@ -1,3 +1,4 @@
+// Finite development processing retained exclusively for regression coverage.
 package sensorc1
 
 // Independent local B runner. This must execute in a separate OS process

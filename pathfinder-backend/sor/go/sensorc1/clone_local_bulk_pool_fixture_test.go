@@ -1,3 +1,4 @@
+// Finite development processing retained exclusively for regression coverage.
 package sensorc1
 
 // The bulk dispatcher owns one global evidence budget. Open groups,

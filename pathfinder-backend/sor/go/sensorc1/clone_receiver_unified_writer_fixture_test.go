@@ -1,3 +1,4 @@
+// Finite development processing retained exclusively for regression coverage.
 package sensorc1
 
 // READY A assigns only original identities. A worker owns preparation,
