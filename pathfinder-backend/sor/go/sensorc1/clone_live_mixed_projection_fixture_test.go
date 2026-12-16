@@ -1,3 +1,4 @@
+// Isolated direct-table SQL regression fixture; not part of retained services.
 package sensorc1
 
 import (
