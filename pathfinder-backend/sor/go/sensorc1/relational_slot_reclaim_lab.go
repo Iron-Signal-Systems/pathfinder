@@ -39,16 +39,12 @@ func authorizeSlotLab(ctx context.Context,tx pgx.Tx,opts relationalDispatchOptio
 // holding member authorization locks. No service activation yet.
 type slotLabReclaimProgress struct{Examined,Authorized,Deferred,Slots,Records int64}
 type slotLabReclaimCursor struct{At time.Time;Batch string}
-func reclaimSlotLabPass(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,limit int)(slotLabReclaimProgress,error){
- return reclaimSlotLabPage(ctx,conn,o,opts,&slotLabReclaimCursor{},limit)
-}
-// Retain the cursor across passes. Missing proof on an early page
-// cannot prevent later committed originals from being considered.
-// The durable authorization ledger remains the restart checkpoint.
-func reclaimSlotLabPage(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,cursor *slotLabReclaimCursor,limit int)(slotLabReclaimProgress,error){
- return reclaimSlotLabPageDispatch(ctx,conn,o,opts,cursor,limit,nil)
-}
+// The discovery session authorizes members and submits sealed generations
+// to the existing bounded release pool. It never releases a generation
+// itself. The cursor advances across missing proof and is reset at sweep
+// end; the committed authorization ledger is the restart authority.
 func reclaimSlotLabPageDispatch(ctx context.Context,conn *pgx.Conn,o LiveOptions,opts relationalDispatchOptions,cursor *slotLabReclaimCursor,limit int,schedule func(int,int64)error)(p slotLabReclaimProgress,err error){
+ if schedule==nil{return p,errors.New("native reclamation requires a release scheduler")}
  if ctx==nil||conn==nil||cursor==nil||limit<1||limit>10000||!o.validRoster(){return p,errors.New("invalid native reclaim pass")}
  at,batch:=cursor.At,cursor.Batch
  if at.IsZero(){at=time.Unix(0,0).UTC();batch="00000000-0000-0000-0000-000000000000"}
@@ -90,11 +86,7 @@ func reclaimSlotLabPageDispatch(ctx context.Context,conn *pgx.Conn,o LiveOptions
  for rows.Next(){var i item;if e=rows.Scan(&i.slot,&i.gen);e!=nil{rows.Close();return p,e};slots=append(slots,i)}
  e=rows.Err();rows.Close();if e!=nil{return p,e}
  for _,i:=range slots{
-  if schedule!=nil{if e=schedule(i.slot,i.gen);e!=nil{return p,e};continue}
-  var n int64
-  if e=conn.QueryRow(ctx,"SELECT pathfinder_slot_lab.reclaim($1,$2)",i.slot,i.gen).Scan(&n);e!=nil{return p,e}
-  if n<1{return p,errors.New("invalid native reclaimed count")}
-  p.Slots++;p.Records+=n
+  if e=schedule(i.slot,i.gen);e!=nil{return p,e}
  }
  return p,nil
 }

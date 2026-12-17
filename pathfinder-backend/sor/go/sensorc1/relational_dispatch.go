@@ -21,16 +21,15 @@ type relationalDispatchOptions struct{
  ReadyRoot,BRoot,CRoot,Contract string
  MaxRecords,MaxBytes,WirelessRecords int
 }
-// Candidate dispatch is single-owner and single-stage. Queue admission
-// must come from the existing discovery/worker scheduler. No new polling
-// loop, cross-stage database connection, or automatic live activation.
+// A/B/C READY dispatch owns exactly one stage connection. Reclamation
+// is not a READY stage: its separate controller schedules authorized
+// slot generations rather than individual originals.
 type relationalDispatch struct{
  role relationalStageRole
  opts relationalDispatchOptions
  a *relationalAStage
  b *relationalBStage
  c *relationalCStage
- reclaim *relationalAReclaimer
  // Candidate-only routing; no production config activation yet.
  slotRouting bool
 }
@@ -40,13 +39,12 @@ func(d *relationalDispatch)validate()error{
  o:=d.opts
  if o.MaxRecords<1||o.MaxRecords>liveProjectionRecords||o.MaxBytes<1||o.MaxBytes>liveProjectionSourceBytes||o.WirelessRecords<1||o.WirelessRecords>ws.MaxRecords{return errors.New("invalid dispatch limits")}
  owners:=0
- for _,present:=range []bool{d.a!=nil,d.b!=nil,d.c!=nil,d.reclaim!=nil}{if present{owners++}}
+ for _,present:=range []bool{d.a!=nil,d.b!=nil,d.c!=nil}{if present{owners++}}
  if owners!=1{return errors.New("exactly one stage owner required")}
  switch d.role{
  case relationalRoleA:if d.a==nil{return errors.New("A owner required")}
  case relationalRoleB:if d.b==nil{return errors.New("B owner required")}
  case relationalRoleC:if d.c==nil{return errors.New("C owner required")}
- case relationalRoleReclaim:if d.reclaim==nil{return errors.New("reclaimer required")}
  default:return errors.New("unknown relational stage")
  }
  return sensoringest.CheckCorrelationPublicationRoots(o.ReadyRoot,o.BRoot,o.CRoot,o.Contract)
@@ -61,7 +59,7 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
  if e:=d.validate();e!=nil{return zero,e}
  o:=d.opts
  var meta sensoringest.ReadyReceipt;var e error
- if d.role==relationalRoleReclaim||d.role==relationalRoleB{meta,e=readReclaimReceipt(o.ReadyRoot,key)}else{meta,e=sensoringest.ReadReadyReceipt(o.ReadyRoot,key)}
+ if d.role==relationalRoleB{meta,e=readReclaimReceipt(o.ReadyRoot,key)}else{meta,e=sensoringest.ReadReadyReceipt(o.ReadyRoot,key)}
  if e!=nil{return zero,e}
  if meta.SensorID!=sensor.SensorID||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("dispatch sensor identity mismatch")}
  switch d.role{
@@ -121,9 +119,6 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
   }
   result,e:=d.c.commitAndPublish(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
   if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
- case relationalRoleReclaim:
-  result,e:=d.reclaim.reclaim(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
-  if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Removed,Replay:result.Replay},nil
  }
  return zero,fmt.Errorf("unmapped dispatch role %s",d.role)
 }

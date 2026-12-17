@@ -60,7 +60,6 @@ func(d *relationalDispatch)connection()*pgx.Conn{
  case relationalRoleA:if d.a!=nil{return d.a.conn}
  case relationalRoleB:if d.b!=nil{return d.b.conn}
  case relationalRoleC:if d.c!=nil{return d.c.conn}
- case relationalRoleReclaim:if d.reclaim!=nil{return d.reclaim.conn}
  }
  return nil
 }
