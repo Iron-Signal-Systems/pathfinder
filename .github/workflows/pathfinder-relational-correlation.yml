@@ -79,6 +79,8 @@ jobs:
           pg -1 -f - < pathfinder-backend/sor/sql/relational-retained-admission.sql
           pg -1 -f - < pathfinder-backend/sor/sql/relational-wifi-cache-read.sql
           pg -f - < pathfinder-backend/dev/deploy/c220/retained-preflight.sql
+          # The base schema alone must refuse native service startup.
+          (cd pathfinder-backend/sor/go && PF_NATIVE_SCHEMA_ABSENT=1 PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRetainedNativeSchemaRequiredPostgres$')
           # Lab only: roll back all slot DDL and synthetic fixture evidence.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; sed "s/'retention-test-001','6'/'retention-test-001','7'/" pathfinder-backend/sor/sql/retention-copy-test.sql; cat pathfinder-backend/sor/sql/relational-a-slot-prototype-test.sql; echo 'ROLLBACK;'; } | pg -f -
           pg -Atc "SELECT to_regnamespace('pathfinder_slot_lab') IS NULL" | grep -qx t
@@ -93,6 +95,8 @@ jobs:
           # for lifecycle tests. The gate itself must never mutate state.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-slot-prototype.sql; echo 'COMMIT;'; } | pg -v PF_SLOT_UPGRADE=I_APPROVE_ADDITIVE_PATHFINDER_SLOTS -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f -
           pg -v PF_SLOT_DB_OID="$oid" -v PF_SLOT_CONTRACT="$contract" -f - < pathfinder-backend/dev/deploy/c220/retained-slot-upgrade-preflight.sql
+          # The exact same runtime prerequisite accepts the provisioned schema.
+          (cd pathfinder-backend/sor/go && PF_A_STAGE_DSN=postgres://postgres:fixture-only@127.0.0.1:55432/pathfinder_c1_clone?sslmode=disable go test -count=1 -v ./sensorc1 -run '^TestRetainedNativeSchemaRequiredPostgres$')
           # Keep the 16-slot schema installed; runtime fixtures disable
           # free slots explicitly before testing capacity activation.
           { echo 'BEGIN;'; cat pathfinder-backend/sor/sql/relational-a-wireless-stage-test.sql; echo 'ROLLBACK;'; } | pg -f -

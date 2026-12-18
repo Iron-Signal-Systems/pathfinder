@@ -2,14 +2,21 @@ package sensorc1
 
 import (
  "context"
+ "os"
  "testing"
 
  "github.com/jackc/pgx/v5"
 )
 
-func TestRetainedReclamationRejectsLegacyMode(t *testing.T){
- e:=RunRetainedStage(context.Background(),RetainedStageOptions{Live:LiveOptions{Side:"reclaim"}})
- if e==nil||e.Error()!="retained reclamation requires native slots; legacy row reclamation is disabled"{t.Fatal("legacy reclamation must fail before opening any connection",e)}
+// CI runs this read-only assertion before and after native provisioning.
+func TestRetainedNativeSchemaRequiredPostgres(t *testing.T){
+ dsn:=os.Getenv("PF_A_STAGE_DSN");if dsn==""{t.Skip("disposable PostgreSQL fixture required")}
+ ctx:=context.Background()
+ conn,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer conn.Close(ctx)
+ e=requireNativeSlotSchema(ctx,conn)
+ if os.Getenv("PF_NATIVE_SCHEMA_ABSENT")=="1"{
+  if e==nil||e.Error()!="native staging schema required on every retained service"{t.Fatal("missing native schema did not fail closed",e)}
+ }else if e!=nil{t.Fatal(e)}
 }
 
 // Reclaim has its own scheduler, and cannot enter the A/B/C original

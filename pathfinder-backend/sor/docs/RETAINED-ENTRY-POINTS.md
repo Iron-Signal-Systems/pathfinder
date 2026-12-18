@@ -9,7 +9,7 @@ Scope: source-derived review of the retained stage and maintenance command bound
 | [stage main](../go/cmd/sensor-retained-stage/main.go) | A/B/C/reclaim rc scripts or explicit operator invocation | rootconfig.Read, ParseRetainedStageConfig, RunRetainedStage | Parses flags; log callbacks; service cancellation; rejected startup exits 2; runtime error exits 1 |
 | [rootconfig.Read](../go/internal/rootconfig/read.go) | Stage main and maintenance run | filepath, os.Open, descriptor Stat, io.LimitReader | Reads root-owned regular file, 1–16384 bytes; rejects changed symlink path, noncanonical path, group/world write; no writes |
 | [ParseRetainedStageConfig](../go/sensorc1/relational_runtime_config.go) | stage main | JSON duplicate-key scan, typed decoder, worker/roster/bounds validation | Pure parse, explicit role/authorization, no DB access; rejects duplicate keys at all depths, unknown keys, trailing values, overlapping custody/proof roots |
-| [RunRetainedStage](../go/sensorc1/relational_runtime.go) | stage main | retainedRuntimeConnection, checkSlotRuntimeMode, liveRegister, runNativeSlotReclaim or runRelationalLive | Selects role; reclaim requires native slots; opens role-specific connections and verifies identity; no proof inferred from progress |
+| [RunRetainedStage](../go/sensorc1/relational_runtime.go) | stage main | retainedRuntimeConnection, requireNativeSlotSchema, liveRegister, runNativeSlotReclaim or runRelationalLive | Selects role; every stage requires native slots; opens role-specific connections and verifies identity; no proof inferred from progress |
 | retainedRuntimeConnection | RunRetainedStage connection factories | pgx.ParseConfig, ConnectConfig, checkRetainedRuntimeRole | Local Unix socket port 5432; exact clone and dedicated role, synchronous_commit on; B read-only; close on failed authority check |
 | checkRetainedRuntimeRole | retainedRuntimeConnection | PostgreSQL session and catalog query | Reject superuser/role creation/DB creation/replication/bypass-RLS, disallowed database CONNECT, schema CREATE and cross-role membership; B-specific checks also occur in prepareRelationalBStage |
 | [maintenance main/run](../go/cmd/sensor-retained-maintenance/main.go) | retained maintenance rc script | rootconfig.Read, ParseRetainedRuntime, OpenRetainedMaintenance, RunRetainedSchedule | Separate connection, cancellation and progress; failure exits 1 |
@@ -30,13 +30,15 @@ flowchart TD
  P --> R
  R --> X["RunRetainedStage"]
  X --> C["retainedRuntimeConnection: validate role and session"]
- C --> A{"Role"}
+ C --> N["requireNativeSlotSchema"]
+ N --> A{"Role"}
  A -->|A/B/C| D["runRelationalLive"]
  A -->|reclaim| E["Require native slots; register DB; runNativeSlotReclaim"]
  F -. invalid .-> H["Exit 2"]
  V -. invalid .-> H
  P -. invalid .-> H
- C -. refused .-> I["Exit 1"]
+ C -. refused .-> I
+ N -. refused .-> I["Exit 1"]
  D -. runtime failure .-> I
  E -. runtime failure .-> I
 ```
@@ -75,7 +77,7 @@ flowchart TD
 | poll / reclaim_timeout | Go duration string | Poll 1s–1m; reclaim timeout >0–5m |
 | projection_records / projection_bytes / wireless_records | integer count / bytes / count | Positive bounded projection windows; caps in liveProjectionRecords, liveProjectionSourceBytes and wirelesssor.MaxRecords |
 | reclaim_limit | integer originals | 1–10000 examined per pass |
-| slot_mode | boolean | Required for native reclaim. Current example files must be reviewed before use; do not infer active configuration from examples |
+| slot_mode | boolean | Required true for all four stage JSON files; installation assertion only, never a storage-mode selector |
 | maintenance retention | typed Policy JSON | Configurable cutoff and separately enabled expiration |
 | fast/warm/cold_tablespace | PostgreSQL identifiers | Distinct configured storage placement; CREATE privilege required |
 | ahead_days | integer days | 0–14 future provisioning horizon |

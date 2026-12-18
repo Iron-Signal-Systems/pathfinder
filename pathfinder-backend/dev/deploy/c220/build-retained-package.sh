@@ -19,7 +19,8 @@ for name in sensor-receiver sensor-retained-stage sensor-retained-maintenance; d
 done
 for name in 0008-sensor-observation-sor.sql 0009-sensor-batch-replay-indexes.sql 0010-sensor-wire-v6.sql 0011-sensor-relational-only.sql 0012-sensor-ingest-indexes.sql 0013-sensor-large-managed-batches.sql 0015-sensor-control-protocol-evidence.sql 0016-sensor-dhcp-v6-evidence.sql; do cp "pathfinder-backend/platform/go/cmd/pathfinder/migrations/$name" "$out/sql/"; done
 for name in retention-admission-fence.sql relational-a-stage.sql wireless-v1-stage.sql wireless-v1-retention-fence.sql relational-a-wireless-stage.sql relational-a-completion.sql relational-c-observation-storage.sql relational-c-v7.sql relational-c-individual.sql relational-c-wireless.sql relational-a-reclaim.sql relational-c-expiration.sql relational-c-dictionary-gc.sql relational-runtime-roles.sql relational-maintenance-role.sql relational-retained-admission.sql relational-wifi-cache-read.sql; do cp "pathfinder-backend/sor/sql/$name" "$out/sql/"; done
-# The populated upgrade is deliberately excluded from fresh SQL-ORDER.
+# Native provisioning follows the base SQL-ORDER. It requires separate
+# explicit identity pins and an operator-approved preflight; never autoapply.
 cp pathfinder-backend/sor/sql/relational-a-slot-prototype.sql "$out/sql/relational-a-slot-upgrade.sql"
 cp pathfinder-backend/dev/deploy/c220/retained-slot-upgrade-preflight.sql "$out/"
 cp pathfinder-backend/receiver/deploy/rc.d/pathfinder_retained_receiver "$out/rc.d/"

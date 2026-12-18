@@ -56,8 +56,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  // Exercise the actual live A worker's backpressure path. With every
  // empty slot temporarily disabled, reservation must roll back and
  // return deferred; the restricted manager activates one existing slot.
- if e=checkSlotRuntimeMode(ctx,ac,true);e!=nil{t.Fatal(e)}
- if e=checkSlotRuntimeMode(ctx,ac,false);e==nil{t.Fatal("legacy mode accepted installed slot schema")}
+ if e=requireNativeSlotSchema(ctx,ac);e!=nil{t.Fatal(e)}
  if _,e=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.slot SET enabled=false WHERE state='free'");e!=nil{t.Fatal(e)}
  defer func(){if _,x:=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.slot SET enabled=true WHERE state='free'");x!=nil{t.Error(x)}}()
  receipt,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}

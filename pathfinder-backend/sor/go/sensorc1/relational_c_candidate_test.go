@@ -57,6 +57,10 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleA,sensor,astate);p.Completed!=0||p.Records!=0{t.Fatal("A repeated scheduling",p)}
  if result,e:=da.process(ctx,key,sensor);e!=nil||!result.Replay{t.Fatal(result,e)}
  if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
+ if os.Getenv("PF_A_SLOT_LAB")=="1"{
+  meta,x:=sensoringest.ReadReadyReceipt(dir,key);if x!=nil{t.Fatal(x)}
+  if _,x=lookupSlotLab(ctx,conn,meta,sensor);x==nil||x.Error()!="committed original has no native slot membership"{t.Fatal("native dispatch admitted direct-table original",x)}
+ }
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleB,sensor,bstate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
  if e=c.publishCommitted(ctx,dir,root,croot,key,contract,sensor);e==nil{t.Fatal("C proof before commit")}
  if n,e:=custody.ReapVerified(root);e!=nil||n!=0{t.Fatal("B-only retirement",n,e)}

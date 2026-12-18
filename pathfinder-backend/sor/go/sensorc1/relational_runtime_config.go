@@ -28,6 +28,7 @@ type retainedStageConfig struct{
  Wireless *int `json:"wireless_records"`
  Reclaim *int `json:"reclaim_limit"`
  Timeout string `json:"reclaim_timeout"`
+ // Explicit operator assertion, not a runtime choice.
  SlotMode bool `json:"slot_mode"`
 }
 // Strict, explicit stage configuration. Parsing performs no filesystem
@@ -56,6 +57,7 @@ func ParseRetainedStageConfig(raw []byte,expectedSide,authorization string)(Reta
  dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
  if e:=dec.Decode(&c);e!=nil{return zero,e};if e:=dec.Decode(new(any));e!=io.EOF{return zero,errors.New("trailing retained config")}
  if c.Side!=expectedSide||c.Role==""||retainedRuntimeRoles[relationalStageRole(c.Side)]!=c.Role||!localDigest(c.Contract)||c.Min==nil||c.Max==nil||c.Records==nil||c.Bytes==nil||c.Wireless==nil||c.Reclaim==nil||len(c.Sensors)==0{return zero,errors.New("incomplete or mismatched retained stage config")}
+ if !c.SlotMode{return zero,errors.New("retained stage config requires slot_mode=true")}
  roots:=[]string{c.Ready,c.State,c.BRoot,c.CRoot}
  for i,p:=range roots{
   if !filepath.IsAbs(p)||filepath.Clean(p)!=p||p=="/"{return zero,errors.New("canonical retained root required")}
@@ -66,5 +68,5 @@ func ParseRetainedStageConfig(raw []byte,expectedSide,authorization string)(Reta
  l:=LiveOptions{Side:c.Side,Role:c.Role,Directory:c.Ready,StateDir:c.State,Socket:c.Socket,Authorization:authorization,MinWorkers:*c.Min,MaxWorkers:*c.Max,PollInterval:poll}
  for _,s:=range c.Sensors{l.Sensors=append(l.Sensors,LiveSensor{SensorID:s.Key,SensorUUID:s.UUID})}
  if _,_,ok:=liveWorkerBounds(l);!ok||!l.validRoster()||poll<time.Second||poll>time.Minute||timeout<=0||timeout>5*time.Minute||*c.Records<1||*c.Records>liveProjectionRecords||*c.Bytes<1||*c.Bytes>liveProjectionSourceBytes||*c.Wireless<1||*c.Wireless>ws.MaxRecords||*c.Reclaim<1||*c.Reclaim>10000{return zero,errors.New("invalid retained stage bounds")}
- return RetainedStageOptions{Live:l,BRoot:c.BRoot,CRoot:c.CRoot,Contract:c.Contract,MaxRecords:*c.Records,MaxBytes:*c.Bytes,WirelessRecords:*c.Wireless,ReclaimLimit:*c.Reclaim,ReclaimTimeout:timeout,SlotMode:c.SlotMode},nil
+ return RetainedStageOptions{Live:l,BRoot:c.BRoot,CRoot:c.CRoot,Contract:c.Contract,MaxRecords:*c.Records,MaxBytes:*c.Bytes,WirelessRecords:*c.Wireless,ReclaimLimit:*c.Reclaim,ReclaimTimeout:timeout},nil
 }

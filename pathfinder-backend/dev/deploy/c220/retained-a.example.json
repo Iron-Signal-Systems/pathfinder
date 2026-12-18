@@ -1,5 +1,6 @@
 {
   "side": "a",
+  "slot_mode": true,
   "role": "pf_retained_a",
   "ready_dir": "/mnt/pathfinder-retained-ready",
   "state_dir": "/var/db/pathfinder-retained/a",

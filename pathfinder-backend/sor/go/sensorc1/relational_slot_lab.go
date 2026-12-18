@@ -12,7 +12,7 @@ import (
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
 )
 
-// Internal candidate helpers only: no production config or activation.
+// Native stages use these bounded storage identifiers.
 // Identifiers derive from bounded numeric slots, never sensor data.
 func slotLabSchema(slot int,generation int64)(string,error){
  if slot<1||slot>32||generation<1{return "",errors.New("invalid slot generation")}
@@ -50,18 +50,17 @@ func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)
  return slotLabSchema(slot,generation)
 }
 
-// A durable assignment, not a caller-provided schema. No assignment
-// means legacy staging; an already released native original never routes
-// back to a reused slot.
+// A durable native assignment, not a caller-provided schema. A committed
+// original without native membership is not eligible for live processing;
+// an already released native original never routes to a reused slot.
 type slotLabAssignment struct{slot int;generation int64;released bool}
 func lookupSlotLab(ctx context.Context,conn *pgx.Conn,meta sensoringest.ReadyReceipt,sensor LiveSensor)(slotLabAssignment,error){
  var a slotLabAssignment
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return a,e}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(meta.Stream),meta.BatchID)
  var pin string;var count int64
- // Resolve the storage choice and A completion in ONE snapshot.
- // Missing A must defer rather than falling through to shared tables:
- // A could otherwise commit a native slot between these two reads.
+ // Resolve native membership and A completion in one snapshot.
+ // Missing A defers; missing membership for committed A fails closed.
  e=conn.QueryRow(ctx,`SELECT coalesce(m.slot_id,0),coalesce(m.generation,0),
  a.reclaimed_at IS NOT NULL,a.receipt_proof,a.source_records
  FROM pathfinder_a_stage.batch_completion a
@@ -70,7 +69,7 @@ func lookupSlotLab(ctx context.Context,conn *pgx.Conn,meta sensoringest.ReadyRec
  if errors.Is(e,pgx.ErrNoRows){return slotLabAssignment{},errLiveOriginalNotCommitted}
  if e!=nil{return slotLabAssignment{},e}
  if pin!=strings.TrimSuffix(string(proof),"\n")||count!=int64(meta.RecordCount){return slotLabAssignment{},errors.New("slot assignment receipt conflict")}
- if a.slot==0{return slotLabAssignment{},nil}
+ if a.slot==0{return slotLabAssignment{},errors.New("committed original has no native slot membership")}
  if _,e=slotLabSchema(a.slot,a.generation);e!=nil{return slotLabAssignment{},e}
  return a,nil
 }
@@ -82,9 +81,10 @@ func manageNativeSlots(ctx context.Context,conn *pgx.Conn,records,bytes int64)er
  if sealed>0||activated>0||blocked{fmt.Printf("PATHFINDER_RETAINED_SLOT_MANAGE sealed=%d activated=%d blocked=%t\n",sealed,activated,blocked)}
  return nil
 }
-func checkSlotRuntimeMode(ctx context.Context,conn *pgx.Conn,enabled bool)error{
+// Every independently opened runtime connection requires the native ledger.
+func requireNativeSlotSchema(ctx context.Context,conn *pgx.Conn)error{
  var present bool
  if e:=conn.QueryRow(ctx,"SELECT to_regnamespace('pathfinder_slot_lab') IS NOT NULL").Scan(&present);e!=nil{return e}
- if present!=enabled{return errors.New("slot mode must match installed staging schema on every retained service")}
+ if !present{return errors.New("native staging schema required on every retained service")}
  return nil
 }

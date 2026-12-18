@@ -1,5 +1,6 @@
 {
   "side": "reclaim",
+  "slot_mode": true,
   "role": "pf_retained_reclaim",
   "ready_dir": "/mnt/pathfinder-retained-ready",
   "state_dir": "/var/db/pathfinder-retained/reclaim",

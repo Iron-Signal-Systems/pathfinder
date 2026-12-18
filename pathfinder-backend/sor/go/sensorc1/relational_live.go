@@ -87,6 +87,8 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
   fail:=func(e error)(liveWorker,string,error){_ = conn.Close(context.Background());return nil,"",e}
   if e=d.validate();e!=nil{return fail(e)}
   if string(d.role)!=o.Side||d.opts!=opts{return fail(errors.New("retained live worker binding mismatch"))}
+  // No direct-table regression worker may enter the continuous runtime.
+  if !d.slotRouting||(d.a!=nil&&d.a.slotLabTarget<=0){return fail(errors.New("retained live worker requires native routing"))}
   var user,contract string
   if e=conn.QueryRow(c,"SELECT current_user").Scan(&user);e!=nil{return fail(e)}
   if d.role==relationalRoleC{
@@ -110,7 +112,7 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  // receiver-owned READY discovery. The discovery connection is read-only
  // in its use, independently validated, and never executes stage work.
  var discovery *relationalLiveWorker
- if o.Side!="a"&&first.(*relationalLiveWorker).dispatch.slotRouting{
+ if o.Side!="a"{
   w,actual,e:=prepare(ctx);if e!=nil{return e}
   if actual!=oid{w.close();return errors.New("native discovery database identity changed")}
   discovery=w.(*relationalLiveWorker)
@@ -124,15 +126,11 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
  first=nil
  gc:=relationalProofGC{};defer func(){pool.close();gc.close()}()
  if o.Side=="a"{return runRetainedContinuousLoop(ctx,o,pool)}
- runLoop:=func(after func()error)error{
-  if discovery!=nil{return runNativeEligibleLoop(ctx,o,opts,pool,discovery.conn,after)}
-  return runRetainedContinuousLoop(ctx,o,pool,after)
- }
  // At most one proof cleanup job is queued or active. It owns the GC
  // cursor exclusively; discovery never waits for the cleanup to finish.
  var gcPending atomic.Bool
  var lastGC time.Time
- return runLoop(func()error{
+ return runNativeEligibleLoop(ctx,o,opts,pool,discovery.conn,func()error{
   if time.Since(lastGC)<o.PollInterval||!gcPending.CompareAndSwap(false,true){return nil}
   select{
   case pool.jobs<-func(worker liveWorker){
