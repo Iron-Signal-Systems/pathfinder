@@ -18,12 +18,12 @@ func TestRelationalAWirelessPostgres(t *testing.T){
  ssid:="";r:=w.WiFiRecord{SchemaVersion:1,SensorID:sensor.SensorID,CaptureInstance:"epoch",InterfaceName:"wlan0",CaptureMethod:"passive_frame",TimestampSource:"driver_clock",Kind:"beacon",DecodeState:"complete",WindowSeconds:300,Count:3000,FirstNS:1,LastNS:2,Facts:w.WiFiFacts{SSIDHex:&ssid,PairwiseCiphers:[]string{"000fac04","000fac04"}}}
  raw,e:=w.Encode(r);if e!=nil{t.Fatal(e)};payload:=append(append([]byte(nil),raw...),'\n')
  dir:=t.TempDir();key,_:=wirelessOriginalFixture(t,dir,"a-wireless",payload,1,1,2)
- if replay,e:=commitRelationalAWireless[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil||replay{t.Fatal(replay,e)}
- if replay,e:=commitRelationalAWireless[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil||!replay{t.Fatal(replay,e)}
+ if replay,e:=commitRelationalAWirelessDirectFixture[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil||replay{t.Fatal(replay,e)}
+ if replay,e:=commitRelationalAWirelessDirectFixture[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil||!replay{t.Fatal(replay,e)}
  var obs,children,facts int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation),(SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_suite),(SELECT count(*) FROM pathfinder.sensor_wifi_fact)").Scan(&obs,&children,&facts);e!=nil||obs!=1||children!=2||facts!=0{t.Fatal(obs,children,facts,e)}
  bad:=append(append([]byte(nil),payload...),[]byte("{}\n")...);badKey,_:=wirelessOriginalFixture(t,dir,"a-wireless-bad",bad,2,1,2)
- if _,e=commitRelationalAWireless[w.WiFiFacts](ctx,a,dir,badKey,sensor,1);e==nil{t.Fatal("bad original accepted")}
+ if _,e=commitRelationalAWirelessDirectFixture[w.WiFiFacts](ctx,a,dir,badKey,sensor,1);e==nil{t.Fatal("bad original accepted")}
  if e=conn.QueryRow(ctx,"SELECT count(*) FROM pathfinder_a_stage.sensor_wifi_observation").Scan(&obs);e!=nil||obs!=1{t.Fatal("partial rows",obs,e)}
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(ctx)
  if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}

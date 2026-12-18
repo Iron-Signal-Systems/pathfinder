@@ -59,7 +59,6 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  day:=time.Date(2026,12,12,0,0,0,0,time.UTC)
  provisionObservationFixture(t,ctx,admin,day)
  a,e:=prepareRelationalAStage(ctx,admin);if e!=nil{t.Fatal(e)}
- a.slotLabTarget=1000000
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
  if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  b,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
@@ -83,6 +82,8 @@ func TestRelationalSlotNativeV7Postgres(t *testing.T){
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(batch.Stream),batch.BatchID)
  // Independent B must not accept custody before A has durably committed.
  if _,e=b.verify(ctx,ready,key,sensor,2,liveProjectionSourceBytes);e!=errLiveOriginalNotCommitted{t.Fatal("B accepted uncommitted original or returned unexpected error",e)}
+ pending,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
+ if _,e=lookupSlotLab(ctx,bc,pending,sensor);e!=errLiveOriginalNotCommitted{t.Fatal("native B lookup admitted uncommitted original",e)}
  if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.NewRecords!=3{t.Fatal("native A",p,x)}
  if p,x:=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);x!=nil||p.ReplayedRecords!=3{t.Fatal("native A replay",p,x)}
  var slot int;var gen int64;var legacy int

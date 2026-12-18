@@ -28,7 +28,6 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  ac,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer ac.Close(context.Background())
  if _,e=ac.Exec(ctx,"SET ROLE pf_retained_a");e!=nil{t.Fatal(e)}
  a,e:=prepareRelationalAStage(ctx,ac);if e!=nil{t.Fatal(e)}
- a.slotLabTarget=1000000
  bc,e:=pgx.Connect(ctx,dsn);if e!=nil{t.Fatal(e)};defer bc.Close(context.Background())
  if _,e=bc.Exec(ctx,"SET ROLE pf_retained_b; SET default_transaction_read_only=on");e!=nil{t.Fatal(e)}
  b,e:=prepareRelationalBStage(ctx,bc);if e!=nil{t.Fatal(e)}
@@ -78,7 +77,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
   }
  }
  if _,e=verify(gen+1);e==nil{t.Fatal("stale B generation")}
- db:=relationalDispatch{role:relationalRoleB,opts:opts,b:b,slotRouting:true}
+ db:=relationalDispatch{role:relationalRoleB,opts:opts,b:b}
  if p,x:=db.process(ctx,key,sensor);x!=nil||p.Records!=int64(count){t.Fatal("native B dispatch",p,x)}
  meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  if _,e=c.commitInSlot(ctx,ready,broot,key,sensor,slot,gen+1);e==nil{t.Fatal("stale C generation")}
@@ -90,7 +89,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  ro:=LiveOptions{Side:"reclaim",Sensor:sensor}
  if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Deferred!=1||p.Authorized!=0||p.Slots!=0||nativeCursor.Batch!=id{t.Fatal("native unpublished proof deferral",p,nativeCursor,x)}
  if p,x:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,1);x!=nil||p.Examined!=0||!nativeCursor.At.IsZero(){t.Fatal("native cursor sweep reset",p,nativeCursor,x)}
- dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c,slotRouting:true}
+ dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c}
  if p,x:=dc.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||!p.Replay{t.Fatal("native C publication recovery",p,x)}
  if p,x:=dc.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native C replay",p,x)}
  // Native pending work must not enter the adaptive legacy row queue.

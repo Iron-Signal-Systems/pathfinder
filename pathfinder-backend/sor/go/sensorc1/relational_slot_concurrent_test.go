@@ -87,9 +87,9 @@ func TestRelationalSlotConcurrentPostgres(t *testing.T){
    conn,x:=pgx.Connect(c,dsn);if x!=nil{return nil,x}
    fail:=func(x error)(*relationalDispatch,error){conn.Close(context.Background());return nil,x}
    if _,x=conn.Exec(c,"SET ROLE "+pgx.Identifier{o.Role}.Sanitize());x!=nil{return fail(x)}
-   d:=&relationalDispatch{role:relationalStageRole(o.Side),opts:opts,slotRouting:true}
+   d:=&relationalDispatch{role:relationalStageRole(o.Side),opts:opts}
    switch o.Side{
-   case "a":d.a,x=prepareRelationalAStage(c,conn);if x==nil{d.a.slotLabTarget=1000000}
+   case "a":d.a,x=prepareRelationalAStage(c,conn)
    case "b":if _,x=conn.Exec(c,"SET default_transaction_read_only=on");x==nil{d.b,x=prepareRelationalBStage(c,conn)}
    case "c":d.c,x=prepareRelationalCStage(c,conn)
    }

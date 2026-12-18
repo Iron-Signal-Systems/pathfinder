@@ -29,7 +29,7 @@ func TestRelationalCIndividualPostgres(t *testing.T){
   batch:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:in.stream,SchemaVersion:in.version,BatchID:"c-individual-"+string(in.stream),Payload:[]byte(in.raw+"\n"+in.raw+"\n")}
   if _,e:=store.Preserve(batch);e!=nil{t.Fatal(e)}
   key,e:=sensoringest.ReadyKey(sensor.SensorID,in.stream,batch.BatchID);if e!=nil{t.Fatal(e)}
-  if _,e=a.commit(ctx,dir,key,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+  if _,e=a.commitDirectFixture(ctx,dir,key,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
   if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
   if e=v.verifyAndPublish(ctx,dir,root,key,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
   meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{t.Fatal(e)}
@@ -41,7 +41,7 @@ func TestRelationalCIndividualPostgres(t *testing.T){
   mixed.Payload=[]byte(strings.Replace(in.raw,"2026-11-20T10:00:00Z","2026-09-01T10:00:00Z",1)+"\n"+in.raw+"\n")
   if _,e=store.Preserve(mixed);e!=nil{t.Fatal(e)}
   mixedKey,e:=sensoringest.ReadyKey(sensor.SensorID,in.stream,mixed.BatchID);if e!=nil{t.Fatal(e)}
-  if _,e=a.commit(ctx,dir,mixedKey,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+  if _,e=a.commitDirectFixture(ctx,dir,mixedKey,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
   if e=v.verifyAndPublish(ctx,dir,root,mixedKey,sensor,1,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
   mixedMeta,e:=sensoringest.ReadReadyReceipt(dir,mixedKey);if e!=nil{t.Fatal(e)}
   mixedPlan,e:=liveOriginalPlan(mixedMeta,mixedKey,sensor);if e!=nil{t.Fatal(e)}

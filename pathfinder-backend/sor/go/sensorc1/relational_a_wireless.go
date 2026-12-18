@@ -14,11 +14,16 @@ import(
  "github.com/jackc/pgx/v5"
 )
 
-// Isolated candidate only. No live dispatch, legacy completion or B proof.
+// Native wireless A owns the complete original transaction; it publishes no B proof.
 // Source is decoded once; bounds are derived from typed records, not
 // a second header parse. All windows commit with exact receipt pin.
 func commitRelationalAWireless[T w.Facts](ctx context.Context,a *relationalAStage,dir,key string,sensor LiveSensor,maxRecords int)(bool,error){
- if ctx==nil||a==nil||a.conn==nil||maxRecords<1||maxRecords>ws.MaxRecords{return false,errors.New("invalid wireless A staging worker")}
+ return commitRelationalAWirelessWithReservation[T](ctx,a,dir,key,sensor,maxRecords,reserveSlotLab)
+}
+
+// Share the exact wireless COPY and conservation checks with SQL fixtures.
+func commitRelationalAWirelessWithReservation[T w.Facts](ctx context.Context,a *relationalAStage,dir,key string,sensor LiveSensor,maxRecords int,reserve relationalAReservation)(bool,error){
+ if ctx==nil||a==nil||a.conn==nil||reserve==nil||maxRecords<1||maxRecords>ws.MaxRecords{return false,errors.New("invalid wireless A staging worker")}
  meta,plan,e:=wirelessOriginalPlan[T](dir,key,sensor);if e!=nil{return false,e}
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return false,e}
  pin:=strings.TrimSuffix(string(proof),"\n")
@@ -33,10 +38,7 @@ func commitRelationalAWireless[T w.Facts](ctx context.Context,a *relationalAStag
  if !errors.Is(e,pgx.ErrNoRows){return false,e}
  if e=registerBulkSegment(ctx,tx,plan);e!=nil{return false,e}
  if e=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return false,e}
- sourceSchema:="pathfinder_a_stage"
- if a.slotLabTarget>0{
-  sourceSchema,e=reserveSlotLab(ctx,tx,plan.BatchUUID,pin,a.slotLabTarget);if e!=nil{return false,e}
- }
+ sourceSchema,e:=reserve(ctx,tx,plan.BatchUUID,pin);if e!=nil{return false,e}
  var window *ws.StageWindow[T]
  var total int;var first,last int64
  flush:=func()error{

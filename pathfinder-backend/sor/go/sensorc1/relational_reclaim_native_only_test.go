@@ -5,6 +5,7 @@ import (
  "os"
  "testing"
 
+ w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
  "github.com/jackc/pgx/v5"
 )
 
@@ -17,6 +18,25 @@ func TestRetainedNativeSchemaRequiredPostgres(t *testing.T){
  if os.Getenv("PF_NATIVE_SCHEMA_ABSENT")=="1"{
   if e==nil||e.Error()!="native staging schema required on every retained service"{t.Fatal("missing native schema did not fail closed",e)}
  }else if e!=nil{t.Fatal(e)}
+}
+
+// Zero or stale identities cannot select a shared-table path. These
+// entry-point checks execute before any connection or receipt access.
+func TestRetainedNativeEntryPointsRejectInvalidSlot(t *testing.T){
+ ctx:=context.Background()
+ var b *relationalBStage
+ var c *relationalCStage
+ sensor:=LiveSensor{}
+ for _,id:=range []struct{slot int; generation int64}{{0,0},{1,0},{33,1}}{
+  checks:=map[string]func()error{
+   "wired B":func()error{_,e:=b.verifyInSlot(ctx,"","",sensor,1,1,id.slot,id.generation);return e},
+   "wireless B":func()error{_,e:=verifyRelationalBWirelessInSlot[w.WiFiFacts](ctx,b,"","",sensor,1,id.slot,id.generation);return e},
+   "C":func()error{_,e:=c.commitAndPublishInSlot(ctx,"","","","","",sensor,id.slot,id.generation);return e},
+  }
+  for label,check:=range checks{
+   if e:=check();e==nil||e.Error()!="invalid slot generation"{t.Fatal(label,id,e)}
+  }
+ }
 }
 
 // Reclaim has its own scheduler, and cannot enter the A/B/C original

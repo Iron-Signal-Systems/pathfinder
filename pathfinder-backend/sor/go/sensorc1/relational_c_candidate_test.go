@@ -49,13 +49,13 @@ func TestRelationalCV7SummaryPostgres(t *testing.T){
  opts:=relationalDispatchOptions{ReadyRoot:dir,BRoot:root,CRoot:croot,Contract:contract,MaxRecords:2,MaxBytes:liveProjectionSourceBytes,WirelessRecords:1}
  da:=relationalDispatch{role:relationalRoleA,opts:opts,a:a}
  dc:=relationalDispatch{role:relationalRoleC,opts:opts,c:c}
- if _,e=dc.process(ctx,key,sensor);e==nil{t.Fatal("C dispatch accepted before A/B")}
+ if _,e=dc.processDirectFixture(ctx,key,sensor);e==nil{t.Fatal("C dispatch accepted before A/B")}
  astate,bstate,cstate:=t.TempDir(),t.TempDir(),t.TempDir()
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleB,sensor,bstate);p.Deferred!=1||p.Completed!=0{t.Fatal("B before A",p)}
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleC,sensor,cstate);p.Deferred!=1||p.Completed!=0{t.Fatal("C before B",p)}
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleA,sensor,astate);p.Completed!=1||p.Records!=4{t.Fatal(p)}
  if p:=scanRetainedFixture(t,dsn,opts,relationalRoleA,sensor,astate);p.Completed!=0||p.Records!=0{t.Fatal("A repeated scheduling",p)}
- if result,e:=da.process(ctx,key,sensor);e!=nil||!result.Replay{t.Fatal(result,e)}
+ if result,e:=da.processDirectFixture(ctx,key,sensor);e!=nil||!result.Replay{t.Fatal(result,e)}
  if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
  if os.Getenv("PF_A_SLOT_LAB")=="1"{
   meta,x:=sensoringest.ReadReadyReceipt(dir,key);if x!=nil{t.Fatal(x)}

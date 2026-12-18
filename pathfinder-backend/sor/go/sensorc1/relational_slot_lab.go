@@ -44,9 +44,10 @@ func validSlotLabSchema(schema string)bool{
  return e==nil&&n>=1&&n<=32&&schema==prefix+strconv.Itoa(n)
 }
 var errSlotLabCapacity=errors.New("no available staging slot")
-func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,target int64)(string,error){
+// Native A always uses the manager's fixed one-million-record bound.
+func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string)(string,error){
  var slot int;var generation int64
- if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,target).Scan(&slot,&generation);e!=nil{if errors.Is(e,pgx.ErrNoRows){return "",errSlotLabCapacity};return "",e}
+ if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,int64(1000000)).Scan(&slot,&generation);e!=nil{if errors.Is(e,pgx.ErrNoRows){return "",errSlotLabCapacity};return "",e}
  return slotLabSchema(slot,generation)
 }
 

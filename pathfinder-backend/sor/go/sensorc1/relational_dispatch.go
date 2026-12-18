@@ -30,9 +30,6 @@ type relationalDispatch struct{
  a *relationalAStage
  b *relationalBStage
  c *relationalCStage
- // The live runtime always enables native routing. The direct-table
- // route remains solely for disposable SQL regression fixtures.
- slotRouting bool
 }
 type relationalDispatchResult struct{Records int64;Replay bool}
 func(d *relationalDispatch)validate()error{
@@ -50,11 +47,9 @@ func(d *relationalDispatch)validate()error{
  }
  return sensoringest.CheckCorrelationPublicationRoots(o.ReadyRoot,o.BRoot,o.CRoot,o.Contract)
 }
-// A scheduler may retry the exact original after interruption. Return
-// success only after this stage's existing durable boundary, never a
-// synthetic success merely because an item entered a worker queue.
-func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSensor)(relationalDispatchResult,error){
- var zero relationalDispatchResult
+// Check the immutable receipt and registered sensor before routing work.
+func(d *relationalDispatch)dispatchReceipt(ctx context.Context,key string,sensor LiveSensor)(sensoringest.ReadyReceipt,error){
+ var zero sensoringest.ReadyReceipt
  if ctx==nil{return zero,errors.New("missing dispatch context")}
  if e:=ctx.Err();e!=nil{return zero,e}
  if e:=d.validate();e!=nil{return zero,e}
@@ -63,6 +58,16 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
  if d.role==relationalRoleB{meta,e=readReclaimReceipt(o.ReadyRoot,key)}else{meta,e=sensoringest.ReadReadyReceipt(o.ReadyRoot,key)}
  if e!=nil{return zero,e}
  if meta.SensorID!=sensor.SensorID||!safeID.MatchString(sensor.SensorID)||!uuidPattern.MatchString(sensor.SensorUUID){return zero,errors.New("dispatch sensor identity mismatch")}
+ return meta,nil
+}
+
+// A scheduler may retry the exact original after interruption. Return
+// success only after this stage's existing durable boundary, never a
+// synthetic success merely because an item entered a worker queue.
+func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSensor)(relationalDispatchResult,error){
+ var zero relationalDispatchResult
+ meta,e:=d.dispatchReceipt(ctx,key,sensor);if e!=nil{return zero,e}
+ o:=d.opts
  switch d.role{
  case relationalRoleA:
   var replay bool
@@ -77,45 +82,32 @@ func(d *relationalDispatch)process(ctx context.Context,key string,sensor LiveSen
   }
   if e!=nil{return zero,e};return relationalDispatchResult{Records:int64(meta.RecordCount),Replay:replay},nil
  case relationalRoleB:
-  if d.slotRouting{
-   assignment,x:=lookupSlotLab(ctx,d.b.conn,meta,sensor);if x!=nil{return zero,x}
-   if done,x:=d.b.reclaimedProof(ctx,o.ReadyRoot,o.BRoot,key,sensor);x!=nil||done{
-    return relationalDispatchResult{Records:int64(meta.RecordCount),Replay:done},x
-   }
-   if assignment.released{return zero,errors.New("released slot missing B replay pin")}
-   var verified sensoringest.ReadyReceipt
-   switch string(meta.Stream){
-   case "wifi":verified,x=verifyRelationalBWirelessInSlot[w.WiFiFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
-   case "bluetooth_classic":verified,x=verifyRelationalBWirelessInSlot[w.ClassicFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
-   case "bluetooth_le":verified,x=verifyRelationalBWirelessInSlot[w.LEFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
-   default:verified,x=d.b.verifyInSlot(ctx,o.ReadyRoot,key,sensor,o.MaxRecords,o.MaxBytes,assignment.slot,assignment.generation)
-   }
-   if x!=nil{return zero,x}
-   if x=publishStageB(ctx,o.ReadyRoot,o.BRoot,key,verified);x!=nil{return zero,x}
-   return relationalDispatchResult{Records:int64(meta.RecordCount)},nil
+  assignment,x:=lookupSlotLab(ctx,d.b.conn,meta,sensor);if x!=nil{return zero,x}
+  if done,x:=d.b.reclaimedProof(ctx,o.ReadyRoot,o.BRoot,key,sensor);x!=nil||done{
+   return relationalDispatchResult{Records:int64(meta.RecordCount),Replay:done},x
   }
+  if assignment.released{return zero,errors.New("released slot missing B replay pin")}
+  var verified sensoringest.ReadyReceipt
   switch string(meta.Stream){
-  case "wifi":e=verifyAndPublishStageWireless[w.WiFiFacts](ctx,d.b,o.ReadyRoot,o.BRoot,key,sensor,o.WirelessRecords)
-  case "bluetooth_classic":e=verifyAndPublishStageWireless[w.ClassicFacts](ctx,d.b,o.ReadyRoot,o.BRoot,key,sensor,o.WirelessRecords)
-  case "bluetooth_le":e=verifyAndPublishStageWireless[w.LEFacts](ctx,d.b,o.ReadyRoot,o.BRoot,key,sensor,o.WirelessRecords)
-  default:e=d.b.verifyAndPublish(ctx,o.ReadyRoot,o.BRoot,key,sensor,o.MaxRecords,o.MaxBytes)
+  case "wifi":verified,x=verifyRelationalBWirelessInSlot[w.WiFiFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
+  case "bluetooth_classic":verified,x=verifyRelationalBWirelessInSlot[w.ClassicFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
+  case "bluetooth_le":verified,x=verifyRelationalBWirelessInSlot[w.LEFacts](ctx,d.b,o.ReadyRoot,key,sensor,o.WirelessRecords,assignment.slot,assignment.generation)
+  default:verified,x=d.b.verifyInSlot(ctx,o.ReadyRoot,key,sensor,o.MaxRecords,o.MaxBytes,assignment.slot,assignment.generation)
   }
-  if e!=nil{return zero,e};return relationalDispatchResult{Records:int64(meta.RecordCount)},nil
+  if x!=nil{return zero,x}
+  if x=publishStageB(ctx,o.ReadyRoot,o.BRoot,key,verified);x!=nil{return zero,x}
+  return relationalDispatchResult{Records:int64(meta.RecordCount)},nil
  case relationalRoleC:
-  if d.slotRouting{
-   assignment,x:=lookupSlotLab(ctx,d.c.conn,meta,sensor);if x!=nil{return zero,x}
-   if assignment.released{
-    // Existing publication proof only; no reads of a recycled slot.
-    p,x:=sensoringest.ReadCorrelationCompletion(o.CRoot,key,meta,o.Contract);if x!=nil{return zero,x}
-    _=p
-    return relationalDispatchResult{Records:int64(meta.RecordCount),Replay:true},nil
-   }
-   result,x:=d.c.commitAndPublishInSlot(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor,assignment.slot,assignment.generation)
-   if x!=nil{return zero,x}
-   return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
+  assignment,x:=lookupSlotLab(ctx,d.c.conn,meta,sensor);if x!=nil{return zero,x}
+  if assignment.released{
+   // Existing publication proof only; no reads of a recycled slot.
+   p,x:=sensoringest.ReadCorrelationCompletion(o.CRoot,key,meta,o.Contract);if x!=nil{return zero,x}
+   _=p
+   return relationalDispatchResult{Records:int64(meta.RecordCount),Replay:true},nil
   }
-  result,e:=d.c.commitAndPublish(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor)
-  if e!=nil{return zero,e};return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
+  result,x:=d.c.commitAndPublishInSlot(ctx,o.ReadyRoot,o.BRoot,o.CRoot,key,o.Contract,sensor,assignment.slot,assignment.generation)
+  if x!=nil{return zero,x}
+  return relationalDispatchResult{Records:result.Summarized+result.Individual+result.Expired,Replay:result.Replay},nil
  }
  return zero,fmt.Errorf("unmapped dispatch role %s",d.role)
 }

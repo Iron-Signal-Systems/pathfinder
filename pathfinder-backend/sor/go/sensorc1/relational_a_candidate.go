@@ -13,17 +13,14 @@ import (
  "github.com/jackc/pgx/v5"
 )
 
-// Isolated wired staging candidate. One worker owns one connection.
-// No legacy completion, notification, proof publication or live admission.
+// Wired A owns one connection and one complete original per transaction.
 // Stable schema checks run once per worker, not per original. DDL requires
-// stopped workers; never use this with the legacy writer concurrently.
+// stopped workers; A never publishes independent B or C proof.
 type relationalAStage struct{
  conn *pgx.Conn
  order []string
  schema map[string][]string
  types map[string][]uint32
- // Nonzero only in the isolated slot-native regression; no runtime flag.
- slotLabTarget int64
 }
 
 func prepareRelationalAStage(ctx context.Context,conn *pgx.Conn)(*relationalAStage,error){
@@ -49,8 +46,17 @@ func relationalStageCatalog(ctx context.Context,conn *pgx.Conn)([]string,map[str
  return order,schema,types,nil
 }
 
-func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(result localBulkCommitResult,err error){
- if a==nil||a.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("invalid A staging worker")}
+// The live entry point has exactly one allocation authority.
+func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(localBulkCommitResult,error){
+ return a.commitWithReservation(ctx,dir,key,sensor,maxRecords,maxBytes,reserveSlotLab)
+}
+
+// Reserve storage inside the same transaction as registration and COPY.
+// Disposable tests use this body with a test-only reservation function.
+type relationalAReservation func(context.Context,pgx.Tx,string,string)(string,error)
+
+func(a *relationalAStage)commitWithReservation(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int,reserve relationalAReservation)(result localBulkCommitResult,err error){
+ if a==nil||a.conn==nil||ctx==nil||reserve==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("invalid A staging worker")}
  meta,err:=sensoringest.ReadReadyReceipt(dir,key);if err!=nil{return result,err}
  if err=validateRetainedObservationVersion(meta);err!=nil{return result,err}
  plan,err:=liveOriginalPlan(meta,key,sensor);if err!=nil{return result,err}
@@ -77,10 +83,7 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
  // this candidate's completion fails on the unique key, not reprojected.
  if err=registerBulkSegment(ctx,tx,plan);err!=nil{return result,err}
  if err=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});err!=nil{return result,err}
- sourceSchema:="pathfinder_a_stage"
- if a.slotLabTarget>0{
-  sourceSchema,err=reserveSlotLab(ctx,tx,plan.BatchUUID,pin,a.slotLabTarget);if err!=nil{return result,err}
- }
+ sourceSchema,err:=reserve(ctx,tx,plan.BatchUUID,pin);if err!=nil{return result,err}
  result.CopyTables=make(map[string]localBulkTableMetrics)
  next:=1
  actual,err:=prepareLiveRelational(ctx,dir,key,sensor,false,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{

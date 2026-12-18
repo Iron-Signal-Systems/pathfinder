@@ -35,7 +35,7 @@ func TestRelationalCWirelessPostgres(t *testing.T){
  r.Kind="association_request";r.Count=1;r.FirstNS=5;r.LastNS=5
  raw,e=w.Encode(r);if e!=nil{t.Fatal(e)};payload=append(payload,raw...);payload=append(payload,'\n')
  key,_:=wirelessOriginalFixture(t,dir,"c-wireless",payload,3,1,5)
- if _,e=commitRelationalAWireless[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil{t.Fatal(e)}
+ if _,e=commitRelationalAWirelessDirectFixture[w.WiFiFacts](ctx,a,dir,key,sensor,1);e!=nil{t.Fatal(e)}
  if _,e=c.commit(ctx,dir,root,key,sensor);e==nil{t.Fatal("C accepted without B")}
  if e=verifyAndPublishStageWireless[w.WiFiFacts](ctx,v,dir,root,key,sensor,1);e!=nil{t.Fatal(e)}
  got,e:=c.commit(ctx,dir,root,key,sensor);if e!=nil||got.Summarized!=2||got.Individual!=1||got.Replay{t.Fatal(got,e)}
@@ -84,7 +84,7 @@ func runWirelessTerminalFixture[T w.Facts](t *testing.T,ctx context.Context,conn
  p,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
  if _,e=store.PreserveBulk(ctx,bytes.NewReader(payload),p);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Stream(family),d.BatchID);if e!=nil{t.Fatal(e)}
- if _,e=commitRelationalAWireless[T](ctx,a,ready,key,sensor,1);e!=nil{t.Fatal(e)}
+ if _,e=commitRelationalAWirelessDirectFixture[T](ctx,a,ready,key,sensor,1);e!=nil{t.Fatal(e)}
  if e=verifyAndPublishStageWireless[T](ctx,v,ready,root,key,sensor,1);e!=nil{t.Fatal(e)}
  meta,e:=sensoringest.ReadReadyReceipt(ready,key);if e!=nil{t.Fatal(e)}
  _,plan,e:=wirelessOriginalPlan[T](ready,key,sensor);if e!=nil{t.Fatal(e)}

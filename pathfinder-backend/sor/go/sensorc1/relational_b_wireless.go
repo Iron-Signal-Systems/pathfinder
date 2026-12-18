@@ -9,17 +9,18 @@ import(
  w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
  "github.com/jackc/pgx/v5"
 )
-func verifyRelationalBWireless[T w.Facts](ctx context.Context,v *relationalBStage,dir,key string,sensor LiveSensor,maxRecords int)(sensoringest.ReadyReceipt,error){
- return verifyRelationalBWirelessInSlot[T](ctx,v,dir,key,sensor,maxRecords,0,0)
-}
 func verifyRelationalBWirelessInSlot[T w.Facts](ctx context.Context,v *relationalBStage,dir,key string,sensor LiveSensor,maxRecords,slot int,generation int64)(sensoringest.ReadyReceipt,error){
+ schema,e:=slotLabSchema(slot,generation);if e!=nil{return sensoringest.ReadyReceipt{},e}
+ return verifyRelationalBWirelessFrom[T](ctx,v,dir,key,sensor,maxRecords,schema,slot,generation)
+}
+
+// Share the independent typed readback with the direct-table SQL fixture.
+func verifyRelationalBWirelessFrom[T w.Facts](ctx context.Context,v *relationalBStage,dir,key string,sensor LiveSensor,maxRecords int,sourceSchema string,slot int,generation int64)(sensoringest.ReadyReceipt,error){
  var zero sensoringest.ReadyReceipt
  if ctx==nil||v==nil||v.conn==nil||maxRecords<1||maxRecords>ws.MaxRecords{return zero,errors.New("invalid wireless B staging worker")}
  meta,plan,e:=wirelessOriginalPlan[T](dir,key,sensor);if e!=nil{return zero,e}
  proof,e:=sensoringest.VerificationProof(meta);if e!=nil{return zero,e};pin:=strings.TrimSuffix(string(proof),"\n")
- sourceSchema:="pathfinder_a_stage"
  if slot!=0{
-  sourceSchema,e=slotLabSchema(slot,generation);if e!=nil{return zero,e}
   if _,e=v.conn.Exec(ctx,"SELECT pg_advisory_lock_shared(731942,$1)",slot);e!=nil{return zero,e}
   defer releaseSlotLabLease(v.conn,slot)
  }

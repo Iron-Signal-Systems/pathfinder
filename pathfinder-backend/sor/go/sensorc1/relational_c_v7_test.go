@@ -45,7 +45,7 @@ func TestRelationalCV7Postgres(t *testing.T){
  bp,e:=bulk.BuildPlan(bulk.Manifest{Members:[]bulk.Descriptor{d}},bulk.MaxWireBytes);if e!=nil{t.Fatal(e)}
  if _,e=store.PreserveBulk(ctx,bytes.NewReader(raw),bp);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensor.SensorID,sensoringest.Observations,d.BatchID);if e!=nil{t.Fatal(e)}
- if _,e=a.commit(ctx,ready,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if _,e=a.commitDirectFixture(ctx,ready,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  if e=v.verifyAndPublish(ctx,ready,root,key,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  got,e:=c.commit(ctx,ready,root,key,sensor);if e!=nil||got.Summarized!=0||got.Individual!=3||got.Replay{t.Fatal(got,e)}
  again,e:=c.commit(ctx,ready,root,key,sensor);if e!=nil||!again.Replay{t.Fatal(again,e)}
@@ -82,7 +82,7 @@ func TestRelationalCV7Postgres(t *testing.T){
  mb:=sensoringest.Batch{SensorID:sensor.SensorID,Stream:sensoringest.Observations,SchemaVersion:"7",BatchID:"c-v7-terminal-mixed",Payload:mixed}
  if _,e=preserveRetainedObservationFixture(ctx,store,mb);e!=nil{t.Fatal(e)}
  mk,e:=sensoringest.ReadyKey(sensor.SensorID,mb.Stream,mb.BatchID);if e!=nil{t.Fatal(e)}
- if _,e=a.commit(ctx,ready,mk,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
+ if _,e=a.commitDirectFixture(ctx,ready,mk,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  if e=v.verifyAndPublish(ctx,ready,root,mk,sensor,2,liveProjectionSourceBytes);e!=nil{t.Fatal(e)}
  mm,e:=sensoringest.ReadReadyReceipt(ready,mk);if e!=nil{t.Fatal(e)}
  mp,e:=liveOriginalPlan(mm,mk,sensor);if e!=nil{t.Fatal(e)}

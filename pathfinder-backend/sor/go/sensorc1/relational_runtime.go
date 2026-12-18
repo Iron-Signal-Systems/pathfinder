@@ -75,7 +75,7 @@ func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
  return runRelationalLive(ctx,live,opts,func(c context.Context)(*relationalDispatch,error){
   conn,e:=retainedRuntimeConnection(c,live);if e!=nil{return nil,e}
   if e=requireNativeSlotSchema(c,conn);e!=nil{conn.Close(context.Background());return nil,e}
-  d:=&relationalDispatch{role:relationalStageRole(live.Side),opts:opts,slotRouting:true}
+  d:=&relationalDispatch{role:relationalStageRole(live.Side),opts:opts}
   switch d.role{
   case relationalRoleA:d.a,e=prepareRelationalAStage(c,conn)
   case relationalRoleB:d.b,e=prepareRelationalBStage(c,conn)
@@ -83,7 +83,6 @@ func RunRetainedStage(ctx context.Context,o RetainedStageOptions)error{
   default:e=errors.New("unknown retained runtime role")
   }
   if e!=nil{conn.Close(context.Background());return nil,e}
-  if d.a!=nil{d.a.slotLabTarget=1000000}
   return d,nil
  })
 }

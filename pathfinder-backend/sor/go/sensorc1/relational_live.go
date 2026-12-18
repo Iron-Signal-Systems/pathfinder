@@ -25,25 +25,29 @@ type relationalLiveWorker struct{
  conn *pgx.Conn
 }
 func(w *relationalLiveWorker)close(){_ = w.conn.Close(context.Background())}
-func(w *relationalLiveWorker)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
- sensor,ok:=w.options.sensorFor(r.SensorID);if !ok{return false,errors.New("unregistered retained stage sensor")}
+func(w *relationalLiveWorker)ready(ctx context.Context,key string,r sensoringest.ReadyReceipt)(LiveSensor,bool,error){
+ sensor,ok:=w.options.sensorFor(r.SensorID);if !ok{return LiveSensor{},false,errors.New("unregistered retained stage sensor")}
  // B must not wait for A inside a worker. Wireless verification needs
  // an explicit missing-A gate, wired verification already has one.
  if w.dispatch.role==relationalRoleB&&(string(r.Stream)=="wifi"||string(r.Stream)=="bluetooth_classic"||string(r.Stream)=="bluetooth_le"){
   batch:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(r.Stream),r.BatchID)
   var exists bool
-  if e:=w.conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::uuid)",batch).Scan(&exists);e!=nil{return false,e}
-  if !exists{return false,nil}
+  if e:=w.conn.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::uuid)",batch).Scan(&exists);e!=nil{return LiveSensor{},false,e}
+  if !exists{return LiveSensor{},false,nil}
  }
  if w.dispatch.role==relationalRoleC{
   // Only absence of the actual B handoff is a scheduling deferral.
   // Conflicting/corrupt proof and SQL errors remain fail-closed.
   if _,e:=sensoringest.ReadCorrelationVerificationProof(w.dispatch.opts.BRoot,key,r);e!=nil{
-   if errors.Is(e,os.ErrNotExist){return false,nil}
-   return false,e
+   if errors.Is(e,os.ErrNotExist){return LiveSensor{},false,nil}
+   return LiveSensor{},false,e
   }
  }
- _,e:=w.dispatch.process(ctx,key,sensor)
+ return sensor,true,nil
+}
+func(w *relationalLiveWorker)process(ctx context.Context,key string,r sensoringest.ReadyReceipt)(bool,error){
+ sensor,ready,e:=w.ready(ctx,key,r);if e!=nil||!ready{return false,e}
+ _,e=w.dispatch.process(ctx,key,sensor)
  if w.dispatch.role==relationalRoleA&&errors.Is(e,errSlotLabCapacity){
   // COPY transaction has already rolled back. Keep original in READY
   // custody and ask the bounded manager for capacity, then defer.
@@ -87,8 +91,6 @@ func runRelationalLive(ctx context.Context,o LiveOptions,opts relationalDispatch
   fail:=func(e error)(liveWorker,string,error){_ = conn.Close(context.Background());return nil,"",e}
   if e=d.validate();e!=nil{return fail(e)}
   if string(d.role)!=o.Side||d.opts!=opts{return fail(errors.New("retained live worker binding mismatch"))}
-  // No direct-table regression worker may enter the continuous runtime.
-  if !d.slotRouting||(d.a!=nil&&d.a.slotLabTarget<=0){return fail(errors.New("retained live worker requires native routing"))}
   var user,contract string
   if e=conn.QueryRow(c,"SELECT current_user").Scan(&user);e!=nil{return fail(e)}
   if d.role==relationalRoleC{

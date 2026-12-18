@@ -32,8 +32,8 @@ func TestRelationalAStagePostgres(t *testing.T){
  if _,e=preserveRetainedObservationFixture(ctx,custody,batch);e!=nil{t.Fatal(e)}
  key,e:=sensoringest.ReadyKey(sensorID,batch.Stream,batch.BatchID);if e!=nil{t.Fatal(e)}
  sensor:=LiveSensor{SensorID:sensorID,SensorUUID:sensorUUID}
- result,e:=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.NewRecords!=5||result.ProjectionWindows!=3{t.Fatal(result,e)}
- result,e=a.commit(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.ReplayedRecords!=5||result.CopyCalls!=0{t.Fatal(result,e)}
+ result,e:=a.commitDirectFixture(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.NewRecords!=5||result.ProjectionWindows!=3{t.Fatal(result,e)}
+ result,e=a.commitDirectFixture(ctx,dir,key,sensor,2,liveProjectionSourceBytes);if e!=nil||result.ReplayedRecords!=5||result.CopyCalls!=0{t.Fatal(result,e)}
  var rows,children,legacy,done int
  if e=conn.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_a_stage.sensor_observation),(SELECT count(*) FROM pathfinder_a_stage.sensor_dns_question),(SELECT count(*) FROM pathfinder.sensor_batch_index_completion),(SELECT count(*) FROM pathfinder_a_stage.batch_completion)").Scan(&rows,&children,&legacy,&done);e!=nil||rows!=5||children!=5||legacy!=0||done!=1{t.Fatal(rows,children,legacy,done,e)}
  // Separate least-privilege fixture identity. No actual proof published.
@@ -49,7 +49,7 @@ func TestRelationalAStagePostgres(t *testing.T){
  oldBatch:=sensoringest.Batch{SensorID:sensorID,Stream:sensoringest.Observations,SchemaVersion:"6",BatchID:"reject-v6",Payload:append(oldRaw,'\n')}
  if _,e=oldStore.Preserve(oldBatch);e!=nil{t.Fatal(e)}
  oldKey,e:=sensoringest.ReadyKey(sensorID,oldBatch.Stream,oldBatch.BatchID);if e!=nil{t.Fatal(e)}
- if _,e=a.commit(ctx,oldDir,oldKey,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("A admitted V6")}
+ if _,e=a.commitDirectFixture(ctx,oldDir,oldKey,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("A admitted V6")}
  if _,e=v.verify(ctx,oldDir,oldKey,sensor,2,liveProjectionSourceBytes);e==nil{t.Fatal("B admitted V6")}
  if _,e=v.reclaimedProof(ctx,oldDir,oldDir,oldKey,sensor);e==nil{t.Fatal("B replay admitted V6")}
  root:=filepath.Join(t.TempDir(),"proof");if e=os.Mkdir(root,0750);e!=nil{t.Fatal(e)}

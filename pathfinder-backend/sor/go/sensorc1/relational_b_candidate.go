@@ -63,10 +63,14 @@ func verifyStageMetadata(ctx context.Context,tx pgx.Tx,p sensorsor.BatchSQL,pin 
  if e!=nil{return e};if !ok{return errors.New("B staging original metadata mismatch")};return nil
 }
 
-func(v *relationalBStage)verify(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int)(sensoringest.ReadyReceipt,error){
- return v.verifyInSlot(ctx,dir,key,sensor,maxRecords,maxBytes,0,0)
-}
 func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes,slot int,generation int64)(sensoringest.ReadyReceipt,error){
+ schema,e:=slotLabSchema(slot,generation);if e!=nil{return sensoringest.ReadyReceipt{},e}
+ return v.verifyFrom(ctx,dir,key,sensor,maxRecords,maxBytes,schema,slot,generation)
+}
+
+// Readback mechanics serve native snapshots and disposable SQL regressions.
+// The native entry point validates the exact slot identifier first.
+func(v *relationalBStage)verifyFrom(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int,sourceSchema string,slot int,generation int64)(sensoringest.ReadyReceipt,error){
  var zero sensoringest.ReadyReceipt
  if v==nil||v.conn==nil||ctx==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return zero,errors.New("invalid B staging worker")}
  meta,e:=sensoringest.ReadReadyReceipt(dir,key);if e!=nil{return zero,e}
@@ -78,9 +82,7 @@ func(v *relationalBStage)verifyInSlot(ctx context.Context,dir,key string,sensor 
  names:=localFamilyTables(base,true)
  // Verify the complete V7 child roster, including absent children.
  if base=="sensor_observation"{names=append(names,sensorsor.CandidateControlCopyOrder...)}
- sourceSchema:="pathfinder_a_stage"
  if slot!=0{
-  sourceSchema,e=slotLabSchema(slot,generation);if e!=nil{return zero,e}
   // Acquire the session lease BEFORE taking the repeatable-read
   // snapshot. TRUNCATE is not MVCC-safe across an old snapshot.
   if _,e=v.conn.Exec(ctx,"SELECT pg_advisory_lock_shared(731942,$1)",slot);e!=nil{return zero,e}

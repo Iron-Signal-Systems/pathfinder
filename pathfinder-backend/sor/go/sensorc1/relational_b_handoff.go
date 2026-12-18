@@ -7,7 +7,6 @@ import(
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/sor/go/sensorsor"
  "github.com/jackc/pgx/v5"
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
- w "github.com/Iron-Signal-Systems/pathfinder/pathfinder-framework/go/wire/wirelessv1"
 )
 func publishStageB(ctx context.Context,dir,root,key string,r sensoringest.ReadyReceipt)error{
  if e:=sensoringest.CheckVerificationRoot(root);e!=nil{return e}
@@ -19,17 +18,6 @@ func publishStageB(ctx context.Context,dir,root,key string,r sensoringest.ReadyR
  if e=ctx.Err();e!=nil{return e}
  return sensoringest.PublishCorrelationVerificationProof(root,key,r)
 }
-func(v *relationalBStage)verifyAndPublish(ctx context.Context,dir,root,key string,sensor LiveSensor,maxRecords,maxBytes int)error{
- if done,e:=v.reclaimedProof(ctx,dir,root,key,sensor);e!=nil||done{return e}
- r,e:=v.verify(ctx,dir,key,sensor,maxRecords,maxBytes);if e!=nil{return e}
- return publishStageB(ctx,dir,root,key,r)
-}
-func verifyAndPublishStageWireless[T w.Facts](ctx context.Context,v *relationalBStage,dir,root,key string,sensor LiveSensor,maxRecords int)error{
- if done,e:=v.reclaimedProof(ctx,dir,root,key,sensor);e!=nil||done{return e}
- r,e:=verifyRelationalBWireless[T](ctx,v,dir,key,sensor,maxRecords);if e!=nil{return e}
- return publishStageB(ctx,dir,root,key,r)
-}
-
 // Reclaimed rows cannot be independently read again. Recognize only an
 // existing exact B-owned proof plus the matching durable reclamation pin.
 // Never recreate a missing proof or authorize a new original from this path.
