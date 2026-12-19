@@ -51,9 +51,10 @@ func(a *relationalAStage)commit(ctx context.Context,dir,key string,sensor LiveSe
  return a.commitWithReservation(ctx,dir,key,sensor,maxRecords,maxBytes,reserveSlotLab)
 }
 
-// Reserve storage inside the same transaction as registration and COPY.
-// Disposable tests use this body with a test-only reservation function.
-type relationalAReservation func(context.Context,pgx.Tx,string,string)(string,error)
+// Resolve storage inside the original transaction. On replay, assert
+// membership without allocating or returning a schema for COPY. Disposable
+// tests use this body with a test-only reservation function.
+type relationalAReservation func(context.Context,pgx.Tx,string,string,bool)(string,error)
 
 func(a *relationalAStage)commitWithReservation(ctx context.Context,dir,key string,sensor LiveSensor,maxRecords,maxBytes int,reserve relationalAReservation)(result localBulkCommitResult,err error){
  if a==nil||a.conn==nil||ctx==nil||reserve==nil||maxRecords<1||maxRecords>liveProjectionRecords||maxBytes<1||maxBytes>liveProjectionSourceBytes{return result,errors.New("invalid A staging worker")}
@@ -70,6 +71,7 @@ func(a *relationalAStage)commitWithReservation(ctx context.Context,dir,key strin
  err=tx.QueryRow(ctx,"SELECT receipt_proof,source_records FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::text::uuid",plan.BatchUUID).Scan(&prior,&count)
  if err==nil{
   if prior!=pin||count!=int64(meta.RecordCount){return result,errors.New("A staging replay conflict")}
+  if _,err=reserve(ctx,tx,plan.BatchUUID,pin,true);err!=nil{return result,err}
   if err=tx.Commit(ctx);err!=nil{return result,err}
   result.ReplayedBatches=1;result.ReplayedRecords=count;return result,nil
  }
@@ -83,7 +85,7 @@ func(a *relationalAStage)commitWithReservation(ctx context.Context,dir,key strin
  // this candidate's completion fails on the unique key, not reprojected.
  if err=registerBulkSegment(ctx,tx,plan);err!=nil{return result,err}
  if err=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});err!=nil{return result,err}
- sourceSchema,err:=reserve(ctx,tx,plan.BatchUUID,pin);if err!=nil{return result,err}
+ sourceSchema,err:=reserve(ctx,tx,plan.BatchUUID,pin,false);if err!=nil{return result,err}
  result.CopyTables=make(map[string]localBulkTableMetrics)
  next:=1
  actual,err:=prepareLiveRelational(ctx,dir,key,sensor,false,maxRecords,maxBytes,func(chunk liveProjectionChunk)error{

@@ -45,10 +45,13 @@ func validSlotLabSchema(schema string)bool{
 }
 var errSlotLabCapacity=errors.New("no available staging slot")
 // Native A always uses the manager's fixed one-million-record bound.
-func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string)(string,error){
+// Replay validates the durable assignment but never returns a COPY target.
+func reserveSlotLab(ctx context.Context,tx pgx.Tx,batch,pin string,replay bool)(string,error){
  var slot int;var generation int64
- if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3)",batch,pin,int64(1000000)).Scan(&slot,&generation);e!=nil{if errors.Is(e,pgx.ErrNoRows){return "",errSlotLabCapacity};return "",e}
- return slotLabSchema(slot,generation)
+ if e:=tx.QueryRow(ctx,"SELECT slot_id,generation FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,$3,$4)",batch,pin,int64(1000000),replay).Scan(&slot,&generation);e!=nil{if !replay&&errors.Is(e,pgx.ErrNoRows){return "",errSlotLabCapacity};return "",e}
+ schema,e:=slotLabSchema(slot,generation);if e!=nil{return "",e}
+ if replay{return "",nil}
+ return schema,nil
 }
 
 // A durable native assignment, not a caller-provided schema. A committed
@@ -84,8 +87,9 @@ func manageNativeSlots(ctx context.Context,conn *pgx.Conn,records,bytes int64)er
 }
 // Every independently opened runtime connection requires the native ledger.
 func requireNativeSlotSchema(ctx context.Context,conn *pgx.Conn)error{
- var present bool
- if e:=conn.QueryRow(ctx,"SELECT to_regnamespace('pathfinder_slot_lab') IS NOT NULL").Scan(&present);e!=nil{return e}
+ var present,replayContract bool
+ if e:=conn.QueryRow(ctx,"SELECT to_regnamespace('pathfinder_slot_lab') IS NOT NULL,CASE WHEN to_regnamespace('pathfinder_slot_lab') IS NOT NULL THEN to_regprocedure('pathfinder_slot_lab.reserve_native(uuid,text,bigint,boolean)') IS NOT NULL ELSE false END").Scan(&present,&replayContract);e!=nil{return e}
  if !present{return errors.New("native staging schema required on every retained service")}
+ if !replayContract{return errors.New("native A replay membership contract required on every retained service")}
  return nil
 }

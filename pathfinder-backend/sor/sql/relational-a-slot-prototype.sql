@@ -158,13 +158,37 @@ BEGIN
  opened_at=coalesce(x.opened_at,clock_timestamp()) WHERE x.id=s.id;
  RETURN QUERY SELECT s.id,s.generation;
 END $f$;
--- Only this wrapper is callable by A. Native ownership cannot be
--- switched off by a runtime caller. Limits remain bounded in the lab.
-CREATE FUNCTION pathfinder_slot_lab.reserve_native(p_batch uuid,p_pin text,p_target bigint)
+-- The only reservation authority callable by A. A holds the original
+-- transaction lock throughout registration, reservation and completion.
+-- Replay is a read-only ledger assertion, never a new allocation. The
+-- executor reads the membership on A's behalf without granting A access.
+CREATE FUNCTION pathfinder_slot_lab.reserve_native(p_batch uuid,p_pin text,p_target bigint,p_replay boolean)
 RETURNS TABLE(slot_id integer,generation bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $f$
 BEGIN
- IF p_target IS NULL OR p_target NOT BETWEEN 1 AND 1000000 THEN RAISE EXCEPTION 'invalid native slot target'; END IF;
+ IF p_target IS NULL OR p_target NOT BETWEEN 1 AND 1000000 OR p_replay IS NULL THEN RAISE EXCEPTION 'invalid native slot request'; END IF;
+ IF p_replay THEN
+  -- One snapshot sees both release checkpoints or neither. A released
+  -- member is an immutable receipt; its physical slot may be reused.
+  RETURN QUERY SELECT m.slot_id,m.generation
+  FROM pathfinder_slot_lab.member m
+  JOIN pathfinder_a_stage.batch_completion a ON a.batch_id=m.batch_id
+  JOIN pathfinder.sensor_batch b ON b.batch_id=m.batch_id
+  JOIN pathfinder_slot_lab.slot s ON s.id=m.slot_id
+  WHERE m.batch_id=p_batch AND m.native
+  AND m.receipt_proof=p_pin AND a.receipt_proof=p_pin
+  AND m.source_records=a.source_records AND m.source_records=b.record_count
+  AND m.source_bytes=b.payload_bytes
+  AND m.reclaimed_at IS NOT DISTINCT FROM a.reclaimed_at
+  AND ((m.reclaimed_at IS NULL AND s.generation=m.generation AND s.state IN('open','sealed'))
+       OR (m.reclaimed_at IS NOT NULL AND s.generation>m.generation));
+  IF NOT FOUND THEN RAISE EXCEPTION 'native A replay membership mismatch'; END IF;
+  RETURN;
+ END IF;
+ -- A caller cannot request allocation for an already committed original,
+ -- even if its membership is absent. New allocations retain the bounds.
+ IF EXISTS(SELECT 1 FROM pathfinder_a_stage.batch_completion WHERE batch_id=p_batch)
+ THEN RAISE EXCEPTION 'native A allocation requires uncommitted original'; END IF;
  RETURN QUERY SELECT * FROM pathfinder_slot_lab.reserve(p_batch,p_pin,p_target,true,1073741824);
 END $f$;
 CREATE FUNCTION pathfinder_slot_lab.seal(p_id integer,p_gen bigint) RETURNS void
@@ -338,17 +362,17 @@ GRANT SELECT ON pathfinder_slot_lab.roster TO pf_retained_reclaim_executor;
 GRANT SELECT,UPDATE ON pathfinder_slot_lab.slot TO pf_retained_reclaim_executor;
 GRANT SELECT,INSERT,UPDATE ON pathfinder_slot_lab.member TO pf_retained_reclaim_executor;
 GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve(uuid,text,bigint,boolean,bigint) TO pf_retained_reclaim_executor;
--- Transfer only the three checked operations. The provision/manage
+-- Transfer only the four checked operations. The provision/manage
 -- functions remain administrator-only; no login can invoke dynamic DDL.
 GRANT CREATE ON SCHEMA pathfinder_slot_lab TO pf_retained_reclaim_executor;
-ALTER FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) OWNER TO pf_retained_reclaim_executor;
+ALTER FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint,boolean) OWNER TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) OWNER TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) OWNER TO pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.manage_native(bigint,bigint) OWNER TO pf_retained_reclaim_executor;
 REVOKE CREATE ON SCHEMA pathfinder_slot_lab FROM pf_retained_reclaim_executor;
 ALTER FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text) SECURITY DEFINER;
 ALTER FUNCTION pathfinder_slot_lab.reclaim(integer,bigint) SECURITY DEFINER;
-GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint) TO pf_retained_a;
+GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint,boolean) TO pf_retained_a;
 GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.manage_native(bigint,bigint) TO pf_retained_a,pf_retained_reclaim;
 GRANT EXECUTE ON FUNCTION pathfinder_slot_lab.authorize(uuid,integer,bigint,text),pathfinder_slot_lab.reclaim(integer,bigint) TO pf_retained_reclaim;
 -- Lab-only defense in depth: legacy SQL must reject pending native rows

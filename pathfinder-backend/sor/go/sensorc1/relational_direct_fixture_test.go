@@ -14,7 +14,8 @@ import (
 // Direct-table entry points are compiled only for disposable SQL regression
 // tests. They share the retained transaction, comparison, and proof bodies;
 // no production worker can select a direct-table storage mode.
-func directFixtureReservation(context.Context,pgx.Tx,string,string)(string,error){
+func directFixtureReservation(_ context.Context,_ pgx.Tx,_,_ string,replay bool)(string,error){
+ if replay{return "",nil}
  return "pathfinder_a_stage",nil
 }
 

@@ -21,7 +21,7 @@ flowchart TD
 | Stage | Responsibility and durable boundary |
 | --- | --- |
 | Receiver | Registered mTLS identity, bounded original validation, immutable READY, durable receipt; replay identity persists |
-| A | Atomic typed binary COPY per original, 16 native physical slots with generation and membership ledger |
+| A | Atomic typed binary COPY per original, 16 native physical slots with generation and membership ledger; replay requires matching native membership and never allocates or copies again |
 | B | Independently decode and compare original fields, ordered children, ordinals and timestamps against consistent read-only SQL snapshot under generation lease; publish exact proof |
 | C | Require B proof; atomically retain exact scoped facts/individual events and complete disposition; publish C proof |
 | Reclamation | Verify matching B/C proofs, counts and generation; authorize members and transactionally TRUNCATE fully authorized sealed slots; advance generation |

@@ -33,12 +33,13 @@ func commitRelationalAWirelessWithReservation[T w.Facts](ctx context.Context,a *
  e=tx.QueryRow(ctx,"SELECT receipt_proof,source_records FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::text::uuid",plan.BatchUUID).Scan(&prior,&count)
  if e==nil{
   if prior!=pin||count!=int64(meta.RecordCount){return false,errors.New("wireless A replay conflict")}
+  if _,e=reserve(ctx,tx,plan.BatchUUID,pin,true);e!=nil{return false,e}
   return true,tx.Commit(ctx)
  }
  if !errors.Is(e,pgx.ErrNoRows){return false,e}
  if e=registerBulkSegment(ctx,tx,plan);e!=nil{return false,e}
  if e=registerBulkBatches(ctx,tx,[]sensorsor.BatchSQL{plan});e!=nil{return false,e}
- sourceSchema,e:=reserve(ctx,tx,plan.BatchUUID,pin);if e!=nil{return false,e}
+ sourceSchema,e:=reserve(ctx,tx,plan.BatchUUID,pin,false);if e!=nil{return false,e}
  var window *ws.StageWindow[T]
  var total int;var first,last int64
  flush:=func()error{

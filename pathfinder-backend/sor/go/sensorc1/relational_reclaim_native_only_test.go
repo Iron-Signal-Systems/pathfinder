@@ -17,7 +17,15 @@ func TestRetainedNativeSchemaRequiredPostgres(t *testing.T){
  e=requireNativeSlotSchema(ctx,conn)
  if os.Getenv("PF_NATIVE_SCHEMA_ABSENT")=="1"{
   if e==nil||e.Error()!="native staging schema required on every retained service"{t.Fatal("missing native schema did not fail closed",e)}
- }else if e!=nil{t.Fatal(e)}
+ }else{
+  if e!=nil{t.Fatal(e)}
+  // Roll back the catalog change: a predecessor schema cannot satisfy
+  // the new runtime contract merely by having native slot tables.
+  tx,x:=conn.Begin(ctx);if x!=nil{t.Fatal(x)}
+  defer tx.Rollback(ctx)
+  if _,x=tx.Exec(ctx,"ALTER FUNCTION pathfinder_slot_lab.reserve_native(uuid,text,bigint,boolean) RENAME TO reserve_native_fixture_absent");x!=nil{t.Fatal(x)}
+  if x=requireNativeSlotSchema(ctx,conn);x==nil||x.Error()!="native A replay membership contract required on every retained service"{t.Fatal("missing replay contract did not fail closed",x)}
+ }
 }
 
 // Zero or stale identities cannot select a shared-table path. These

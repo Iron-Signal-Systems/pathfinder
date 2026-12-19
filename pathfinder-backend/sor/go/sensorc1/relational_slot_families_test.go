@@ -6,6 +6,8 @@ import (
  "crypto/sha256"
  "encoding/hex"
  "os"
+ "path/filepath"
+ "strings"
  "testing"
 
  "github.com/Iron-Signal-Systems/pathfinder/pathfinder-backend/receiver/go/sensoringest"
@@ -64,10 +66,61 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  var enabled,registered int64
  if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM pathfinder_slot_lab.slot WHERE enabled),(SELECT count(*) FROM pathfinder.sensor_batch WHERE batch_id=$1::uuid)",sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)).Scan(&enabled,&registered);e!=nil||enabled!=1||registered!=0{t.Fatal("capacity activation or rollback",enabled,registered,e)}
  if p,x:=da.process(ctx,key,sensor);x!=nil||p.Records!=int64(count)||p.Replay{t.Fatal("native A",p,x)}
- if p,x:=da.process(ctx,key,sensor);x!=nil||!p.Replay{t.Fatal("native A replay",p,x)}
  id:=sensorsor.ID("receiver-live-batch-v1",sensor.SensorUUID,string(in.stream),batch.BatchID)
  var slot int;var gen int64;var legacy int64
  if e=admin.QueryRow(ctx,"SELECT slot_id,generation,(SELECT count(*) FROM pathfinder_a_stage."+in.aParent+" WHERE batch_id=$1::uuid) FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id).Scan(&slot,&gen,&legacy);e!=nil||legacy!=0{t.Fatal("slot assignment",slot,gen,legacy,e)}
+ // Both successful and refused replays must leave allocation and
+ // membership byte-for-byte unchanged. Run the actual A dispatcher.
+ snapshot:=func()string{
+  var slots,membership string
+  if x:=admin.QueryRow(ctx,`SELECT
+   (SELECT jsonb_agg(to_jsonb(s) ORDER BY id)::text FROM pathfinder_slot_lab.slot s),
+   coalesce((SELECT to_jsonb(m)::text FROM pathfinder_slot_lab.member m WHERE batch_id=$1::uuid),'')`,id).Scan(&slots,&membership);x!=nil{t.Fatal(x)}
+  return slots+membership
+ }
+ assertReplay:=func(wantError bool){
+  before:=snapshot()
+  p,x:=da.process(ctx,key,sensor)
+  if wantError{
+   if x==nil||!strings.Contains(x.Error(),"native A replay membership mismatch")||p.Replay||p.Records!=0{t.Fatal("invalid native A replay",p,x)}
+  }else if x!=nil||!p.Replay||p.Records!=int64(count){t.Fatal("native A replay",p,x)}
+  if snapshot()!=before{t.Fatal("native A replay changed slot allocation or membership")}
+ }
+ assertReplay(false)
+ if in.stream==sensoringest.Observations||in.stream=="wifi"{
+  pin,e:=sensoringest.VerificationProof(receipt);if e!=nil{t.Fatal(e)}
+  receiptPin:=strings.TrimSuffix(string(pin),"\n")
+  before:=snapshot()
+  if _,e=ac.Exec(ctx,"SELECT * FROM pathfinder_slot_lab.reserve_native($1::uuid,$2,1000000,false)",id,receiptPin);e==nil||!strings.Contains(e.Error(),"allocation requires uncommitted original"){t.Fatal("native A reallocation was not refused",e)}
+  if snapshot()!=before{t.Fatal("refused allocation changed slot ledger")}
+  // Inject one inconsistency at a time as the disposable fixture
+  // administrator, never as the restricted A service.
+  for _,change:=range []struct{set,restore string}{
+   {"native=false","native=true"},
+   {"receipt_proof=repeat('0',64)","receipt_proof=(SELECT receipt_proof FROM pathfinder_a_stage.batch_completion WHERE batch_id=$1::uuid)"},
+   {"source_records=source_records+1","source_records=source_records-1"},
+   {"source_bytes=source_bytes+1","source_bytes=source_bytes-1"},
+   {"generation=generation+1","generation=generation-1"},
+   {"authorized_at=clock_timestamp(),reclaimed_at=clock_timestamp()","authorized_at=NULL,reclaimed_at=NULL"},
+  }{
+   if _,e=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.member SET "+change.set+" WHERE batch_id=$1::uuid",id);e!=nil{t.Fatal(e)}
+   assertReplay(true)
+   if _,e=admin.Exec(ctx,"UPDATE pathfinder_slot_lab.member SET "+change.restore+" WHERE batch_id=$1::uuid",id);e!=nil{t.Fatal(e)}
+  }
+  if _,e=admin.Exec(ctx,"DELETE FROM pathfinder_slot_lab.member WHERE batch_id=$1::uuid",id);e!=nil{t.Fatal(e)}
+  assertReplay(true)
+  if _,e=admin.Exec(ctx,"INSERT INTO pathfinder_slot_lab.member(batch_id,slot_id,generation,source_records,source_bytes,receipt_proof,native) VALUES($1::uuid,$2,$3,$4,$5,$6,true)",id,slot,gen,int64(count),int64(receipt.PayloadBytes),receiptPin);e!=nil{t.Fatal(e)}
+  if snapshot()!=before{t.Fatal("membership fixture restoration mismatch")}
+  assertReplay(false)
+ }
+ // Save only the immutable receipt to model a delayed A retry after
+ // receiver retirement and slot release. No source payload is needed
+ // or available on the retry.
+ staleReady:=t.TempDir()
+ if e=os.Chmod(staleReady,0750);e!=nil{t.Fatal(e)}
+ raw,e:=os.ReadFile(filepath.Join(ready,key+".ready.json"));if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(staleReady,key+".ready.json"),raw,0440);e!=nil{t.Fatal(e)}
+
  verify:=func(g int64)(sensoringest.ReadyReceipt,error){
   switch in.stream{
   case "wifi":return verifyRelationalBWirelessInSlot[w.WiFiFacts](ctx,b,ready,key,sensor,1,slot,g)
@@ -111,6 +164,7 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  if e=manageNativeSlots(ctx,rc,0,0);e!=nil{t.Fatal(e)}
  var state string
  if e=admin.QueryRow(ctx,"SELECT state FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&state);e!=nil||state!="sealed"{t.Fatal("runtime age sealing",state,e)}
+ assertReplay(false)
  if n,e:=store.ReapVerified(broot);e!=nil||n!=1{t.Fatal("native receiver retirement",n,e)}
  progress,e:=reclaimSlotLabPage(ctx,rc,ro,opts,&nativeCursor,128)
  if e!=nil||progress.Authorized!=1||progress.Slots!=1||progress.Records!=int64(count){t.Fatal("native reclaim controller",progress,e)}
@@ -118,12 +172,13 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  for _,role:=range []string{"pf_retained_a","pf_retained_b","pf_retained_c","pf_retained_reclaim"}{
   var denied bool
   if e=admin.QueryRow(ctx,`SELECT NOT has_table_privilege($1,'pathfinder_slot_lab.member','INSERT,UPDATE,DELETE,TRUNCATE')
+   AND ($1<>'pf_retained_a' OR (NOT has_table_privilege($1,'pathfinder_slot_lab.member','SELECT') AND NOT has_table_privilege($1,'pathfinder_slot_lab.slot','SELECT')))
    AND NOT has_table_privilege($1,'pathfinder_slot_lab_1.sensor_observation','DELETE,TRUNCATE')
    AND NOT has_schema_privilege($1,'pathfinder_slot_lab_1','CREATE')
    AND NOT has_function_privilege($1,'pathfinder_slot_lab.provision(integer)','EXECUTE')
    AND NOT has_function_privilege($1,'pathfinder_slot_lab.manage(integer,bigint,bigint,interval,bigint,bigint)','EXECUTE')
    AND (has_function_privilege($1,'pathfinder_slot_lab.reclaim(integer,bigint)','EXECUTE')=($1='pf_retained_reclaim'))
-   AND (has_function_privilege($1,'pathfinder_slot_lab.reserve_native(uuid,text,bigint)','EXECUTE')=($1='pf_retained_a'))
+   AND (has_function_privilege($1,'pathfinder_slot_lab.reserve_native(uuid,text,bigint,boolean)','EXECUTE')=($1='pf_retained_a'))
    AND (has_function_privilege($1,'pathfinder_slot_lab.manage_native(bigint,bigint)','EXECUTE')=($1 IN ('pf_retained_a','pf_retained_reclaim')))`,role).Scan(&denied);e!=nil||!denied{t.Fatal("slot role boundary",role,denied,e)}
  }
  var pinSettled bool
@@ -141,4 +196,6 @@ func exerciseNativeSlotFamily(t *testing.T,ctx context.Context,dsn string,admin 
  schema,e:=slotLabSchema(slot,gen);if e!=nil{t.Fatal(e)}
  var remaining int64;var next int64
  if e=admin.QueryRow(ctx,"SELECT (SELECT count(*) FROM "+schema+"."+in.aParent+"),generation FROM pathfinder_slot_lab.slot WHERE id=$1",slot).Scan(&remaining,&next);e!=nil||remaining!=0||next!=gen+1{t.Fatal("native reuse",remaining,next,e)}
+ da.opts.ReadyRoot=staleReady
+ assertReplay(false)
 }
